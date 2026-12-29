@@ -1,0 +1,28 @@
+{
+  "activation": "SET_AFTER_EXPLICIT_APPROVAL",
+  "environment": "production",
+  "origin": "https://hub.example.org:7178",
+  "host": "127.0.0.1",
+  "port": 3306,
+  "database": "dc24h_stage4_production",
+  "user": "dc24h_gateway_production",
+  "password": "SET_PRODUCTION_DATABASE_PASSWORD",
+  "key": "SET_32_RANDOM_BYTES_AS_LOWERCASE_HEX",
+  "accountTokenFile": "C:\\ProgramData\\dc24h-stage4-shared\\account.token",
+  "accountAuthoritySid": "SET_NT_SERVICE_DC24H_STAGE4_SID",
+  "hubTokenFile": "C:\\ProgramData\\dc24h\\gateway.token",
+  "mailFrom": "operations@example.org",
+  "smtp": {
+    "host": "smtp.example.org",
+    "port": 587,
+    "mode": "starttls",
+    "user": "operations@example.org",
+    "password": "SET_SMTP_PASSWORD"
+  },
+  "tls": {
+    "certificate": "SET_GATEWAY_CERTIFICATE_PEM",
+    "key": "SET_GATEWAY_PRIVATE_KEY_PEM",
+    "proxyCa": "SET_TRUSTED_PROXY_CA_PEM",
+    "proxyFingerprint": "SET_PROXY_LEAF_CERTIFICATE_SHA256_FINGERPRINT"
+  }
+}

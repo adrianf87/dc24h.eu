@@ -4,6 +4,47 @@ Build 27 runs the hub, account API, bridge and WebAdmin as `dc24h.eu.service`.
 Use the integrated installer and check startup with `systemctl status dc24h.eu.service`.
 [Installation](INSTALLATION.md) · [Upgrade](SERVER_UPGRADE.md)
 
+## Windows Server, Build 94
+
+The optional Stage IV services use Node.js 24 LTS from `%ProgramFiles%\nodejs` and the database-enabled Windows package. Use matching binaries and migrations for `dc24h`, the native account service `dc24h-stage4` and the gateway `dc24h-webadmin`.
+
+Stage IV provides email-code sign-in, verified registration, password change and recovery, session management, account administration, bans and audit. Configure the separate hub observer token to add live status, readiness, users and read access to GeoLite2 metadata. Private remote WebAdmin with passkeys or TOTP, host configuration writes, and browser-managed certificates and renewal still use the Linux deployment.
+
+### Prepare the database and first Owner
+
+During a maintenance window, stop the hub and Stage IV database writers. Apply the packaged native hub migrations to version 14 with `dc24h.exe --migrate --config <hub-configuration>`. The Windows Stage IV initializer verifies the native migration history, applies WebAdmin migrations 1–11 and provisions the two least-privilege local SQL users.
+
+Save UTF-8 JSON with `database`, `port`, and `admin`, `authority` and `gateway` objects in a private NTFS file. Each object has `user` and `password` fields. `admin` needs local MariaDB privileges to apply the migrations, create users and grant permissions. Use a distinct user and password for each role. Choose a lower-case gateway username ending in `_production`. Use service passwords of at least 20 characters. Restrict the input file to the elevated operator, SYSTEM and Administrators. Run the initializer in PowerShell 7.4 or newer, preserving the native pipe between the file reader and Node. [PowerShell native byte streams](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_pipelines#using-native-commands-in-the-pipeline)
+
+```powershell
+& "$env:ProgramFiles\dc24h\bin\dc24h-account-admin.exe" --read-gateway-config C:\Private\stage4-sql.json |
+  & "$env:ProgramFiles\nodejs\node.exe" "$env:ProgramFiles\dc24h\webadmin\windows-stage4-database.mjs"
+```
+
+Check for `native_schema: 14`, `webadmin_schema: 11` and `sql_grants: "PASS"` in the result. Use the `authority` credentials for the native account service and the `gateway` credentials for the gateway runtime JSON.
+
+To create the first WebAdmin Owner, prepare a maintenance INI pointing to the same database with authentication and the API disabled. Use a SQL account authorized for the operation. Store the Owner password and the recipient mailbox in separate private files on NTFS, with access restricted to the elevated operator, SYSTEM and Administrators. The password needs at least 15 characters and at most 1024 UTF-8 bytes. The local Owner tool reads both values from the files. Use the existing Owner on subsequent deployments.
+
+```powershell
+& "$env:ProgramFiles\dc24h\bin\dc24h-owner.exe" --config C:\Private\owner-maintenance.ini `
+  --stage4-bootstrap WebAdminOwner --password-file C:\Private\webadmin-owner.password `
+  --email-file C:\Private\webadmin-owner.email --confirm-stopped
+```
+
+The new Owner completes activation at the first successful email-code sign-in. If the bootstrap tool exits with code 3, inspect the database before retrying.
+
+### Provision and activate the services
+
+1. Prepare the protected gateway JSON from the [Windows example](../../packaging/windows/stage4-runtime.example.json) on a fixed local NTFS volume. Use a distinct random 32-byte `key` and a dedicated local MariaDB user. Prepare a separate `[database]` INI for the account service with `enabled=on`, `host=127.0.0.1`, and the `port`, `name` and `user` settings. Configure the hub and both Stage IV services to use the same MariaDB schema and port with three distinct SQL users. Keep the input files and the account service SQL password file private to administrators.
+2. From elevated PowerShell, run the packaged `maintenance\install-stage4.ps1 -RuntimeJson <JSON> -MaintenanceIni <INI> -DatabasePasswordFile <FILE>`. Add `-EnableHubMonitoring` to provision the observer token and use it after the hub's next restart. The script creates the two stopped services, writes their runtime files and assigns the dedicated Windows identities and NTFS permissions. It fills in the account token path, account service SID and optional observer token path.
+3. Configure `smtp` with the provider's submission host and port. Use `starttls` to require STARTTLS or `implicit-tls` for TLS on connection. The mailer verifies the SMTP certificate and sends from `mailFrom`. Configure the `tls` fields with a dedicated loopback server certificate and key, the trusted proxy client CA, and the proxy client leaf certificate's SHA-256 fingerprint in uppercase colon-separated hex.
+4. Configure the reverse proxy to serve `%ProgramFiles%\dc24h\webadmin\stage4` over the public HTTPS `origin`. Forward only the exact Stage IV API paths over mutual TLS to `https://127.0.0.1:4278`. The proxy must verify the gateway certificate against the expected identity and its dedicated CA. Keep the proxy client key readable by the proxy service and administrators only. Use backend `Host: 127.0.0.1:4278`, overwrite `X-DC24H-Stage4-IP` with the actual client address, preserve `Origin`, and strip incoming forwarding and private authorization headers. For Apache, point `ProxyPassMatch` to the HTTPS upstream and set `SSLProxyEngine On`, `SSLProxyVerify require`, `SSLProxyCheckPeerName On`, `SSLProxyCACertificateFile` and `SSLProxyMachineCertificateFile`. Follow the [Stage IV route and header rules](../../config/apache2-webadmin-public.conf.example) and the [Apache upstream TLS settings](https://httpd.apache.org/docs/2.4/mod/mod_ssl.html#sslproxyengine).
+5. After reviewing the production endpoint, set `activation` to `OWNER_WEBADMIN_PUBLIC_ACTIVATION_GO` in `%ProgramData%\dc24h-stage4-webadmin\stage4-runtime.json` while retaining its private ACL. Start `dc24h-stage4` and then `dc24h-webadmin`. Check both with `Get-Service dc24h-stage4,dc24h-webadmin` and verify the HTTPS challenge and email sign-in through the configured proxy. The installer configures the gateway's SCM command as shown below.
+
+```text
+"C:\Program Files\dc24h\bin\dc24h-webadmin-service.exe" --service "C:\Program Files\nodejs\node.exe" "C:\ProgramData\dc24h-stage4-webadmin\stage4-runtime.json"
+```
+
 ## Edit WebAdmin settings from the hub
 
 Sign in to the hub as Owner and enter `!webadmin get config` in the main chat or in a private message to the bot. The hub replies only to your session with the current values of the WebAdmin settings you can edit on that installation, starting with the hub name, description and topic. Each line uses `key=value`. The `!webadmin` shortcut has listed the same values since Build 31. Use `!webadmin get <key>` to read one value and `!webadmin set <key> <value>` to save it.

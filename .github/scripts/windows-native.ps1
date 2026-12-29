@@ -358,6 +358,27 @@ motd_file = ../motd.txt
         try { & $backupTool -Action Verify -Name qualification } catch { $refused = $_.Exception.Message -like '*modified backup file*' }
         if (!$refused) { throw 'Recovery accepted a modified archive' }
     } finally { if (!$scratch.HasExited) { Stop-Process -Id $scratch.Id } }
+
+    # Keep Stage IV SQL changes after the upgrade and backup checks.
+    New-TestSecret "$root/stage4.token"
+    New-TestSecret "$root/stage4-db.password"
+    $stage4Api = @'
+[api]
+enabled = on
+token_file = stage4.token
+'@
+    $accountConfig = (Get-Content -Raw -LiteralPath "$root/maintenance.ini") + "`n" + $stage4Api
+    Set-Content -LiteralPath "$root/stage4-uninitialized.ini" -Encoding utf8NoBOM -Value $accountConfig
+    $accountConfig = $accountConfig.Replace('user = dc24h', 'user = dc24h_stage4_auth').Replace('password_file = db.password', 'password_file = stage4-db.password')
+    Set-Content -LiteralPath "$root/stage4.ini" -Encoding utf8NoBOM -Value $accountConfig
+    foreach ($filename in 'stage4.ini', 'stage4-uninitialized.ini') { Protect-Secret "$root/$filename" }
+    [IO.File]::WriteAllText("$root/stage4-runtime.json", "{`"fixture`":true}`r`n")
+    Protect-Secret "$root/stage4-runtime.json"
+    $accounts = Join-Path $program 'bin\dc24h-account-admin.exe'
+    Push-Location webadmin
+    try { node --import tsx tests/windows-stage4-hub.ts $accounts $root }
+    finally { Pop-Location }
+    if ($LASTEXITCODE) { throw 'Windows Stage IV account integration failed' }
 } finally {
     if (Get-Service dc24h -ErrorAction SilentlyContinue) {
         Stop-Service dc24h -ErrorAction SilentlyContinue

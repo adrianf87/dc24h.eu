@@ -1,8 +1,9 @@
 #include "hub.hpp"
 #include "deadlines.hpp"
-#include "diagnostics.hpp"
 #include "../../api/server/status.hpp"
 #include "../../network/endpoint.hpp"
+#include "../../network/maxmind_location.hpp"
+#include "../../operations/stage4/maxminddb.hpp"
 #ifdef DC24H_WINDOWS_DATABASE
 #include "policy.hpp"
 #include "dc24h/admin/moderation_worker.hpp"
@@ -25,6 +26,7 @@ using namespace std::chrono_literals;
 using Clock = security::Clock;
 using Id = adc::LoginHub::Id;
 using Io = adcs::IoStatus;
+using Event = logging::ConnectionEvent;
 
 struct Socket {
     SOCKET value{INVALID_SOCKET};
@@ -117,14 +119,21 @@ std::uint64_t time_ms(FILETIME time) noexcept {
     return ((std::uint64_t{time.dwHighDateTime} << 32) | time.dwLowDateTime) / 10'000;
 }
 
+adc::LoginLimits with_location(adc::LoginLimits login, network::MaxMindLocation& maxmind) {
+    login.locate_user = [&maxmind](const std::string& address) { return maxmind.lookup(address); };
+    return login;
+}
+
 class Reactor {
     const Settings& settings;
     const security::Limits& limits;
+    logging::Logger& logger;
     Handle port{CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 1)};
     std::atomic<std::shared_ptr<const adcs::Context>> context;
     std::vector<Listener> listeners;
     std::size_t next_listener{};
     Clock::time_point accept_cooldown{};
+    network::MaxMindLocation maxmind;
     adc::LoginHub hub;
     security::PeerLimiter limiter;
     security::TokenBucket attempts, starts, work;
@@ -137,8 +146,8 @@ class Reactor {
     std::optional<std::pair<Clock::time_point, std::uint64_t>> previous_cpu;
     Clock::time_point started{Clock::now()};
 public:
-    explicit Reactor(const Settings& s)
-        : settings(s), limits(s.limits), hub(s.login),
+    Reactor(const Settings& s, logging::Logger& sink)
+        : settings(s), limits(s.limits), logger(sink), maxmind(s.maxmind_directory), hub(with_location(s.login, maxmind), &sink),
           limiter(limits, std::min(s.login.connections, hub.sessions().capacity())),
           attempts(limits.accept_attempts), starts(limits.tls_starts), work(limits.parser_work) {
         if (!port) { throw std::runtime_error("Cannot create IOCP"); }
@@ -167,13 +176,15 @@ public:
         std::jthread moderation;
         if (settings.login.moderation) {
             moderation = admin::start_moderation(settings.database, settings.login.moderation, settings.login.roles,
-                [level = settings.log_level](std::string_view) noexcept {
-                    diagnostic(level, DiagnosticEvent::moderation_failure);
-                });
+                [&](std::string_view message) noexcept { logger.warning(message); });
         }
         ban_refresh = changes.apply(hub);
 #endif
+        stage4::maxmind::Databases geoip(settings.maxmind_directory);
         Status status;
+        if (!settings.gateway_token.empty()) {
+            status.maxmind_status = [&] { return geoip.metadata_status().dump(); };
+        }
         if (context.load()) {
             status.reload_tls = [&] {
                 auto next = std::make_shared<const adcs::Context>(settings.certificate, settings.private_key,
@@ -185,6 +196,7 @@ public:
         }
         publish(status);
         auto api = start_api(settings.api_token, status);
+        auto gateway = start_gateway_monitoring(settings.gateway_token, status);
         std::unique_ptr<hublist::Registrar> registrar;
         if (settings.login.hublist && settings.login.hublist->registers()) {
             auto profile = std::make_shared<const hub::Profile>(settings.login.hub_profile);
@@ -196,7 +208,8 @@ public:
                 }, [&] { return !stop.stop_requested(); });
         }
         ready();
-        diagnostic(settings.log_level, DiagnosticEvent::ready);
+        logger.info("Core running");
+        logger.event_json(logging::JsonCategory::hub, "hub_ready");
         auto next_status = started;
         while (!stop.stop_requested()) {
 #ifdef DC24H_WINDOWS_DATABASE
@@ -286,19 +299,38 @@ private:
                 ++counts.rejected;
                 continue;
             }
-            peers.try_emplace(id, std::move(client), ip, now, limits, tls);
+            const auto admitted = peers.try_emplace(id, std::move(client), ip, now, limits, tls).first;
             hub.connect(id, ip, tls ? users::Transport::adcs : users::Transport::adc, now);
+            log_connection(Event::accepted, id, admitted->second);
             ++counts.accepted;
             counts.peak = std::max(counts.peak, std::size_t(counts.accepted - counts.closed));
         }
     }
 
     void disconnect(Id id, Peer& peer) {
+        log_connection(draining ? Event::shutdown : Event::peer_closed, id, peer);
         peer.socket.close();
         if (peer.handshake) { limiter.release_tls_handshake(peer.ip); }
         limiter.release(peer.ip, peer.negotiating);
         hub.disconnect(id, !draining);
         ++counts.closed;
+    }
+
+    void log_connection(Event event, Id id, const Peer& peer) noexcept {
+        const auto secure = peer.tls.has_value();
+        logger.connection(event, id, secure);
+        if (logger.connection_json_enabled()) {
+            logging::ConnectionDetails details;
+            details.id = id;
+            details.secure = secure;
+            details.peer_ip = peer.ip;
+            details.tls_ready = secure && !peer.handshake;
+            details.login_ready = !peer.negotiating;
+            details.invalid_frames = peer.invalid;
+            details.duration_ms = static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - peer.accepted).count());
+            logger.connection_json(logging::connection_event_name(event), details);
+        }
     }
 
     bool complete(DWORD timeout) {
@@ -335,6 +367,7 @@ private:
                     if (!hub.must_close(id) && hub.consume(id, peer.commit, now)) {
                         peer.negotiating = false;
                         limiter.complete_login(peer.ip);
+                        log_connection(Event::login_ready, id, peer);
                     }
                     if (hub.ready(id)) { peer.last = now; }
                     peer.commit = 0;
@@ -375,7 +408,16 @@ private:
             if (const auto* message = std::get_if<adc::Message>(&*result)) {
                 if (hub.needs_identity_check(id, *message) && !limiter.identity_check(peer.ip, decoded_at)) { return false; }
                 ++counts.frames;
+                const auto before_chat = hub.chat_statistics();
                 hub.receive(id, *message, decoded_at, size + 1);
+                if (settings.logging.chat) {
+                    const auto after_chat = hub.chat_statistics();
+                    for (std::size_t i = 0; i < chat::event_names.size(); ++i) {
+                        if (before_chat.values[i + 1] != after_chat.values[i + 1]) {
+                            logger.chat_event(static_cast<chat::Event>(i));
+                        }
+                    }
+                }
             } else if (std::holds_alternative<adc::ParseError>(*result) && ++peer.invalid >= limits.max_invalid_frames) {
                 return false;
             }
@@ -397,6 +439,7 @@ private:
             ++counts.handshakes;
             limiter.release_tls_handshake(peer.ip);
             hub.transport_ready(id, completed_at, peer.tls->negotiated_version());
+            log_connection(Event::tls_ready, id, peer);
         }
         while (!hub.closing(id)) {
             std::array<char, 8192> clear{};
@@ -554,7 +597,7 @@ private:
 };
 } // namespace
 
-void run(const Settings& settings, std::stop_token stop, void (*ready)()) {
-    Reactor(settings).serve(stop, ready);
+void run(const Settings& settings, logging::Logger& logger, std::stop_token stop, void (*ready)()) {
+    Reactor(settings, logger).serve(stop, ready);
 }
 } // namespace dc24h::windows

@@ -1,3 +1,4 @@
+#include "maxmind_fixtures.hpp"
 #include "process_test_command.hpp"
 #include "webadmin_bridge.hpp"
 #include "../src/operations/private_files.hpp"
@@ -347,44 +348,12 @@ void peer_and_credentials() {
     require(refused(), "Bridge followed a token symlink");
 }
 
-std::string fixture_database(const std::string& edition, std::uint64_t epoch) {
-    // One 24-bit node points to the empty-record marker on both branches.
-    std::string data("\0\0\1\0\0\1", 6);
-    data.append(16, '\0');
-    data += "\xab\xcd\xefMaxMind.com";
-    data += static_cast<char>((7U << 5U) | 9U); // Metadata map.
-    const auto text = [&](std::string_view value) {
-        require(value.size() <= 28, "Unexpected fixture metadata string");
-        data += static_cast<char>((2U << 5U) | value.size());
-        data += value;
-    };
-    const auto integer = [&](unsigned type, std::uint64_t value, unsigned width) {
-        data += static_cast<char>((type < 8 ? type << 5U : 0U) | width);
-        if (type >= 8) {
-            data += static_cast<char>(type - 7);
-        }
-        for (unsigned index = width; index != 0; --index) {
-            data += static_cast<char>((value >> (8U * (index - 1))) & 255U);
-        }
-    };
-    text("node_count"); integer(6, 1, 1);
-    text("record_size"); integer(5, 24, 1);
-    text("ip_version"); integer(5, 4, 1);
-    text("database_type"); text(edition);
-    text("languages"); integer(11, 0, 0);
-    text("binary_format_major_version"); integer(5, 2, 1);
-    text("binary_format_minor_version"); integer(5, 0, 0);
-    text("build_epoch"); integer(9, epoch, 8);
-    text("description"); integer(7, 0, 0);
-    return data;
-}
-
 std::string archive(const std::string& edition, long long epoch, std::string_view inner = {}) {
     const TestDirectory directory("dc24h-maxmind-archive");
     const auto name = edition + "_20261204";
     fs::create_directory(directory.path / name);
     const auto member = name + '/' + (inner.empty() ? edition : std::string(inner)) + ".mmdb";
-    write_private_file(directory.path / member, fixture_database(edition, static_cast<std::uint64_t>(epoch)));
+    write_private_file(directory.path / member, dc24h::test::fixture_database(edition, static_cast<std::uint64_t>(epoch)));
     const auto output = directory.path / "fixture.tar.gz";
     const auto result = capture({"/usr/bin/tar", "-czf", output.string(), "-C", directory.path.string(), member});
     require(result.status == 0, result.err);

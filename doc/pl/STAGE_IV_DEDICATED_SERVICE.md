@@ -4,6 +4,47 @@ Build 27 łączy hub, API kont, most i WebAdmin w `dc24h.eu.service`.
 Użyj wspólnego instalatora i sprawdź start poleceniem `systemctl status dc24h.eu.service`.
 [Instalacja](INSTALLATION.md) · [Aktualizacja](SERVER_UPGRADE.md)
 
+## Windows Server, build 94
+
+Opcjonalne usługi etapu IV korzystają z Node.js 24 LTS w `%ProgramFiles%\nodejs` oraz pakietu Windows z obsługą bazy danych. Użyj zgodnych wersji huba `dc24h`, natywnej usługi kont `dc24h-stage4` i bramy `dc24h-webadmin`.
+
+Etap IV obsługuje logowanie z kodem e-mail, rejestrację z weryfikacją skrzynki, zmianę i odzyskiwanie hasła, sesje oraz administrację kontami, banami i audytem. Osobny token odczytu huba udostępnia jego stan, gotowość, listę użytkowników i metadane GeoLite2. Prywatny zdalny WebAdmin z passkey lub TOTP, zapis konfiguracji hosta oraz zarządzanie certyfikatami i odnowieniami z panelu nadal wymagają wdrożenia linuksowego.
+
+### Przygotowanie bazy i pierwszego konta Owner
+
+W oknie serwisowym zatrzymaj hub i usługi etapu IV zapisujące do bazy. Poleceniem `dc24h.exe --migrate --config <konfiguracja-huba>` wykonaj migracje huba z pakietu do wersji 14. Inicjalizator etapu IV dla Windows weryfikuje historię tych migracji, wykonuje migracje WebAdmin 1–11 i nadaje minimalne uprawnienia dwóm lokalnym kontom SQL.
+
+Zapisz w prywatnym pliku NTFS dane JSON w UTF-8 z polami `database`, `port` i obiektami `admin`, `authority` oraz `gateway`. Każdy obiekt zawiera `user` oraz `password`. Konto `admin` potrzebuje lokalnych uprawnień MariaDB do wykonania migracji, tworzenia kont i nadawania uprawnień. Dla każdej roli użyj osobnego konta i hasła. Nazwa konta bramy składa się z małych liter i kończy na `_production`. Hasła usługowe wymagają co najmniej 20 znaków. Ogranicz dostęp do pliku do operatora z podwyższonymi uprawnieniami, SYSTEM i Administratorów. Uruchom inicjalizator w PowerShell 7.4 lub nowszym, używając potoku między natywnym czytnikiem pliku a Node. [Strumienie bajtów w PowerShell](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_pipelines#using-native-commands-in-the-pipeline)
+
+```powershell
+& "$env:ProgramFiles\dc24h\bin\dc24h-account-admin.exe" --read-gateway-config C:\Private\stage4-sql.json |
+  & "$env:ProgramFiles\nodejs\node.exe" "$env:ProgramFiles\dc24h\webadmin\windows-stage4-database.mjs"
+```
+
+W wyniku sprawdź pola `native_schema: 14`, `webadmin_schema: 11` i `sql_grants: "PASS"`. Użyj danych `authority` dla natywnej usługi kont, a danych `gateway` dla pliku JSON bramy.
+
+Aby utworzyć pierwsze konto Owner WebAdmin, przygotuj serwisowy plik INI wskazujący tę samą bazę, z wyłączonym uwierzytelnianiem huba i API. Użyj konta SQL uprawnionego do tej operacji. Hasło Ownera i adres jego skrzynki zapisz w osobnych plikach NTFS dostępnych wyłącznie dla operatora z podwyższonymi uprawnieniami, SYSTEM i Administratorów. Hasło wymaga co najmniej 15 znaków i może mieć najwyżej 1024 bajty UTF-8. Lokalne narzędzie odczyta obie wartości z plików. Przy ponownym wdrożeniu użyj istniejącego konta Owner.
+
+```powershell
+& "$env:ProgramFiles\dc24h\bin\dc24h-owner.exe" --config C:\Private\owner-maintenance.ini `
+  --stage4-bootstrap WebAdminOwner --password-file C:\Private\webadmin-owner.password `
+  --email-file C:\Private\webadmin-owner.email --confirm-stopped
+```
+
+Nowe konto Owner aktywuje się przy pierwszym udanym logowaniu z kodem e-mail. Jeśli narzędzie zwróci kod 3, sprawdź stan bazy przed ponowieniem operacji.
+
+### Rejestracja i uruchomienie usług
+
+1. Przygotuj na lokalnym woluminie NTFS prywatny plik JSON bramy na podstawie [przykładu dla Windows](../../packaging/windows/stage4-runtime.example.json). Wygeneruj oddzielną losową wartość `key` o długości 32 bajtów i skonfiguruj dedykowane konto MariaDB. Przygotuj dla usługi kont osobny plik INI z sekcją `[database]` i ustawieniami `enabled=on`, `host=127.0.0.1`, `port`, `name` i `user`. Skonfiguruj w hubie i obu usługach etapu IV ten sam schemat i port MariaDB oraz trzy odrębne konta SQL. Ogranicz dostęp do tych plików wejściowych i pliku hasła SQL usługi kont do administratorów.
+2. Uruchom z podwyższonymi uprawnieniami skrypt PowerShell `maintenance\install-stage4.ps1 -RuntimeJson <JSON> -MaintenanceIni <INI> -DatabasePasswordFile <PLIK>` z pakietu. Dodaj `-EnableHubMonitoring`, aby przygotować token odczytu stanu huba i używać go po następnym restarcie huba. Skrypt tworzy dwie zatrzymane usługi, zapisuje ich konfigurację, przypisuje dedykowane tożsamości i nadaje uprawnienia NTFS. Uzupełnia ścieżkę tokenu kont, SID usługi kont i opcjonalną ścieżkę tokenu odczytu.
+3. W `smtp` wpisz host i port wysyłki dostawcy. Tryb `starttls` wymaga STARTTLS, a `implicit-tls` nawiązuje TLS przy łączeniu. Brama sprawdza certyfikat SMTP i wysyła z adresu `mailFrom`. W `tls` wpisz dedykowany certyfikat i klucz serwera bramy, zaufany urząd wystawiający certyfikat klienta proxy i odcisk SHA-256 certyfikatu proxy w formacie wielkich par szesnastkowych rozdzielonych dwukropkami.
+4. Skonfiguruj odwrotne proxy, aby udostępniało `%ProgramFiles%\dc24h\webadmin\stage4` pod publicznym adresem HTTPS z pola `origin`. Przekazuj wyłącznie dokładne ścieżki API etapu IV przez wzajemny TLS do `https://127.0.0.1:4278`. Proxy weryfikuje tożsamość certyfikatu bramy oraz jego dedykowany urząd. Dostęp do klucza klienta proxy mają tylko usługa proxy i administratorzy. Ustaw `Host: 127.0.0.1:4278`, nadpisz `X-DC24H-Stage4-IP` rzeczywistym adresem klienta, zachowaj `Origin` i usuń nagłówki przekazywania oraz prywatnego uwierzytelniania z żądania klienta. W Apache skieruj `ProxyPassMatch` do adresu HTTPS bramy i ustaw `SSLProxyEngine On`, `SSLProxyVerify require`, `SSLProxyCheckPeerName On`, `SSLProxyCACertificateFile` oraz `SSLProxyMachineCertificateFile`. Zastosuj [reguły ścieżek i nagłówków etapu IV](../../config/apache2-webadmin-public.conf.example) oraz [ustawienia TLS proxy Apache](https://httpd.apache.org/docs/2.4/mod/mod_ssl.html#sslproxyengine).
+5. Po sprawdzeniu publicznego adresu ustaw `activation` na `OWNER_WEBADMIN_PUBLIC_ACTIVATION_GO` w pliku `%ProgramData%\dc24h-stage4-webadmin\stage4-runtime.json`, zachowując jego prywatne uprawnienia NTFS. Uruchom `dc24h-stage4`, a potem `dc24h-webadmin`. Sprawdź obie usługi poleceniem `Get-Service dc24h-stage4,dc24h-webadmin`, a następnie sprawdź żądanie HTTPS o token i logowanie kodem e-mail przez proxy. Instalator konfiguruje poniższe polecenie SCM bramy.
+
+```text
+"C:\Program Files\dc24h\bin\dc24h-webadmin-service.exe" --service "C:\Program Files\nodejs\node.exe" "C:\ProgramData\dc24h-stage4-webadmin\stage4-runtime.json"
+```
+
 ## Zmiana ustawień WebAdmin z huba
 
 Zaloguj się do huba jako Owner i wpisz `!webadmin get config` na głównym czacie lub wyślij polecenie prywatnie do bota. Hub wyświetla bieżące wartości ustawień WebAdmin dostępnych do edycji w tej instalacji w formacie `klucz=wartość`, zaczynając od nazwy, opisu i tematu huba. Odpowiedź trafia tylko do Twojej sesji. Od builda 31 tę samą listę zwraca `!webadmin`. Użyj `!webadmin get <klucz>`, aby odczytać jedną wartość, i `!webadmin set <klucz> <wartość>`, aby ją zapisać.

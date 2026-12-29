@@ -5,6 +5,8 @@
 - Use shared INI hub policies on Windows and allow multiple IPv4 and IPv6 listeners in one instance. Run the command bot, durable ADC moderation and hublist registration with the shared C++ logic.
 - Add Windows Owner provisioning, deployment of renewed TLS certificates through authenticated hot reload, and offline backup and restore into a fresh recovery location.
 - Extend the local read-only Windows WebAdmin with the users directory, readiness, dashboard, search, transfers and startup policy. Use the same privacy-filtered C++ projections on Linux and Windows.
+- Add Windows Stage IV account and moderation services using authenticated local named pipes and a separate read-only monitoring identity. The Stage IV HTTPS gateway supports email codes, password resets and the shared role and audit workflows.
+- Use the shared text and JSON Lines logging formats on Windows with protected, rotating NTFS files. Add GeoLite2 installation, update and live location lookup for Windows.
 - Exercise a pinned Build 93 installation upgrade and ship Build 94 metadata for both installers. The migration levels remain 14 and 11.
 
 ## dc24h.eu RC.2 Build 93

@@ -3,6 +3,9 @@
 #include "dc24h/logging/logger.hpp"
 #include "dc24h/logging/stderr_sink.hpp"
 #include "../log_writer.hpp"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -27,5 +30,13 @@ inline constexpr std::size_t reserved_json_records = 256;
 
 std::string sanitize(std::string_view text, bool clipped);
 std::string log_line(const char* severity, std::string_view message, i18n::Language language);
+
+inline bool utc_time(std::time_t time, std::tm& utc) noexcept {
+#ifdef _WIN32
+    return ::gmtime_s(&utc, &time) == 0;
+#else
+    return ::gmtime_r(&time, &utc) != nullptr;
+#endif
+}
 
 } // namespace dc24h::logging::logger_detail

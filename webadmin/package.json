@@ -25,13 +25,15 @@
     "test:e2e": "playwright test",
     "test:static-preview": "node tests/installed-static-preview.mjs",
     "test:integration": "node --import tsx tests/run-integration.ts",
-    "build:windows": "node --import tsx server/build-services.ts windows"
+    "build:windows": "node --import tsx server/build-services.ts windows",
+    "build:windows-stage4": "node --import tsx server/build-services.ts windows-stage4"
   },
   "dependencies": {
     "@simplewebauthn/browser": "14.0.0",
     "@simplewebauthn/server": "14.1.0",
     "lucide-react": "1.70.0",
     "mariadb": "3.5.5",
+    "nodemailer": "11.4.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

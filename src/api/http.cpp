@@ -1,6 +1,6 @@
 #include "dc24h/api/http.hpp"
+#include "dc24h/platform/inet.hpp"
 
-#include <arpa/inet.h>
 #include <openssl/crypto.h>
 
 #include <algorithm>
@@ -225,7 +225,12 @@ std::string response(unsigned int status, std::string_view json, bool head, std:
     std::tm utc{};
     char date[64]{};
     // Use numeric time fields and fixed English names regardless of process locale.
-    if (::gmtime_r(&now, &utc) != nullptr) {
+#ifdef _WIN32
+    const bool have_utc = ::gmtime_s(&utc, &now) == 0;
+#else
+    const bool have_utc = ::gmtime_r(&now, &utc) != nullptr;
+#endif
+    if (have_utc) {
         constexpr const char* days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
         constexpr const char* months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
         std::snprintf(date, sizeof(date), "%s, %02d %s %04d %02d:%02d:%02d GMT",

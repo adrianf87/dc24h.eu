@@ -32,9 +32,20 @@ function Assert-Inventory([string]$Root, $Inventory, [switch]$CurrentRelease) {
         if (!$Inventory.files.Contains($name)) { throw "Required file missing $name" }
     }
     if ($CurrentRelease) {
-        foreach ($name in 'bin/dc24h-service-controller.exe', 'dc24h.ini.example', 'maintenance/backup.ps1', 'maintenance/deploy-certificate.ps1',
+        foreach ($name in 'bin/dc24h-service-controller.exe', 'bin/dc24h-maxmind.exe', 'dc24h.ini.example',
+            'maintenance/backup.ps1', 'maintenance/deploy-certificate.ps1',
             'maintenance/maintenance.psm1') {
             if (!$Inventory.files.Contains($name)) { throw "Required file missing $name" }
+        }
+        if ($Inventory.files.Contains('bin/dc24h-owner.exe')) {
+            foreach ($name in 'bin/dc24h-account-admin.exe', 'bin/dc24h-webadmin-service.exe',
+                'webadmin/windows-stage4.mjs', 'webadmin/windows-stage4-database.mjs', 'webadmin/windows-stage4-third-party.txt',
+                'database/stage4/0001_tables.sql', 'database/stage4/0011_registration_terms.sql',
+                'webadmin/stage4/index.html', 'webadmin/stage4/panel-react.js', 'webadmin/stage4/panel.css',
+                'webadmin/stage4/panel.js', 'webadmin/stage4/zasady.html',
+                'maintenance/install-stage4.ps1', 'maintenance/stage4-runtime.example.json') {
+                if (!$Inventory.files.Contains($name)) { throw "Required Stage IV file missing $name" }
+            }
         }
     }
 }
@@ -62,33 +73,55 @@ function Wait-ForServiceTransition($Controller, [string]$Pending) {
         Start-Sleep -Milliseconds 250
         $Controller.Refresh()
     }
-    if ($Controller.Status -eq $Pending) { throw "Timed out waiting for the dc24h service ($Pending)" }
+    if ($Controller.Status -eq $Pending) { throw "Timed out waiting for $($Controller.Name) ($Pending)" }
 }
 
-function Stop-CheckedHub {
-    $controller = Get-Service -Name dc24h
+function Stop-CheckedService([string]$Name) {
+    $controller = Get-Service -Name $Name
     Wait-ForServiceTransition $controller 'StartPending'
-    $processId = (Get-CimInstance Win32_Service -Filter "Name='dc24h'").ProcessId
+    $processId = (Get-CimInstance Win32_Service -Filter "Name='$Name'").ProcessId
     $process = if ($processId) { Get-Process -Id $processId -ErrorAction SilentlyContinue }
     if ($controller.Status -notin 'Stopped', 'StopPending') {
         Stop-Service -InputObject $controller -NoWait
     }
     $controller.WaitForStatus('Stopped', $serviceTimeout)
     if ($process -and !$process.WaitForExit([int]$serviceTimeout.TotalMilliseconds)) {
-        throw 'Timed out waiting for the dc24h process to release its files'
+        throw "Timed out waiting for $Name to release its files"
     }
 }
 
-function Start-CheckedHub([string]$ExpectedVersion, [string]$Token) {
-    $controller = Get-Service -Name dc24h
+function Start-CheckedService([string]$Name) {
+    $controller = Get-Service -Name $Name
+    Wait-ForServiceTransition $controller 'StopPending'
     if ($controller.Status -ne 'Running') {
-        $controller.Start()
+        if ($controller.Status -eq 'Stopped') { $controller.Start() }
         Wait-ForServiceTransition $controller 'StartPending'
     }
-    if ($controller.Status -ne 'Running') { throw 'dc24h service failed to start' }
+    if ($controller.Status -ne 'Running') { throw "$Name failed to start" }
+}
+
+function Start-CheckedHub([string]$ExpectedVersion, [string]$Token) {
+    Start-CheckedService dc24h
     $state = & "$program/bin/dc24h.exe" --status $Token
     if ($LASTEXITCODE -or ($state | ConvertFrom-Json).server.version -cne $ExpectedVersion) {
         throw 'Hub did not report the expected version'
+    }
+}
+
+function Get-Stage4Services($Inventory) {
+    foreach ($entry in @{ name = 'dc24h-webadmin'; executable = 'dc24h-webadmin-service.exe' },
+        @{ name = 'dc24h-stage4'; executable = 'dc24h-account-admin.exe' }) {
+        $name = $entry.name
+        $state = Get-CimInstance Win32_Service -Filter "Name='$name'"
+        if (!$state) { continue }
+        $prefix = '"{0}\bin\{1}" --' -f $program, $entry.executable
+        if (!$state.PathName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+            $state.StartName -ne "NT SERVICE\$name" -or !$Inventory.files.Contains("bin/$($entry.executable)")) {
+            throw "Incompatible Stage IV service $name"
+        }
+        $status = (Get-Service -Name $name).Status
+        if ($status -notin 'Running', 'Stopped') { throw "Wait for $name to finish its transition before upgrading" }
+        [pscustomobject]@{ Name = $name; Running = $status -eq 'Running' }
     }
 }
 
@@ -126,6 +159,7 @@ try {
     $command = '"{0}\bin\dc24h.exe" --service --config "{1}\dc24h.json"' -f $program, $data
     $service = Get-CimInstance Win32_Service -Filter "Name='dc24h'"
     $upgrade = $null -ne $service
+    $stage4Services = @()
     if ($upgrade) {
         if ($service.PathName -ne $command -or $service.StartName -ne $profile.account) { throw 'Unmanaged service' }
         Assert-PlainPath $data
@@ -144,6 +178,7 @@ try {
             throw 'Unsupported upgrade or database migration'
         }
         $token = Get-StatusToken
+        $stage4Services = @(Get-Stage4Services $inventory)
     } elseif ((Test-Path -LiteralPath $program) -or (Test-Path -LiteralPath $data)) {
         throw 'Refusing to overwrite an unmanaged installation'
     }
@@ -160,7 +195,8 @@ try {
             $status = (Get-Service -Name dc24h).Status
             if ($status -notin 'Running', 'Stopped') { throw 'Wait for the dc24h service transition before upgrading' }
             $wasRunning = $status -eq 'Running'
-            Stop-CheckedHub
+            foreach ($item in $stage4Services) { Stop-CheckedService $item.Name }
+            Stop-CheckedService dc24h
             [IO.Directory]::Move($program, $backup)
             $moved = $true
         } else {
@@ -189,7 +225,11 @@ try {
         [IO.Directory]::Move($stage, $program)
         $published = $true
         Start-CheckedHub $profile.version $token
-        if ($upgrade -and !$wasRunning) { Stop-CheckedHub }
+        if ($upgrade -and !$wasRunning) { Stop-CheckedService dc24h }
+        [array]::Reverse($stage4Services)
+        foreach ($item in $stage4Services) {
+            if ($item.Running) { Start-CheckedService $item.Name }
+        }
         # Publish exactly the inventory used to validate both payload copies.
         $temporary = "$data/inventory-$([guid]::NewGuid()).json"
         $inventory | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8NoBOM -LiteralPath $temporary
@@ -198,12 +238,22 @@ try {
         $failure = $_
         try {
             if ($published) {
-                Stop-CheckedHub
+                foreach ($name in 'dc24h-webadmin', 'dc24h-stage4') {
+                    foreach ($item in $stage4Services) {
+                        if ($item.Name -eq $name) { Stop-CheckedService $name }
+                    }
+                }
+                Stop-CheckedService dc24h
                 [IO.Directory]::Move($program, $stage)
                 $published = $false
             }
             if ($moved) { [IO.Directory]::Move($backup, $program) }
             if ($wasRunning) { Start-CheckedHub $installed.version $token }
+            foreach ($name in 'dc24h-stage4', 'dc24h-webadmin') {
+                foreach ($item in $stage4Services) {
+                    if ($item.Running -and $item.Name -eq $name) { Start-CheckedService $item.Name }
+                }
+            }
             if ($created) { Invoke-ServiceControl delete dc24h }
             if ($madeData) {
                 # Only remove files made by the installer during this attempt.

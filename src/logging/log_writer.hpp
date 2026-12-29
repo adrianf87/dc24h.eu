@@ -1,17 +1,41 @@
 #pragma once
 
-#include "dc24h/storage/file.hpp"
 #include "record_io.hpp"
 
+#ifndef _WIN32
+#include "dc24h/storage/file.hpp"
+#endif
 #include <atomic>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace dc24h::logging {
 
 inline constexpr std::size_t max_log_record_bytes = 64 * 1024;
 
+#ifdef _WIN32
+class LogWriter {
+public:
+    static std::unique_ptr<LogWriter> standard_error();
+    LogWriter(const std::string& path, const std::vector<std::string>& protected_paths, bool json);
+    ~LogWriter();
+    LogWriter(const LogWriter&) = delete;
+    LogWriter& operator=(const LogWriter&) = delete;
+
+    [[nodiscard]] RecordResult write(std::string_view record,
+        const std::atomic<LogClock::time_point>& shutdown) const noexcept;
+    void finish(LogClock::time_point deadline) noexcept;
+
+private:
+    struct State;
+    struct Worker;
+    explicit LogWriter(std::shared_ptr<State> state);
+    std::unique_ptr<Worker> worker_;
+};
+#else
 struct ProtectedLogFiles {
     std::vector<std::string> paths;
     std::vector<storage::FileIdentity> identities;
@@ -75,5 +99,6 @@ private:
     storage::FileDescriptor channel_;
     pid_t pid_{-1};
 };
+#endif
 
 } // namespace dc24h::logging

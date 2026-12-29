@@ -1,7 +1,9 @@
 #pragma once
 
-#include <unistd.h>
 #include <string_view>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace dc24h::logging {
 
@@ -9,6 +11,7 @@ namespace dc24h::logging {
 // the caller can return even if the kernel blocks its write.
 void write_diagnostic_to_stderr(std::string_view line) noexcept;
 
+#ifndef _WIN32
 // stderr can be a pipe, a terminal, a systemd journal socket or a file.
 class StderrSink final {
 public:
@@ -26,5 +29,6 @@ private:
     bool owned_{};
     bool socket_{};
 };
+#endif
 
 } // namespace dc24h::logging

@@ -217,6 +217,8 @@ Settings parse_file_data(const fs::path& path, const std::string& data, bool hub
                 settings.logging.level = level(value);
             } else if (section == "logging" && key == "file") {
                 settings.logging.file_path = value == "stderr" ? "" : resolve_file_path(value, directory);
+            } else if (section == "logging" && key == "connection_json_file") {
+                settings.logging.connection_json_path = resolve_file_path(value, directory);
             } else if (section == "logging" && key == "chat") {
                 settings.logging.chat = connection_logging(value);
             } else if (section == "logging" && key == "connections") {

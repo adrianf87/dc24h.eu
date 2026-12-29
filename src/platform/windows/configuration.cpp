@@ -44,13 +44,15 @@ Settings read_json(const std::string& filename) {
         return true;
     });
     keys(cfg, {"address", "adc_port", "adcs_port", "certificate", "private_key", "hub_name", "api_token_file",
-               "tls_timeout_seconds", "max_connections", "database", "protocol_file"});
+               "tls_timeout_seconds", "max_connections", "database", "protocol_file", "gateway_token_file"});
     const auto path = [&](const json& object, const char* name) {
         return object.contains(name) ? utf8((directory / wide(object.at(name).get<std::string>())).native()) : std::string{};
     };
     settings.certificate = path(cfg, "certificate");
     settings.private_key = path(cfg, "private_key");
     settings.api_token = path(cfg, "api_token_file");
+    settings.gateway_token = path(cfg, "gateway_token_file");
+    settings.maxmind_directory = directory / "maxminddb";
     settings.database.host = "127.0.0.1";
     settings.database.socket.clear();
     if (cfg.contains("database")) {
@@ -65,6 +67,10 @@ Settings read_json(const std::string& filename) {
         database::validate(options);
         settings.account_key = path(db, "account_key_file");
     }
+    configuration::detail::reject_alias(settings.gateway_token,
+        {filename, settings.api_token, settings.certificate, settings.private_key, settings.account_key,
+         settings.database.password_file, path(cfg, "protocol_file")},
+        "Windows gateway token must have a separate path");
 
     if (cfg.contains("protocol_file")) {
         for (const auto* key : {"address", "adc_port", "adcs_port", "max_connections", "hub_name", "tls_timeout_seconds"}) {
@@ -84,7 +90,12 @@ Settings read_json(const std::string& filename) {
         policy.authentication.key_file = std::move(settings.account_key);
         policy.network.tls_certificate = std::move(settings.certificate);
         policy.network.tls_private_key = std::move(settings.private_key);
-        return adapt_ini(std::move(policy));
+        auto configured = adapt_ini(std::move(policy));
+        configured.gateway_token = std::move(settings.gateway_token);
+        configured.maxmind_directory = std::move(settings.maxmind_directory);
+        configured.logging.protected_paths.push_back(filename);
+        if (!configured.gateway_token.empty()) { configured.logging.protected_paths.push_back(configured.gateway_token); }
+        return configured;
     }
 
     const auto address = cfg.value("address", std::string("127.0.0.1"));
@@ -112,14 +123,12 @@ Settings read_json(const std::string& filename) {
 
 Settings adapt_ini(configuration::Settings ini) {
     configuration::validate(ini);
-    if (!ini.logging.file_path.empty() || ini.logging.chat || ini.logging.connections) {
-        throw std::invalid_argument("Windows INI does not support custom logging sinks");
-    }
     if (!ini.hublist_file.empty()) {
         ini.hublist = configuration::detail::load_ini(ini.hublist_file, true).hublist;
         hublist::validate(ini.hublist);
     }
     Settings settings;
+    settings.logging = configuration::logging_options(ini);
     auto& net = ini.network;
     settings.adc_listeners = std::move(net.listeners);
     settings.adcs_listeners = std::move(net.tls_listeners);
@@ -132,7 +141,6 @@ Settings adapt_ini(configuration::Settings ini) {
     settings.configuration.require_tls = ini.authentication.require_tls;
     settings.database = std::move(ini.database);
     settings.limits = net.security;
-    settings.log_level = ini.logging.level;
 
     auto& login = settings.login;
     login.connections = net.max_connections;
@@ -157,7 +165,12 @@ Settings load_settings(const std::string& filename) {
     if (!filename.empty()) {
         const auto extension = std::filesystem::path(wide(filename)).extension();
         const bool ini = CompareStringOrdinal(extension.c_str(), -1, L".ini", -1, TRUE) == CSTR_EQUAL;
-        settings = ini ? adapt_ini(configuration::load_file(filename)) : read_json(filename);
+        if (ini) {
+            settings = adapt_ini(configuration::load_file(filename));
+            settings.maxmind_directory = std::filesystem::absolute(wide(filename)).parent_path() / "maxminddb";
+        } else {
+            settings = read_json(filename);
+        }
     }
 #ifndef DC24H_WINDOWS_DATABASE
     if (settings.database.enabled) { throw std::runtime_error("This hub was built without MariaDB"); }

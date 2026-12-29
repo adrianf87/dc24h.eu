@@ -33,13 +33,7 @@ foreach(target dc24h_stage2_preflight dc24h-public-stage2-preflight dc24h_remote
 endforeach()
 
 add_library(dc24h_logging
-    src/logging/logger.cpp
-    src/logging/logger/events.cpp
-    src/logging/logger/format.cpp
-    src/logging/logger/json.cpp
-    src/logging/logger/queue.cpp
-    src/logging/logger/text.cpp
-    src/logging/logger/writer.cpp
+    ${dc24h_logging_common_sources}
     src/logging/log_writer.cpp
     src/logging/stderr_sink.cpp
 )

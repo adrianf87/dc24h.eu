@@ -102,6 +102,38 @@ test("Stage IV protects MaxMindDB uploads and automatic-update settings with the
   }
 });
 
+test("Stage IV refuses unsupported Windows host mutations before calling the backend", async () => {
+  const db = { session: async (token: string) => token === sessionToken ? user : null,
+    isCsrf: (_scope: string, _token: string, supplied: string) => supplied === csrf,
+  } as unknown as Stage4Store;
+  const backend = {} as PublicBackend;
+  const server = createServer(databasePublicGateway({ db, backend, origin, sendCode: async () => false,
+    sendResetLink: async () => false, capabilities: { hubMonitor: false, hubControl: false, tlsControl: false, geoip: "read" },
+  }));
+  try {
+    await once(server.listen(0, "127.0.0.1"), "listening");
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    for (const [path, body] of [
+      ["admin", JSON.stringify({ operation: "hublist.limit.set", max_entries: "12" })],
+      ["maxminddb/automatic", "{}"], ["tls/renewal/check", "{}"], ["hub/status", undefined],
+    ]) {
+      const call = (headers: Record<string, string>) => new Promise<number>((resolve, reject) => {
+        const req = request({ host: "127.0.0.1", port: address.port, path: "/stage4/v1/" + path,
+          method: body === undefined ? "GET" : "POST", headers: { Host: host, Origin: origin,
+            "X-DC24H-Stage4-IP": "192.0.2.10", ...(body === undefined ? {} : { "Content-Type": "application/json",
+              "Content-Length": Buffer.byteLength(body) }), ...headers },
+        }, response => { response.resume(); resolve(response.statusCode ?? 0); });
+        req.on("error", reject); req.end(body);
+      });
+      assert.equal(await call({}), 401);
+      const cookie = { Cookie: "__Host-dc24h_stage4_session=" + sessionToken };
+      if (body !== undefined) assert.equal(await call(cookie), 403);
+      assert.equal(await call({ ...cookie, "X-DC24H-Stage4-Csrf": csrf }), 501);
+    }
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
 test("Stage IV public read adapters enforce OTP session, role, method and revocation", async () => {
   let actor: typeof user | null = user;
   let revokeDuringRead = false;

@@ -1,4 +1,7 @@
 #include "internal.hpp"
+#ifdef _WIN32
+#include "dc24h/platform/windows.hpp"
+#endif
 
 namespace dc24h::configuration::detail {
 
@@ -58,7 +61,13 @@ bool same_file(const fs::path& a, const fs::path& b) {
         if (error) { throw std::invalid_argument("Cannot resolve configured path"); }
         return resolved;
     };
-    return resolve(a) == resolve(b);
+    const auto left = resolve(a);
+    const auto right = resolve(b);
+#ifdef _WIN32
+    return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
+#else
+    return left == right;
+#endif
 }
 
 void reject_aliases(std::string_view target, const auto& paths, const char* message) {

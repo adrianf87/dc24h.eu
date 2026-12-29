@@ -64,7 +64,7 @@ jobs:
       - name: Build React, Vite and service bundles
         working-directory: webadmin
         run: |
-          foreach ($script in 'build', 'build:windows', 'build:public:ci', 'build:remote:ci', 'build:remote:tools', 'build:enrollment:ci', 'build:stage4-init') {
+          foreach ($script in 'build', 'build:windows', 'build:windows-stage4', 'build:public:ci', 'build:remote:ci', 'build:remote:tools', 'build:enrollment:ci', 'build:stage4-init') {
             npm run $script
             if ($LASTEXITCODE) { throw "Failed script $script" }
           }
@@ -72,7 +72,8 @@ jobs:
         working-directory: webadmin
         run: >-
           node --import tsx --test tests/status.test.ts tests/users.test.ts tests/transfer-status.test.ts
-          tests/windows-status.test.ts tests/configuration.test.ts tests/roles.test.ts tests/moderation.test.ts
+          tests/windows-status.test.ts tests/windows-stage4-transport.test.ts tests/configuration.test.ts
+          tests/roles.test.ts tests/moderation.test.ts
       - name: Install Chromium
         working-directory: webadmin
         run: npx playwright install chromium
@@ -111,6 +112,8 @@ jobs:
             mingw-w64-ucrt-x86_64-nlohmann-json
             mingw-w64-ucrt-x86_64-curl
             mingw-w64-ucrt-x86_64-libmaxminddb
+            mingw-w64-ucrt-x86_64-libarchive
+            mingw-w64-ucrt-x86_64-zlib
       - name: Build native Winsock and IOCP hubs with and without Connector/C
         shell: msys2 {0}
         run: |
@@ -121,7 +124,7 @@ jobs:
           cmake --build build-win --parallel 4
           ctest --test-dir build-win --output-on-failure --no-tests=error
           cmake -S . -B build-no-db -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC24H_ENABLE_DATABASE=OFF
-          cmake --build build-no-db --parallel 4 --target dc24h dc24h-service-controller
+          cmake --build build-no-db --parallel 4 --target dc24h dc24h-service-controller dc24h-maxmind
       - name: Build the Build 93 hub for upgrade testing
         shell: msys2 {0}
         run: |

@@ -116,7 +116,7 @@ try {
     try { $owned = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
     if (!$owned) { throw 'Another dc24h installer or maintenance process is running' }
     Assert-LocalPath $state
-    Assert-PrivateEntry (Get-PlainPath $state) $stateSids
+    Assert-PrivateEntry (Get-PlainPath $state) $stateSids -GatewayTraversalSid (Get-GatewaySid)
     $service = Get-CimInstance Win32_Service -Filter "Name='dc24h'"
     $expectedCommand = '"{0}\bin\dc24h.exe" --service --config "{1}\dc24h.json"' -f $program, $state
     if ($null -eq $service -or $service.StartName -ne 'NT SERVICE\dc24h' -or $service.PathName -ne $expectedCommand) {

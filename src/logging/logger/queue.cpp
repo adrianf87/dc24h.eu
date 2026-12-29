@@ -3,6 +3,15 @@
 namespace dc24h::logging {
 using namespace logger_detail;
 
+#ifdef _WIN32
+Logger::Queue::Queue() = default;
+Logger::Queue::~Queue() = default;
+void Logger::Queue::notify_one() noexcept { wake_.notify_one(); }
+void Logger::Queue::wait(std::unique_lock<std::mutex>& lock, Clock::time_point deadline) noexcept {
+    if (deadline == Clock::time_point::max()) { wake_.wait(lock); }
+    else { (void)wake_.wait_until(lock, deadline); }
+}
+#else
 Logger::Queue::Queue() {
     // GCC 11's ThreadSanitizer tracks pthread_cond_timedwait but misses the
     // mutex release in pthread_cond_clockwait. Keep the queue on the monotonic clock.
@@ -32,6 +41,7 @@ void Logger::Queue::wait(std::unique_lock<std::mutex>& lock, Clock::time_point d
     const timespec until{static_cast<time_t>(seconds.count()), static_cast<long>(nanoseconds.count())};
     (void)::pthread_cond_timedwait(&wake_, mutex, &until);
 }
+#endif
 
 Logger::Record Logger::take_record(Queue& queue, bool json, Clock::time_point now) {
     if (queue.overflow != 0 && (queue.records.empty() || now >= queue.next_overflow_report)) {

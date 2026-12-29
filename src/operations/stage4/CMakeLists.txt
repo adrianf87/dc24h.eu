@@ -18,7 +18,7 @@ if(NOT TARGET dc24h_private_files)
     set_target_properties(dc24h_private_files PROPERTIES CXX_EXTENSIONS OFF)
 endif()
 
-add_library(dc24h_stage4_bridge STATIC webadmin_bridge.cpp bridge_http.cpp maxminddb.cpp maxmind_archive.cpp)
+add_library(dc24h_stage4_bridge STATIC webadmin_bridge.cpp bridge_http.cpp maxminddb.cpp maxmind_archive.cpp maxmind_files_posix.cpp)
 target_include_directories(dc24h_stage4_bridge PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dc24h_stage4_bridge PUBLIC nlohmann_json::nlohmann_json dc24h_private_files
     PRIVATE CURL::libcurl LibArchive::LibArchive ZLIB::ZLIB MaxMindDB::MaxMindDB Threads::Threads)

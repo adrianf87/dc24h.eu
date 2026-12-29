@@ -19,11 +19,13 @@
 #include <chrono>
 #include <limits>
 #include <map>
+#ifndef _WIN32
 #include <pwd.h>
-#include <stdexcept>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+#endif
+#include <stdexcept>
 #include <cstring>
 
 namespace dc24h::api::accounts_detail {

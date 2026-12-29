@@ -26,12 +26,18 @@ $vaultSids = $systemSid, $adminSid, $operatorSid
 $state = Join-Path $env:ProgramData 'dc24h'
 $vault = Join-Path $env:ProgramData 'dc24h-backups'
 $archive = Join-Path $vault $Name
+$stage4Entries = [ordered]@{
+    authority = @{ directory = 'dc24h-stage4'; files = @('maintenance.ini', 'database.password') }
+    gateway = @{ directory = 'dc24h-stage4-webadmin'; files = @('stage4-runtime.json') }
+    shared = @{ directory = 'dc24h-stage4-shared'; files = @('account.token') }
+}
 
-function Get-Tree([string]$Root, [string[]]$Trusted) {
+function Get-Tree([string]$Root, [string[]]$Trusted, [string]$GatewayToken, [string]$GatewaySid) {
     $entries = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
-    Assert-PrivateEntry (Get-PlainPath $Root) $Trusted
+    Assert-PrivateEntry (Get-PlainPath $Root) $Trusted -GatewayTraversalSid $GatewaySid
     foreach ($entry in Get-ChildItem -LiteralPath $Root -Recurse -Force) {
-        Assert-PrivateEntry (Get-PlainPath $entry.FullName) $Trusted
+        $allowed = if ($GatewayToken -and $entry.FullName -eq $GatewayToken) { $Trusted + $GatewaySid } else { $Trusted }
+        Assert-PrivateEntry (Get-PlainPath $entry.FullName) $allowed
         if ($entry.PSIsContainer) { continue }
         $relative = [IO.Path]::GetRelativePath($Root, $entry.FullName).Replace('\', '/')
         $entries.Add($relative, $entry.FullName)
@@ -52,7 +58,11 @@ function Assert-ProtocolPaths([string]$Root, [string]$ProtocolFile) {
 
 function Get-HubSettings([string]$Root) {
     $config = Read-Metadata (Join-Path $Root 'dc24h.json')
-    $null = Get-StateFile $Root $config['api_token_file']
+    $operatorToken = Get-StateFile $Root $config['api_token_file']
+    if ($config.Contains('gateway_token_file')) {
+        $gatewayToken = Get-StateFile $Root $config['gateway_token_file']
+        if ($gatewayToken -eq $operatorToken) { throw 'Operator and local gateway tokens must use separate files' }
+    }
     foreach ($key in 'certificate', 'private_key') {
         if ($config.Contains($key)) { $null = Get-StateFile $Root $config[$key] }
     }
@@ -160,6 +170,43 @@ function Assert-OfflineHub {
     if ($service.StartName -ne 'NT SERVICE\dc24h' -or $service.PathName -ne $command -or $service.ProcessId) {
         throw 'Expected the stopped, managed dc24h Windows service'
     }
+    foreach ($name in 'dc24h-stage4', 'dc24h-webadmin') {
+        $optional = Get-CimInstance Win32_Service -Filter "Name='$name'"
+        if ($optional -and ($optional.State -ne 'Stopped' -or $optional.ProcessId)) {
+            throw "Stop $name before creating the backup"
+        }
+    }
+}
+
+function Get-Stage4State($HubDatabase) {
+    $sources = [ordered]@{}
+    $authority = Get-CimInstance Win32_Service -Filter "Name='dc24h-stage4'"
+    $gateway = Get-CimInstance Win32_Service -Filter "Name='dc24h-webadmin'"
+    if (!$authority -and !$gateway) { return $sources }
+    if (!$authority -or !$gateway -or $authority.StartName -ne 'NT SERVICE\dc24h-stage4' -or
+        $gateway.StartName -ne 'NT SERVICE\dc24h-webadmin') { throw 'Expected both managed Stage IV Windows services' }
+    $authoritySid = [Security.Principal.NTAccount]::new($authority.StartName).Translate([Security.Principal.SecurityIdentifier]).Value
+    $gatewaySid = [Security.Principal.NTAccount]::new($gateway.StartName).Translate([Security.Principal.SecurityIdentifier]).Value
+    $expected = @{
+        authority = $vaultSids + $authoritySid
+        gateway = $vaultSids + $gatewaySid
+        shared = $vaultSids + $authoritySid + $gatewaySid
+    }
+    foreach ($role in $stage4Entries.Keys) {
+        $folder = Join-Path $env:ProgramData $stage4Entries[$role].directory
+        Assert-LocalPath $folder
+        Assert-PrivateEntry (Get-PlainPath $folder) $expected[$role]
+        foreach ($name in $stage4Entries[$role].files) {
+            $file = Get-PlainPath (Join-Path $folder $name)
+            Assert-PrivateEntry $file $expected[$role]
+            if ($file.PSIsContainer) { throw 'Expected a Stage IV configuration file' }
+            $sources["$role/$name"] = $file.FullName
+        }
+    }
+    $maintenance = Read-MaintenanceDatabase $sources['authority/maintenance.ini']
+    $runtime = Read-Metadata $sources['gateway/stage4-runtime.json']
+    Assert-Stage4Database $HubDatabase $maintenance $runtime
+    return $sources
 }
 
 function Assert-Archive([string]$Root) {
@@ -167,11 +214,22 @@ function Assert-Archive([string]$Root) {
     $manifest = Read-Metadata (Join-Path $Root 'backup.json')
     if (!$files.Remove('backup.json') -or $manifest['schema'] -ne 1 -or $manifest['platform'] -cne 'windows-x64' -or
         $manifest['files'] -isnot [Collections.IDictionary] -or $manifest.files.Count -ne $files.Count -or
+        ($manifest.Contains('stage4') -and $manifest['stage4'] -isnot [bool]) -or
         !$files.ContainsKey('state/dc24h.json') -or !$files.ContainsKey('state/inventory.json')) {
         throw 'Invalid backup inventory'
     }
+    $sidecars = @{}
+    if ($manifest['stage4'] -eq $true) {
+        foreach ($role in $stage4Entries.Keys) {
+            foreach ($name in $stage4Entries[$role].files) {
+                $key = "stage4/$role/$name"
+                if (!$files.ContainsKey($key)) { throw 'Incomplete Stage IV backup' }
+                $sidecars[$key] = $true
+            }
+        }
+    }
     foreach ($key in $files.Keys) {
-        if ($key -cne 'database.sql' -and !$key.StartsWith('state/', [StringComparison]::Ordinal)) {
+        if ($key -cne 'database.sql' -and !$key.StartsWith('state/', [StringComparison]::Ordinal) -and !$sidecars.ContainsKey($key)) {
             throw 'Unexpected backup file'
         }
         if (!$manifest.files.Contains($key) -or $manifest.files[$key] -cne (Get-Hash $files[$key])) {
@@ -183,7 +241,19 @@ function Assert-Archive([string]$Root) {
         ($settings -and ($manifest.database.name -cne $settings.name -or !$manifest.database.ledger))) {
         throw 'MariaDB dump and saved configuration do not match'
     }
+    if ($manifest['stage4'] -eq $true) {
+        $maintenance = Read-MaintenanceDatabase $files['stage4/authority/maintenance.ini']
+        $runtime = Read-Metadata $files['stage4/gateway/stage4-runtime.json']
+        Assert-Stage4Database $settings $maintenance $runtime
+    }
     return $manifest
+}
+
+function Restore-Stage4Files([string]$Archive, [string]$Destination) {
+    $sidecars = Join-Path $Destination '.stage4-state'
+    if (Test-Path -LiteralPath $sidecars) { throw 'The state archive uses the reserved Stage IV recovery directory' }
+    $sidecarFiles = Get-Tree (Join-Path $Archive 'stage4') $vaultSids
+    foreach ($key in $sidecarFiles.Keys) { Copy-Bytes $sidecarFiles[$key] (Join-Path $sidecars $key) }
 }
 
 if ($Action -eq 'Restore' -and (!$RestoreName -or $Name -eq $RestoreName)) {
@@ -211,12 +281,24 @@ try {
         }
         $serviceSid = [Security.Principal.NTAccount]::new('NT SERVICE\dc24h').Translate([Security.Principal.SecurityIdentifier]).Value
         $stateSids = $vaultSids + $serviceSid
-        $files = Get-Tree $state $stateSids
+        $gatewaySid = Get-GatewaySid
+        Assert-PrivateEntry (Get-PlainPath $state) $stateSids -GatewayTraversalSid $gatewaySid
+        $configFile = Get-StateFile $state 'dc24h.json'
+        Assert-PrivateEntry (Get-PlainPath $configFile) $stateSids
+        $configuration = Read-Metadata $configFile
+        $gatewayToken = $null
+        if ($configuration.Contains('gateway_token_file')) {
+            $gatewayToken = Get-StateFile $state $configuration['gateway_token_file']
+            if (!$gatewaySid) { throw 'The configured gateway token requires the Windows WebAdmin account' }
+        }
+        $files = Get-Tree $state $stateSids $gatewayToken $gatewaySid
         $settings = Get-HubSettings $state
+        $stage4State = Get-Stage4State $settings
         $stage = Join-Path $vault ('.staged-' + [guid]::NewGuid().ToString('N'))
         New-PrivateDirectory $stage
         $stateCopy = Join-Path $stage 'state'
         foreach ($key in $files.Keys) { Copy-Bytes $files[$key] (Join-Path $stateCopy $key) }
+        foreach ($key in $stage4State.Keys) { Copy-Bytes $stage4State[$key] (Join-Path $stage "stage4/$key") }
         $database = $null
         if ($settings) {
             $connection = Get-Connection $settings $settings.port $stateSids
@@ -240,7 +322,7 @@ SELECT COUNT(*) FROM information_schema.EVENTS
         $stagedFiles = Get-Tree $stage $vaultSids
         foreach ($key in ($stagedFiles.Keys | Sort-Object -CaseSensitive)) { $hashes[$key] = Get-Hash $stagedFiles[$key] }
         [ordered]@{ schema = 1; platform = 'windows-x64'; created_at = [DateTimeOffset]::UtcNow.ToString('O');
-            database = $database; files = $hashes } | ConvertTo-Json -Depth 6 |
+            database = $database; stage4 = [bool]$stage4State.Count; files = $hashes } | ConvertTo-Json -Depth 6 |
             Set-Content -LiteralPath (Join-Path $stage 'backup.json') -Encoding utf8NoBOM
         $null = Assert-Archive $stage
         [IO.Directory]::Move($stage, $archive)
@@ -258,6 +340,7 @@ SELECT COUNT(*) FROM information_schema.EVENTS
     New-PrivateDirectory $stage
     $files = Get-Tree $archiveState $vaultSids
     foreach ($key in $files.Keys) { Copy-Bytes $files[$key] (Join-Path $stage $key) }
+    if ($manifest['stage4'] -eq $true) { Restore-Stage4Files $archive $stage }
     if ($settings) {
         if (!$RestorePort) { throw 'Specify the empty restore instance with -RestorePort' }
         $connection = Get-Connection $settings $RestorePort $vaultSids

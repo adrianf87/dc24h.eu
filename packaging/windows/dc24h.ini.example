@@ -61,6 +61,11 @@ login_timeout = 30
 [logging]
 # Hub lifecycle messages on inherited stderr. Levels: info, warning, error, off.
 level = info
+# Optional sinks in a protected local NTFS directory.
+# file = logs/dc24h.log
+# connection_json_file = logs/connections.jsonl
+connections = off
+chat = off
 
 [database]
 # This profile connects to local MariaDB over TCP. Keep socket empty.

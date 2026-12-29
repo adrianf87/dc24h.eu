@@ -353,6 +353,16 @@ set(dc24h_configuration_common_sources
     src/configuration/values.cpp
 )
 
+set(dc24h_logging_common_sources
+    src/logging/logger.cpp
+    src/logging/logger/events.cpp
+    src/logging/logger/format.cpp
+    src/logging/logger/json.cpp
+    src/logging/logger/queue.cpp
+    src/logging/logger/text.cpp
+    src/logging/logger/writer.cpp
+)
+
 # Select the OS runtime only after defining the shared protocol and SQL targets.
 if(WIN32)
     include(cmake/Windows.cmake)

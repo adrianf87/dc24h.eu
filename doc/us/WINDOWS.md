@@ -2,7 +2,7 @@
 
 Build 92 introduces an experimental Windows profile. The native hub shares C++20 ADC login, Tiger/192, accounts, chat, search, transfers, bans, quotas, SQL migrations and OpenSSL policy with Linux. Winsock and an IOCP loop own the Windows connections. TLS uses memory BIOs so a 64-bit socket never passes through an integer file descriptor. The Linux service keeps its epoll reactor.
 
-The Windows profile supports a console process, a Service Control Manager service, local read-only WebAdmin, offline backup and recovery, and deployment of renewed ADCS certificates. Stage IV administration and the remote gateway remain Linux features. The two profiles have separate installation inventories. Production approval requires qualification on both Windows Server images.
+The Windows profile supports a console process, Service Control Manager services, local read-only WebAdmin, Stage IV account administration, offline backup and recovery, and deployment of renewed ADCS certificates. Stage IV adds email-based login, account and ban management, and audit history. The Remote WebAdmin gateway with TOTP and WebAuthn remains a Linux feature. Production approval requires qualification on both Windows Server images. [Stage IV service setup](STAGE_IV_DEDICATED_SERVICE.md)
 
 ## Build from one checkout
 
@@ -12,12 +12,14 @@ Use Node.js 24 and PowerShell 7.4 or newer. From the repository root build the R
 npm --prefix webadmin ci --no-audit --no-fund
 npm --prefix webadmin run build
 npm --prefix webadmin run build:windows
+npm --prefix webadmin run build:windows-stage4
+npm --prefix webadmin run build:stage4:ui
 ```
 
 In an up-to-date MSYS2 UCRT64 shell run the following commands. Use a separate directory for each toolchain. The [Windows workflow](../../.github/workflows/windows.yml) also runs the two dependency-free C++20 tests in `cmake/portable` with MSVC.
 
 ```sh
-pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,libgcrypt,libutf8proc,openssl,libmariadbclient,nlohmann-json,curl}
+pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,libgcrypt,libutf8proc,openssl,libmariadbclient,nlohmann-json,curl,libmaxminddb,libarchive,zlib}
 cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-win --parallel 4
 ctest --test-dir build-win --output-on-failure --no-tests=error
@@ -31,6 +33,30 @@ The default console listens on `127.0.0.1:1511` for ADC. Stop with Ctrl+C. A sep
 ./packaging/windows/package.ps1 -Build build-win -Runtime C:\msys64\ucrt64\bin -Destination build-package
 ./build-package/install.ps1 -VerifyOnly
 ```
+
+## Logs and GeoLite2
+
+Set `[logging]` options in the console INI or in the managed service's `protocol_file`. Create a dedicated log directory on local NTFS with access for SYSTEM, Administrators and the account running the hub. For the managed service, grant `NT SERVICE\dc24h` Modify rights on that directory and its log files. Relative paths resolve from the INI's directory.
+
+```ini
+[logging]
+level = info
+file = logs/dc24h.log
+connection_json_file = logs/connections.jsonl
+connections = on
+chat = on
+```
+
+Each log rotates at 16 MiB and retains one `.1` file. Apply the same retention and access controls to the rotated files, which can include connection metadata.
+
+Run the installed GeoLite2 tool from elevated PowerShell. Install all three archives together. The managed hub reads the resulting versioned set from `%ProgramData%\dc24h\maxminddb` and detects new generations during operation.
+
+```powershell
+& "$env:ProgramFiles\dc24h\bin\dc24h-maxmind.exe" status
+& "$env:ProgramFiles\dc24h\bin\dc24h-maxmind.exe" install C:\Geo\ASN.tar.gz C:\Geo\City.tar.gz C:\Geo\Country.tar.gz
+```
+
+For updates from a MaxMind account, use `configure ACCOUNT_ID LICENSE_FILE` with a protected license file. Run `check` from Windows Task Scheduler under an account that can maintain the data directory. Use `disable` to remove the saved update credentials.
 
 ## Install and update
 
@@ -48,7 +74,9 @@ The installer serializes installation, upgrades and backup operations. After an 
 
 The installed `maintenance/backup.ps1` copies the managed ProgramData files and optionally dumps the configured local MariaDB schema. It writes the resulting backup and its SHA-256 inventory to `%ProgramData%\dc24h-backups`, which is accessible to SYSTEM and Administrators. Keep a protected copy of the exact release ZIP and backup off the host. The backup contains private keys, credentials and account data.
 
-From elevated PowerShell, stop `dc24h` and other writers. Keep the hub's referenced configuration files inside `%ProgramData%\dc24h` and use relative paths within `dc24h.json`. For a database-enabled hub, supply the absolute path to the trusted MariaDB client directory. The operation needs permission to read the entire schema, including views, routines, triggers and events. Set `-SqlUser` and `-SqlPasswordFile` together when the hub account lacks those permissions. For a database-free hub, omit the MariaDB options.
+From elevated PowerShell, stop `dc24h`, the installed `dc24h-stage4` and `dc24h-webadmin` services if present, and other database writers. Keep the hub's referenced configuration files inside `%ProgramData%\dc24h` and use relative paths within `dc24h.json`. For a database-enabled hub, supply the absolute path to the trusted MariaDB client directory. The operation needs permission to read the entire schema, including views, routines, triggers and events. Set `-SqlUser` and `-SqlPasswordFile` together when the hub account lacks those permissions. For a database-free hub, omit the MariaDB options.
+
+A managed Stage IV installation adds the authority INI and SQL password, the gateway runtime JSON, and the shared account token to the protected backup. Restore stages those private files in `.stage4-state` under the recovered directory. Use the role-specific installation ACLs when restoring the Stage IV services. Reverse-proxy configuration and credentials outside the managed directories require their own backup.
 
 ```powershell
 $backup = Join-Path $env:ProgramFiles 'dc24h\maintenance\backup.ps1'
@@ -81,6 +109,23 @@ $deploy = Join-Path $env:ProgramFiles 'dc24h\maintenance\deploy-certificate.ps1'
 For scheduled renewal with win-acme, select its PEM files store with the protected export directory. Set the Script installation step to start the installed PowerShell 7 `pwsh.exe` with `-NoProfile -File`, the hook path, and the two PEM paths from the example. Run the renewal task from an account authorized for the installed hub and those files. [win-acme PEM files](https://www.win-acme.com/reference/plugins/store/pemfiles) · [win-acme Script plugin](https://www.win-acme.com/reference/plugins/installation/script)
 
 If the hub refuses the new pair, the hook restores the former files and reloads a running service. If deployment is interrupted, use `& $deploy -Recover` to restore the saved pair before proceeding. Inspect the `.tls-deploy-pending` directory and the service if recovery reports a failure.
+
+## GeoLite2 location data
+
+Run the installed `dc24h-maxmind.exe` from elevated PowerShell. It verifies and publishes the three GeoLite2 editions as a set beneath `%ProgramData%\dc24h\maxminddb`. New ADC and ADCS sessions use the selected set for country and city labels without a hub restart. An installation with an empty catalog continues to accept sessions without location labels.
+
+```powershell
+$geoip = Join-Path $env:ProgramFiles 'dc24h\bin\dc24h-maxmind.exe'
+& $geoip install 'C:\GeoIP\GeoLite2-ASN.tar.gz' 'C:\GeoIP\GeoLite2-City.tar.gz' 'C:\GeoIP\GeoLite2-Country.tar.gz'
+& $geoip status
+```
+
+For recurring updates, supply the MaxMind account ID and an administrator-only file containing its license key. The updater verifies HTTPS and uses the same restricted download and archive handling as the Linux updater. Schedule `dc24h-maxmind.exe check` through Windows Task Scheduler under an authorized administrative account. `disable` removes the automatic configuration while keeping the selected databases.
+
+```powershell
+& $geoip configure 123456 'C:\ProgramData\dc24h-backups\maxmind.license'
+& $geoip check
+```
 
 ## Configuration
 

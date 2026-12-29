@@ -99,7 +99,7 @@ export function HubPanel() {
   </div>;
 }
 
-export function OnlineUsersPanel({ csrf, role }: { csrf: string; role: "owner" | "administrator" }) {
+export function OnlineUsersPanel({ csrf, role, canKick }: { csrf: string; role: "owner" | "administrator"; canKick: boolean }) {
   const request = useAdmin(csrf);
   const activity = useOperation();
   const [presence, setPresence] = useState<Presence | null>(null);
@@ -114,7 +114,7 @@ export function OnlineUsersPanel({ csrf, role }: { csrf: string; role: "owner" |
 
   function kick(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected?.session || !presence?.moderation_instance) return;
+    if (!canKick || !selected?.session || !presence?.moderation_instance) return;
     const data = new FormData(event.currentTarget);
     const target_session = selected.session;
     const instance = presence.moderation_instance;
@@ -138,10 +138,10 @@ export function OnlineUsersPanel({ csrf, role }: { csrf: string; role: "owner" |
       <li key={user.session ?? index}><strong>{user.nickname}</strong><span>{user.transport.toUpperCase()} · {t[`role_${user.role}`]}
         {user.public_muted && <> · {t.usersPublicMute} ({t.usersMuted})</>}
         {user.private_muted && <> · {t.usersPrivateMute} ({t.usersMuted})</>}</span>
-        {presence.moderation_instance && user.session && (user.role === "guest" || roleRank[user.role] < roleRank[role]) &&
+        {canKick && presence.moderation_instance && user.session && (user.role === "guest" || roleRank[user.role] < roleRank[role]) &&
           <button type="button" disabled={activity.busy} onClick={() => setSelected(user)}>{local("Kick", "Wyrzuć")}</button>}
       </li>)}</ul> : <p className="empty-panel">{local("No users online.", "Brak użytkowników online.")}</p>)}
-    {selected && <form onSubmit={kick}>
+    {canKick && selected && <form onSubmit={kick}>
       <h3>{t.kick} · {selected.nickname}</h3>
       <label>{local("Reason", "Powód")}<input name="reason" required maxLength={256}/></label>
       <Confirm/>

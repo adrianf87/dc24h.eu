@@ -1,25 +1,20 @@
 #include "maxmind_archive.hpp"
-
+#include "maxmind_files.hpp"
+#ifndef _WIN32
 #include "bridge_http.hpp"
-#include "../private_files.hpp"
-#include "dc24h/storage/file.hpp"
+#endif
 
 #include <algorithm>
 #include <archive.h>
 #include <archive_entry.h>
-#include <cerrno>
 #include <curl/curl.h>
-#include <fcntl.h>
 #include <maxminddb.h>
 #include <memory>
-#include <regex>
-#include <unistd.h>
 #include <zlib.h>
 
 namespace dc24h::stage4::maxmind {
 namespace {
 namespace fs = std::filesystem;
-using storage::FileDescriptor;
 using nlohmann::json;
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
@@ -27,34 +22,6 @@ using namespace std::chrono_literals;
 constexpr std::size_t block_size = 64U << 10;
 constexpr auto download_host = "download.maxmind.com";
 constexpr auto storage_host = "mm-prod-geoip-databases.a2649acb697e2c09b632799562c076f2.r2.cloudflarestorage.com";
-
-FileDescriptor temporary_file(const fs::path& directory) {
-    auto name = (directory / ".archive-XXXXXX").string();
-    FileDescriptor file(::mkostemp(name.data(), O_CLOEXEC));
-    if (!file || ::unlink(name.c_str()) != 0) {
-        throw std::runtime_error("Cannot spool MaxMind data");
-    }
-    return file;
-}
-
-void rewind(int file) {
-    if (::lseek(file, 0, SEEK_SET) != 0) {
-        throw std::runtime_error("Cannot rewind MaxMind archive");
-    }
-}
-
-std::size_t read_block(int source, std::span<char> buffer) {
-    for (;;) {
-        const auto count = ::read(source, buffer.data(), buffer.size());
-        if (count < 0 && errno == EINTR) {
-            continue;
-        }
-        if (count < 0) {
-            throw std::runtime_error("Cannot read MaxMind data");
-        }
-        return static_cast<std::size_t>(count);
-    }
-}
 
 class InvalidArchive : public std::runtime_error {
 public:
@@ -78,7 +45,7 @@ void decompress(int source, std::size_t length, int target, std::size_t limit) {
     std::size_t expanded = 0;
     for (;;) {
         if (gzip.avail_in == 0 && length != 0) {
-            const auto count = read_block(source, std::span(input).first(std::min(length, input.size())));
+            const auto count = files::read_block(source, std::span(input).first(std::min(length, input.size())));
             valid_archive(count != 0);
             length -= count;
             gzip.next_in = reinterpret_cast<Bytef*>(input.data());
@@ -90,7 +57,7 @@ void decompress(int source, std::size_t length, int target, std::size_t limit) {
         const auto bytes = output.size() - gzip.avail_out;
         valid_archive(bytes <= limit - expanded && (state == Z_OK || state == Z_STREAM_END));
         expanded += bytes;
-        operations::write_all(target, {output.data(), bytes});
+        files::write_all(target, {output.data(), bytes});
         if (state == Z_STREAM_END) {
             if (gzip.avail_in == 0 && length == 0) {
                 return;
@@ -126,9 +93,9 @@ bool valid_path(std::string_view path) {
 }
 
 void extract(int compressed, std::size_t length, const Edition& edition, const fs::path& destination) {
-    const auto tar = temporary_file(destination.parent_path());
+    const auto tar = files::spool(destination.parent_path());
     decompress(compressed, length, tar.get(), edition.limit);
-    rewind(tar.get());
+    files::rewind(tar.get());
     const std::unique_ptr<archive, decltype(&archive_read_free)> package(archive_read_new(), archive_read_free);
     valid_archive(package && archive_read_support_format_tar(package.get()) == ARCHIVE_OK &&
                   archive_read_open_fd(package.get(), tar.get(), block_size) == ARCHIVE_OK);
@@ -163,10 +130,7 @@ void extract(int compressed, std::size_t length, const Edition& edition, const f
         }
         const auto base = name.substr(name.find_last_of('/') == name.npos ? 0 : name.find_last_of('/') + 1);
         valid_archive(!found && base == destination.filename().string() && kind == AE_IFREG && size > 0);
-        const FileDescriptor output(::open(destination.c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0600));
-        if (!output) {
-            throw std::runtime_error("Cannot create staged MaxMind database");
-        }
+        const auto output = files::create_file(destination);
         std::array<char, block_size> data{};
         std::size_t written = 0;
         for (;;) {
@@ -177,12 +141,10 @@ void extract(int compressed, std::size_t length, const Edition& edition, const f
             }
             written += static_cast<std::size_t>(count);
             valid_archive(written <= static_cast<std::size_t>(size));
-            operations::write_all(output.get(), {data.data(), static_cast<std::size_t>(count)});
+            files::write_all(output.get(), {data.data(), static_cast<std::size_t>(count)});
         }
         valid_archive(written == static_cast<std::size_t>(size));
-        if (::fsync(output.get()) != 0) {
-            throw std::runtime_error("Cannot sync staged MaxMind database");
-        }
+        files::sync_file(output.get());
         found = true;
     }
     valid_archive(found);
@@ -204,7 +166,7 @@ std::size_t download_body(char* data, std::size_t size, std::size_t count, void*
     }
     try {
         if (download.file >= 0) {
-            operations::write_all(download.file, {data, bytes});
+            files::write_all(download.file, {data, bytes});
         }
         download.received += bytes;
         return bytes;
@@ -241,7 +203,12 @@ struct Response {
 
 DownloadReply curl_request(const std::string& address, const std::string& credentials, bool head,
                            int output, std::chrono::seconds timeout, std::size_t limit, const Check& check) {
+#ifdef _WIN32
+    static const auto initialized = curl_global_init(CURL_GLOBAL_DEFAULT);
+    if (initialized != CURLE_OK) { throw Error(503, "download_failed"); }
+#else
     http::initialize_curl();
+#endif
     const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> client(curl_easy_init(), curl_easy_cleanup);
     if (!client) {
         throw Error(503, "download_failed");
@@ -253,6 +220,9 @@ DownloadReply curl_request(const std::string& address, const std::string& creden
     curl_easy_setopt(client.get(), CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(client.get(), CURLOPT_TIMEOUT, static_cast<long>(timeout.count()));
     curl_easy_setopt(client.get(), CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2);
+#ifdef _WIN32
+    curl_easy_setopt(client.get(), CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA));
+#endif
     curl_easy_setopt(client.get(), CURLOPT_NOBODY, head ? 1L : 0L);
     curl_easy_setopt(client.get(), CURLOPT_FILETIME, 1L);
     curl_easy_setopt(client.get(), CURLOPT_WRITEFUNCTION, download_body);
@@ -309,12 +279,7 @@ Response request(bool head, const Edition& edition, const std::string& credentia
                 break;
             }
             address = response.redirect;
-            if (output >= 0) {
-                if (::ftruncate(output, 0) != 0) {
-                    throw std::runtime_error("Cannot reset download spool");
-                }
-                rewind(output);
-            }
+            if (output >= 0) { files::reset(output); }
             continue;
         }
         if (status != 200 || (!head && !response.bytes) || response.bytes > limit) {
@@ -327,14 +292,10 @@ Response request(bool head, const Edition& edition, const std::string& credentia
 } // namespace
 
 json metadata(const fs::path& path, const Edition& edition) {
-    const FileDescriptor descriptor(::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
-    struct stat status{};
-    valid_archive(descriptor && ::fstat(descriptor.get(), &status) == 0 && S_ISREG(status.st_mode) &&
-                  status.st_uid == ::geteuid() && !(status.st_mode & 0077) && status.st_size > 0 &&
-                  static_cast<std::uintmax_t>(status.st_size) <= edition.limit);
-    const std::string mapped = "/proc/self/fd/" + std::to_string(descriptor.get());
+    const auto mapping = files::map_database(path, edition.limit);
+    valid_archive(mapping.has_value());
     MMDB_s database{};
-    valid_archive(MMDB_open(mapped.c_str(), MMDB_MODE_MMAP, &database) == MMDB_SUCCESS);
+    valid_archive(MMDB_open(mapping->filename.c_str(), MMDB_MODE_MMAP, &database) == MMDB_SUCCESS);
     const std::unique_ptr<MMDB_s, decltype(&MMDB_close)> handle(&database, MMDB_close);
     const auto& details = database.metadata;
     valid_archive(details.database_type && std::string_view(details.database_type) == edition.name &&
@@ -355,14 +316,14 @@ json metadata(const fs::path& path, const Edition& edition) {
             valid_archive(code == MMDB_SUCCESS);
         }
     }
-    return {{"edition", edition.name}, {"build_epoch", details.build_epoch}, {"size", status.st_size}};
+    return {{"edition", edition.name}, {"build_epoch", details.build_epoch}, {"size", mapping->size}};
 }
 
 void prepare_archives(const Read& read, std::size_t length, const fs::path& generation) {
     if (length <= frame_header_bytes || length > upload_bytes) {
         throw Error(400, "invalid_archives");
     }
-    const auto payload = temporary_file(generation);
+    const auto payload = files::spool(generation);
     std::array<char, block_size> block{};
     const auto deadline = Clock::now() + upload_timeout;
     for (auto remaining = length; remaining != 0;) {
@@ -373,12 +334,12 @@ void prepare_archives(const Read& read, std::size_t length, const fs::path& gene
         if (!bytes || bytes > remaining) {
             throw Error(400, "invalid_archives");
         }
-        operations::write_all(payload.get(), {block.data(), bytes});
+        files::write_all(payload.get(), {block.data(), bytes});
         remaining -= bytes;
     }
-    rewind(payload.get());
+    files::rewind(payload.get());
     std::array<char, frame_header_bytes> header{};
-    if (read_block(payload.get(), header) != header.size()) {
+    if (files::read_block(payload.get(), header) != header.size()) {
         throw Error(400, "invalid_archives");
     }
     std::array<std::size_t, editions.size()> lengths{};
@@ -432,16 +393,16 @@ std::pair<bool, bool> prepare_downloads(const json& settings, const fs::path& cu
         const auto stamp = request(true, edition, credentials, deadline, -1, 0, check, download).stamp;
         const auto recorded = cached.value(edition.name, json{});
         if (!installed.is_null() && recorded.is_number_integer() && stamp && stamp <= recorded) {
-            fs::create_hard_link(previous, destination);
+            files::retain_database(previous, destination);
             dates[edition.name] = recorded;
             continue;
         }
-        const auto payload = temporary_file(generation);
+        const auto payload = files::spool(generation);
         const auto downloaded = request(false, edition, credentials, deadline, payload.get(), remaining, check, download);
         remaining -= downloaded.bytes;
         const auto date = downloaded.stamp ? downloaded.stamp : stamp;
         dates[edition.name] = date ? json(date) : json{};
-        rewind(payload.get());
+        files::rewind(payload.get());
         json candidate;
         try {
             extract(payload.get(), downloaded.bytes, edition, destination);
@@ -451,14 +412,14 @@ std::pair<bool, bool> prepare_downloads(const json& settings, const fs::path& cu
         }
         if (!installed.is_null() && candidate.at("build_epoch") < installed.at("build_epoch")) {
             fs::remove(destination);
-            fs::create_hard_link(previous, destination);
+            files::retain_database(previous, destination);
         } else {
             changed = true;
         }
     }
     const bool publish = changed || dates != cached;
     if (publish) {
-        operations::replace_private_file(generation / "download-dates.json", dates.dump());
+        files::replace_private_file(generation / "download-dates.json", dates.dump());
     }
     return {changed, publish};
 }

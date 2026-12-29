@@ -16,6 +16,7 @@ const message = text => {
   $("#settings-message").textContent = settingsOpen ? text : "";
 };
 let csrf = "", pendingCsrf = "", registering = false, resetToken = "";
+let capabilities;
 
 // Renew the session following browser interaction. The server owns the deadline.
 const defaultIdleSeconds = 1800;
@@ -181,6 +182,7 @@ async function verify(event) {
 
 function enter(session, showMessage = true) {
   csrf = session.csrf;
+  capabilities = session.capabilities;
   pendingCsrf = "";
   $("#login").hidden = true;
   $("#verification").hidden = true;
@@ -197,7 +199,7 @@ function enter(session, showMessage = true) {
 function announceSession() {
   if (!csrf || $("#dashboard").hidden) return;
   document.dispatchEvent(new CustomEvent("stage4:authenticated", {
-    detail: { role: $("#dashboard").dataset.role, csrf },
+    detail: { role: $("#dashboard").dataset.role, csrf, capabilities },
   }));
 }
 document.addEventListener("stage4:session-request", announceSession);
@@ -205,6 +207,7 @@ function leave() {
   stopActivityTracking();
   document.dispatchEvent(new Event("stage4:logout"));
   csrf = "";
+  capabilities = undefined;
   pendingCsrf = "";
   registering = false;
   resetToken = "";

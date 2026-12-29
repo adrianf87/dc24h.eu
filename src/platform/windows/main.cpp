@@ -1,5 +1,4 @@
 #include "hub.hpp"
-#include "diagnostics.hpp"
 #include "dc24h/platform/inet.hpp"
 #include "dc24h/platform/windows.hpp"
 #include "dc24h/version.hpp"
@@ -88,13 +87,17 @@ int execute(Mode mode) {
     }
 #endif
     if (mode != Mode::run) { throw std::runtime_error("This command requires a configured database"); }
-    diagnostic(settings.log_level, DiagnosticEvent::starting);
-    try { run(settings, shutdown_source.get_token(), ready); }
+    logging::Logger logger(settings.logging);
+    logger.info("Starting dc24h.eu");
+    logger.event_json(logging::JsonCategory::hub, "hub_starting", {{"version", version}});
+    try { run(settings, logger, shutdown_source.get_token(), ready); }
     catch (...) {
-        diagnostic(settings.log_level, DiagnosticEvent::failed);
+        logger.error("Hub failure");
+        logger.event_json(logging::JsonCategory::hub, "hub_failed");
         throw;
     }
-    diagnostic(settings.log_level, DiagnosticEvent::stopped);
+    logger.info("Core stopped");
+    logger.event_json(logging::JsonCategory::hub, "hub_stopped", {{"outcome", "completed"}});
     return 0;
 }
 
@@ -125,6 +128,21 @@ BOOL WINAPI console(DWORD code) {
 }
 
 int entry(int argc, wchar_t** argv) {
+    if (argc == 4 && std::wstring_view(argv[1]) == L"--gateway-read") {
+        const std::wstring_view route = argv[2];
+        const std::pair<std::wstring_view, ApiOperation> operations[]{
+            {L"status", ApiOperation::status}, {L"users", ApiOperation::users},
+            {L"ready", ApiOperation::ready}, {L"maxmind", ApiOperation::maxmind_status},
+        };
+        for (const auto& [name, operation] : operations) {
+            if (route == name) {
+                const auto response = call_gateway_api(utf8(argv[3]), operation);
+                std::cout << response << '\n';
+                return response.starts_with("{\"error\":") ? 1 : 0;
+            }
+        }
+        return 2;
+    }
     if (argc == 3) {
         const std::wstring_view arg = argv[1];
         const std::pair<std::wstring_view, ApiOperation> operations[]{
@@ -153,7 +171,8 @@ int entry(int argc, wchar_t** argv) {
         else if (arg == L"--stop-on-stdin") { stdin_stop = true; }
         else {
             std::cerr << "Usage: dc24h.exe [--config FILE] [--service|--stop-on-stdin|--check-config|--migrate|"
-                         "--database-status|--check-database] | [--status|--users|--ready|--reload-tls] TOKEN_FILE | --version\n";
+                         "--database-status|--check-database] | [--status|--users|--ready|--reload-tls] TOKEN_FILE | "
+                         "--gateway-read status|users|ready|maxmind TOKEN_FILE | --version\n";
             return 2;
         }
     }
