@@ -2,9 +2,9 @@ name: Windows Server
 
 on:
   pull_request:
-    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94']
+    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93']
   push:
-    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94']
+    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93']
   workflow_dispatch:
 
 permissions:
