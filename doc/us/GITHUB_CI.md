@@ -16,13 +16,12 @@ Concurrency uses one group per workflow and ref with `cancel-in-progress: false`
 
 ## Windows Server 2022 and 2025 x64
 
-The `Windows Server` workflow reports two GitHub Actions checks for the PR revision
-on `main` pull requests. Each verifies the runner image and source SHA, builds the
-native hub and WebAdmin, and tests ADC, ADCS, local status, MariaDB and rollback
-from an upgrade using a pinned Build 93 revision. [Windows workflow](../../.github/workflows/windows.yml)
+The `Windows Server` workflow runs on Build 94 pushes and on pull requests to
+`main`. Both images test the native hub, MariaDB, a Build 93 upgrade with rollback,
+and Local, Stage IV and Remote WebAdmin. The Windows services use the Node.js 24
+runtime selected by CI. [Windows workflow](../../.github/workflows/windows.yml)
 
-When both checks pass on the current PR commit, add these entries to the active
-`main` ruleset with GitHub Actions as their source:
+The `Main Branch Protection` ruleset requires both GitHub Actions checks on the current PR commit.
 
 - `Native hub and WebAdmin / windows-2022`
 - `Native hub and WebAdmin / windows-2025`

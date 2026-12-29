@@ -16,13 +16,12 @@ Jedna grupa współbieżności na workflow i ref ma `cancel-in-progress: false`.
 
 ## Windows Server 2022 i 2025 x64
 
-Workflow `Windows Server` uruchamia dwie kontrole GitHub Actions dla rewizji PR
-do `main`. Każda weryfikuje obraz i SHA, buduje natywny hub i WebAdmin oraz
-sprawdza ADC, ADCS, lokalny status, MariaDB i wycofanie aktualizacji z przypiętego
-Build 93. [Workflow Windows](../../.github/workflows/windows.yml)
+Workflow `Windows Server` uruchamia się po pushu do gałęzi Build 94 i dla PR
+do `main`. Na obu obrazach testuje natywny hub, MariaDB, aktualizację z Build 93
+z wycofaniem oraz Local WebAdmin, Stage IV i Remote WebAdmin. Usługi Windows
+używają Node.js 24 wybranego przez CI. [Workflow Windows](../../.github/workflows/windows.yml)
 
-Po pomyślnym przebiegu obu kontroli na aktualnym commicie PR dodaj do aktywnego
-Rulesetu `main` osobne pozycje z GitHub Actions jako źródłem:
+Ruleset `Main Branch Protection` wymaga obu kontroli GitHub Actions dla aktualnego commita PR.
 
 - `Native hub and WebAdmin / windows-2022`
 - `Native hub and WebAdmin / windows-2025`

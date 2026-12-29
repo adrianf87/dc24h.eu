@@ -2,9 +2,9 @@ name: Windows Server
 
 on:
   pull_request:
-    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93']
+    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94']
   push:
-    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93']
+    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94']
   workflow_dispatch:
 
 permissions:
@@ -17,7 +17,7 @@ jobs:
   windows:
     name: Native hub and WebAdmin / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -131,10 +131,21 @@ jobs:
           set -euo pipefail
           cmake -S windows-build93 -B build-win93 -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC24H_ENABLE_DATABASE=ON -DBUILD_TESTING=OFF
           cmake --build build-win93 --parallel 4 --target dc24h
-      - name: Check ADC, ADCS, private status, MariaDB and Build 93 upgrade with rollback
+      - name: Stage the Node.js 24 runtime used by the Windows services
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Expected a disposable GitHub runner' }
+          $toolNode = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+          if ((& $toolNode --version) -notmatch '^v24\.') { throw 'Expected the Node.js 24 toolchain' }
+          $serviceNode = Join-Path $env:ProgramFiles 'nodejs\node.exe'
+          if ($toolNode -ne $serviceNode) {
+            $null = New-Item -ItemType Directory -Path (Split-Path -Parent $serviceNode) -Force
+            Copy-Item -LiteralPath $toolNode -Destination $serviceNode -Force
+          }
+          if ((& $serviceNode --version) -notmatch '^v24\.') { throw 'Expected Node.js 24 for SCM services' }
+      - name: Qualify ADC, ADCS, SQL, upgrade and all Windows WebAdmin profiles
         env:
           MSYS_ROOT: ${{ steps.msys.outputs.msys2-location }}
-        run: ./.github/scripts/windows-native.ps1
+        run: ./.github/scripts/windows-native.ps1 -QualifyLocalWebAdmin -QualifyStage4Maintenance -QualifyRemoteWebAdmin
       - name: Save tested Windows package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
