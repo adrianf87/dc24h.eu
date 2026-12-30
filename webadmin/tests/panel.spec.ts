@@ -219,6 +219,25 @@ test("renders real API-shaped values, exports a safe snapshot and clears unavail
     page.getByRole("button", { name: "Export snapshot" }),
   ).toBeDisabled();
 });
+test("MariaDB panel reports reachability with the startup setting enabled", async ({ page }) => {
+  let reachable: boolean | undefined;
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
+    ...data, database: { enabled: true, reachable },
+  } }));
+  await page.goto("/#database");
+  const card = page.locator(".database-card");
+  await expect(card.getByText("Enabled", { exact: true })).toBeVisible();
+  await expect(card.getByRole("status")).toHaveText("The hub has reported no MariaDB reachability result.");
+  reachable = false;
+  await page.getByRole("button", { name: "Refresh now", exact: true }).click();
+  await expect(card.getByRole("status")).toHaveText("The hub could not reach MariaDB on its last check.");
+  await expect(card.getByText("Enabled", { exact: true })).toBeVisible();
+  reachable = true;
+  await page.getByRole("button", { name: "Refresh now", exact: true }).click();
+  await page.getByRole("combobox").selectOption("pl");
+  await expect(card.getByRole("status")).toHaveText("Hub połączył się z MariaDB przy ostatnim sprawdzeniu.");
+});
+
 test("rejects malformed snapshots and supports mobile navigation without overflow", async ({
   page,
 }) => {

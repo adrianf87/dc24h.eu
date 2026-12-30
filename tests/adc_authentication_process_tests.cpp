@@ -1682,6 +1682,32 @@ void live_mute(const Suite& suite) {
     }
 }
 
+void stage4_kick_after_stale_instance(const Suite& suite) {
+    Config config(suite.options, suite.database.config(), suite.key, false);
+    config.enable_api();
+    Hub hub(suite.options, config);
+    Peer target(hub, config);
+    target.login("Stage4KickTarget", 104);
+    Json directory;
+    hub.wait_for([&] {
+        directory = config.api("/api/v1/users");
+        return directory.at("users").size() == 1;
+    });
+    const auto instance = directory.at("moderation_instance").get<std::string>();
+    auto stale = instance;
+    stale.at(0) = stale.at(0) == '0' ? '1' : '0';
+    constexpr std::string_view path = "/api/v1/stage4/kick";
+    Form kick{{"session_digest", std::string(64, 'a')}, {"instance", stale}, {"confirm", "KICK"},
+        {"target_session", directory.at("users").at(0).at("session").get<std::string>()}, {"reason", "Stage IV test"}};
+    expect_equal(config.api(path, kick, 409).at("error"), "stale_session");
+    kick["instance"] = instance;
+    expect_equal(config.api(path, kick), (Json{{"kicked", true}}));
+    expect_equal(target.line(), R"(ISTA 230 Stage\sIV\stest)");
+    expect_equal(target.line(), "IQUI " + target.sid + R"( TL0 MSStage\sIV\stest)");
+    target.terminal();
+    hub.stop();
+}
+
 void stage4_delayed_kick(const Suite& suite) {
     Config config(suite.options, suite.database.config(), suite.key, false);
     config.enable_api();
@@ -2492,7 +2518,8 @@ void run_adc(const Suite& suite, const std::string& seeder, bool live_only) {
     }
     seed_web_sessions(suite);
     // Keep case names in CTest output without logging wire data or the terminal transcript.
-    for (const auto& [name, test] : {std::pair{"Stage IV delayed kick", &stage4_delayed_kick},
+    for (const auto& [name, test] : {std::pair{"Stage IV direct kick after a stale instance", &stage4_kick_after_stale_instance},
+              {"Stage IV delayed kick", stage4_delayed_kick},
               {"raw challenges", raw_challenges},
               {"shared Owner", shared_owner}, {"verified PID/CID", verified_identity},
               {"role and global user limits", user_limits}, {"pinger", pinger}, {"roster roles", roster_roles},

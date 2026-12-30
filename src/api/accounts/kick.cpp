@@ -75,7 +75,7 @@ KickSpec specification(const Fields& fields, std::uint64_t target, std::string o
 }
 
 std::pair<audit::KickEvent,bool> prepare(database::Connection& connection, Stage4Actor actor, KickSpec spec,
-    std::string_view instance, const LiveModerator& live) {
+    std::string_view instance, const LiveModerator& live, Clock::time_point* last_request = nullptr) {
     const auto verifier = authorized(connection,actor);
     if (!spec.details.note.empty() && !security::allows(actor.role,security::Permission::manage_configuration)) {
         throw HttpError{403,"forbidden"};
@@ -88,6 +88,13 @@ std::pair<audit::KickEvent,bool> prepare(database::Connection& connection, Stage
         }
     }
     if (spec.details.instance != instance) { throw HttpError{409,"stale_session"}; }
+    if (last_request) {
+        const auto now = Clock::now();
+        if (*last_request != Clock::time_point{} && now - *last_request < std::chrono::seconds(1)) {
+            throw HttpError{429,"rate_limited"};
+        }
+        *last_request = now;
+    }
     std::optional<adc::LoginHub::BanTarget> selected;
     if (!live([&](adc::LoginHub& hub) { selected = hub.kick_target(verifier,spec.target); })) {
         throw HttpError{503,"unavailable"};
@@ -431,7 +438,6 @@ AccountHandler stage4_kick_handler(database::Options options, std::string instan
             } else if (detailed) {
                 fields.exact({"session_digest","target_session","instance","reason","confirm","operation_id","category","staff_note"});
             } else { fields.exact({"session_digest","target_session","instance","reason","confirm"}); }
-            const auto at = Clock::now();
             const auto operation = detailed ? fields.get("operation_id") : std::string_view{};
             const auto target = number(fields.get("target_session"));
             const auto spec = specification(fields,target,std::string(operation),detailed,"standard");
@@ -442,9 +448,7 @@ AccountHandler stage4_kick_handler(database::Options options, std::string instan
                     return kick_result(*prior,true);
                 }
             }
-            if (last != Clock::time_point{} && at-last < std::chrono::seconds(1)) { throw HttpError{429,"rate_limited"}; }
-            last = at;
-            auto [event,created] = prepare(connection,actor,spec,instance,live);
+            auto [event,created] = prepare(connection,actor,spec,instance,live,&last);
             if (!created) { return kick_result(event,true); }
             auto [result,saved] = execute(connection,actor,live,std::move(event));
             if (!saved) { delays->remember(result); }

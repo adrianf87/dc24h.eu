@@ -140,7 +140,14 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
     const previous = active.current;
     active.current = null;
     previous?.abort();
+    previousUptime.current = 0n;
+    lastObservation.current = null;
     setSnapshot(null);
+    setChecked(null);
+    setStale(false);
+    setSamples([]);
+    setSearchSamples([]);
+    setTransferSamples([]);
     setLastRead("connecting");
     await refresh();
   }, [refresh]);

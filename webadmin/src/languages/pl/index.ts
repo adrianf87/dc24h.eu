@@ -779,9 +779,10 @@ export const pl = {
   rejectsHint: "Połączenia odrzucone przez limity",
   securityNote:
     "Liczniki opisują limity zasobów. Hub odświeża z bazy dostęp do kont i blokady kont, CID oraz IP.",
-  dbNote:
-    "Wartość określa, czy połączenie z bazą skonfigurowano przy starcie. Nie jest to bieżący test dostępności bazy.",
   dbUnavailable: "Połącz hub, aby zobaczyć ustawienie bazy.",
+  dbReachable: "Hub połączył się z MariaDB przy ostatnim sprawdzeniu.",
+  dbUnreachable: "Hub nie połączył się z MariaDB przy ostatnim sprawdzeniu.",
+  dbNoObservation: "Hub nie podał wyniku sprawdzenia dostępności MariaDB.",
   dbTitle: "Połączenie MariaDB",
   dbLabel: "Ustawienie startowe",
   openMenu: "Otwórz nawigację",

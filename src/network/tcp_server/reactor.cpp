@@ -186,6 +186,8 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                 published_capacity = capacity;
             }
         }
+        observed_unix_ms_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count(), std::memory_order_release);
     };
     security::TokenBucket accept_budget(options_.security.accept_attempts);
     security::TokenBucket tls_start_budget(options_.security.tls_starts);

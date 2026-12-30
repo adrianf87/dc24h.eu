@@ -72,7 +72,7 @@ export interface HubSnapshot {
   dashboard?: DashboardSnapshot;
   search?: SearchSnapshot;
   transfers?: TransferSnapshot;
-  database: { enabled: boolean };
+  database: { enabled: boolean; reachable?: boolean };
   configuration?: StartupConfiguration;
   monitoring?: MonitoringSample;
 }
@@ -258,7 +258,8 @@ export function parseSnapshot(value: unknown): HubSnapshot {
         server.hub_description === undefined || server.hub_topic === undefined)) ||
     (server.hub_send_user_info !== undefined && !isSendUserInfo(server.hub_send_user_info)) ||
     (server.user_limit_revision !== undefined && !isUint64Decimal(server.user_limit_revision)) ||
-    typeof database.enabled !== "boolean"
+    typeof database.enabled !== "boolean" ||
+    (database.reachable !== undefined && typeof database.reachable !== "boolean")
   ) {
     throw new Error("Invalid API schema");
   }
@@ -355,7 +356,8 @@ export function parseSnapshot(value: unknown): HubSnapshot {
     users: userValues,
     ...(root.user_capacity === undefined ? {} : { user_capacity: parseUserCapacityUsage(root.user_capacity) }),
     chat: chatValues,
-    database: { enabled: database.enabled },
+    database: { enabled: database.enabled,
+      ...(database.enabled && database.reachable !== undefined ? { reachable: database.reachable } : {}) },
     ...(configuration === undefined ? {} : {configuration}),
     ...(search === undefined ? {} : { search }),
     ...(transfers === undefined ? {} : { transfers }),

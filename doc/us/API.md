@@ -326,6 +326,8 @@ Counters are independently sampled atomics, not one transactional snapshot. `cor
 
 Missing/incorrect authentication gives 401 and `WWW-Authenticate: Bearer realm="dc24h-admin"` before route/method lookup. Error bodies are fixed JSON such as `{"error":"unauthorized"}`, `not_found`, `method_not_allowed`, `bad_request` and `headers_too_large`; no input or exception text is echoed. The token's length/format is not secret, and no remote brute-force resistance is claimed for processes already running as the service UID.
 
+On Linux and Windows, `observation.observed_unix_ms` records when the hub reactor last sampled its counters. Remote WebAdmin uses this time to bound the age of a status response.
+
 ## HTTP subset and resource limits
 
 The parser incrementally validates HTTP/1.1 framing, origin-form paths and CRLF endings. It requires exactly one Host with a registered name, IPv4 address or bracketed IP literal, optionally followed by a numeric port through 65535. It rejects duplicate headers, folded lines, controls, non-ASCII bytes, Transfer-Encoding, Expect, Upgrade and received trailing bytes. The limits are 8192 request bytes, 32 headers and 1024 request-line bytes. The maintenance service and selected hub POST routes accept bounded URL-encoded forms with an exact Content-Length. Other requests may omit the length or use `0`. Each connection serves one request at most.

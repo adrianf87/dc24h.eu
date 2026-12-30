@@ -137,6 +137,7 @@ struct Statistics {
     std::uint64_t accept_pauses{};
     security::TransportStatistics transport_security{};
     std::optional<users::CapacityStatus> user_capacity_status{};
+    std::optional<std::int64_t> observed_unix_ms{};
 };
 
 class TcpServer final {
@@ -227,6 +228,7 @@ private:
     std::atomic<std::uint64_t> sessions_created_{0}, sessions_completed_{0};
     std::atomic<std::uint64_t> login_samples_{0}, login_last_ms_{0}, login_max_ms_{0};
     std::atomic<std::uint64_t> reactor_samples_{0}, reactor_last_ms_{0}, reactor_max_ms_{0};
+    std::atomic<std::int64_t> observed_unix_ms_{0};
     std::array<std::atomic<std::uint64_t>, chat::statistic_names.size()> chat_statistics_{};
     std::array<std::atomic<std::uint64_t>, search::statistic_names.size()> search_statistics_{};
     std::atomic<std::uint64_t> tracked_searches_{};

@@ -323,6 +323,8 @@ alpha-0.9.11 dodaje obiekt `monitoring` w tej samej odpowiedzi statusu. To jedna
 
 Liczniki są niezależnymi odczytami atomowymi, nie jedną transakcją. `core_running` podaje tylko stan Core, nie pełne logowanie/gotowość ADC. Uptime pochodzi z zegara monotonicznego od przygotowania transportu/API po opcjonalnym połączeniu bazy; nie jest wiekiem procesu według zegara ściennego. `database.enabled` opisuje konfigurację startową. W hubie z włączoną MariaDB pole `database.reachable` zwraca ostatni wynik sprawdzenia dostępności przez wątek bazy. Żądania nie wykonują SQL. API nie zwraca adresów klientów, nicków, ramek, ścieżek, sekretów ani ustawień administracyjnych. Nieznane ścieżki (również query string) dają 404 po autoryzacji; inne metody dają 405 i `Allow: GET`. HEAD jest nieobsługiwane (405), bez treści odpowiedzi.
 
+Na Linuksie i Windows `observation.observed_unix_ms` wskazuje czas ostatniego odczytu liczników w reaktorze huba. Remote WebAdmin używa tego czasu do sprawdzenia wieku odpowiedzi.
+
 Brak/błędne uwierzytelnienie daje 401 i `WWW-Authenticate: Bearer realm="dc24h-admin"` przed sprawdzeniem trasy/metody. Błędy to stały JSON: `{"error":"unauthorized"}`, `not_found`, `method_not_allowed`, `bad_request`, `headers_too_large`; bez danych wejściowych i treści wyjątków. Długość/format tokena nie są tajne; nie deklarujemy ochrony przed brute force ze strony procesów już działających jako UID usługi.
 
 ## Podzbiór HTTP i ograniczenia zasobów

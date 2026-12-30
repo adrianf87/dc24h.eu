@@ -779,9 +779,10 @@ export const us = {
   rejectsHint: "Connections rejected by security limits",
   securityNote:
     "Counters describe resource limits. The hub refreshes account access and account, CID and IP bans from the database.",
-  dbNote:
-    "This value reflects whether a database connection was configured at startup. It is not a live database health check.",
   dbUnavailable: "Connect the hub to see its database setting.",
+  dbReachable: "The hub reached MariaDB on its last check.",
+  dbUnreachable: "The hub could not reach MariaDB on its last check.",
+  dbNoObservation: "The hub has reported no MariaDB reachability result.",
   dbTitle: "MariaDB connection",
   dbLabel: "Startup setting",
   openMenu: "Open navigation",

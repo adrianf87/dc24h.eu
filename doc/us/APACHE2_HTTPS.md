@@ -6,6 +6,8 @@ The [HTTPS example](../../config/apache2-webadmin-https.conf.example), introduce
 
 - `config/apache2-webadmin-https.conf.example` configures HTTP port 80 and HTTPS port 443 with `dc24h.eu` as the example hostname.
 - `config/apache2-webadmin.conf.example` serves the standalone loopback HTTP preview on port 8080.
+
+The Stage IV installer also ships both static preview templates in `/opt/dc24h/config` during installation and upgrade.
 - `webadmin/dist/` contains the production build. Use the Node/npm toolchain from [WEBADMIN.md](WEBADMIN.md).
 - Use Apache 2.4.42 or later with OpenSSL 1.1.1 or later and the ssl, headers, alias, dir, mime, authz_core and authz_host modules.
 

@@ -404,6 +404,8 @@ void global_admission_budget(dc24h::logging::Logger& logger) {
     std::exception_ptr error;
     auto worker = run_with_faults(server, fixture, error);
     wait_for([&] { return server.listeners_ready(); }, "Rate fixture listeners never became ready");
+    const auto initial_observation = server.statistics().observed_unix_ms;
+    require(initial_observation.has_value(), "Ready reactor must publish an observation timestamp");
     const LoopbackClient existing(fixture.addresses[0]);
     wait_for([&] { return server.statistics().transport_security.accept_rate_pauses == 1; }, "Rate pause was not observed");
     require(server.statistics().accept_cooldown && fixture.listener_mask == 0, "Rate pause left a listener watched");
@@ -412,6 +414,8 @@ void global_admission_budget(dc24h::logging::Logger& logger) {
     require(server.statistics().accepted == 1, "Second listener bypassed the global attempt budget");
     queued.negotiate();
     require(server.statistics().accepted == 2 && server.statistics().rejected == 0, "Queued client did not recover");
+    wait_for([&] { return server.statistics().observed_unix_ms > initial_observation; },
+             "Reactor observation timestamp never advanced");
     server.request_stop();
     worker.join();
     if (error) { std::rethrow_exception(error); }

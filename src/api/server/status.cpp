@@ -108,12 +108,10 @@ std::string monitoring_json(const Snapshot& value) {
 } // namespace
 
 std::string status_json(const Snapshot& value, const ApiCounters* api) {
-    // Emitted by the C++ status owner at the point of taking/serializing its
-    // current snapshot. This UTC clock is not a monotonic time source: Node
-    // bounds skew, and the browser ages the already-validated receipt using
-    // performance.now() rather than trusting subsequent wall-clock changes.
-    const auto observed_unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
+    // Keep the reactor's observation even when the API worker responds later.
+    const auto observed_unix_ms = value.observed_unix_ms ? *value.observed_unix_ms :
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
     std::string chat_json{"{"};
     // Names are a fixed allowlist; values contain aggregate counters only.
     for (std::size_t i = 0; i < chat::statistic_names.size(); ++i) {

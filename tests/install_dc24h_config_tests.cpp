@@ -293,6 +293,18 @@ void language_catalog_merge(const fs::path& source) {
             "Upgrade merge omitted a permission refusal");
     require(dc24h::installer::merge_language_catalog(shipped, shipped) == shipped,
             "Unchanged shipped catalog was rewritten");
+    const std::string bom = "\xEF\xBB\xBF";
+    const auto custom = bom + "Welcome\tWłasne powitanie\r\nStatus\tWłasny status";
+    const auto stock = bom + "Welcome\tPowitanie\nGoodbye\tDo widzenia\n";
+    const auto updated = custom + "\r\nGoodbye\tDo widzenia\r\n";
+    require(dc24h::installer::merge_language_catalog(custom, stock) == updated,
+            "Upgrade duplicated the first key or changed the catalog format");
+    require(dc24h::installer::merge_language_catalog(updated, stock) == updated,
+            "Catalog upgrade must be idempotent");
+    require(dc24h::installer::merge_language_catalog(custom, "Status\tStatus\n") == custom,
+            "A catalog with no missing keys need not gain a final newline");
+    require(dc24h::installer::merge_language_catalog(bom, stock) == stock,
+            "Upgrade must preserve a leading BOM without inserting another one");
 }
 
 int main(int argc, char** argv) {

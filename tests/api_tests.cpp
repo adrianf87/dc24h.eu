@@ -285,6 +285,7 @@ void lifecycle() {
         }
         return reply;
     };
+    constexpr std::int64_t sample_time = 1'700'000'000'000;
     std::atomic<int> readiness{};
     const auto status = [&] {
         const auto stage = readiness.load();
@@ -293,6 +294,7 @@ void lifecycle() {
         state.listeners_ready = stage == 1 || stage == 3;
         state.accept_cooldown = stage == 2;
         state.accept_pauses = stage >= 2 ? 1 : 0;
+        state.observed_unix_ms = sample_time;
         return state;
     };
     {
@@ -318,6 +320,7 @@ void lifecycle() {
         require(request("/api/v1/ready").starts_with("HTTP/1.1 503 "));
         require(request("/api/v1/health").starts_with("HTTP/1.1 200 "));
         const auto cooldown = request("/api/v1/status");
+        require(cooldown.find("\"observed_unix_ms\":" + std::to_string(sample_time)) != std::string::npos);
         require(cooldown.find("\"listeners_started\":true,\"accepting\":false,\"accept_cooldown\":true,") != std::string::npos);
         require(cooldown.find("\"accept_pauses\":1") != std::string::npos);
         readiness = 3;

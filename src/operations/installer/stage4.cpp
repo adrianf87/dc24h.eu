@@ -31,7 +31,6 @@ constexpr auto assets_directory = "/usr/local/share/dc24h/stage4";
 constexpr auto bootstrap = "/usr/local/sbin/dc24h-stage4-init";
 constexpr auto sysusers = "/etc/sysusers.d/dc24h-stage4-webadmin.conf";
 constexpr auto apache = "/etc/apache2/sites-available/dc24h-stage4-webadmin.conf";
-constexpr auto private_proxy_example = "config/apache2-webadmin-https-proxy.conf.example";
 constexpr auto remote_build = "build:remote:ci";
 constexpr auto remote_tools_build = "build:remote:tools";
 constexpr auto remote_bundle = "remote-main.mjs";
@@ -418,14 +417,12 @@ json planned_manifest(const fs::path& source, const fs::path& node) {
     }
     add_file(manifest, "config", sysusers, "config/dc24h-stage4-webadmin.sysusers.example");
     for (const auto* file : {"dc24h-control.service.example", "dc24h-control.sysusers.example",
-                             "49-dc24h-control.rules.example"}) {
+                             "49-dc24h-control.rules.example", "apache2-webadmin.conf.example",
+                             "apache2-webadmin-https.conf.example", "apache2-webadmin-https-proxy.conf.example"}) {
         const auto path = fs::path("config") / file;
         if (fs::is_regular_file(source / path)) {
             add_file(manifest, "config", target / path, path);
         }
-    }
-    if (fs::is_regular_file(source / private_proxy_example)) {
-        add_file(manifest, "config", target / private_proxy_example, private_proxy_example);
     }
     add_file(manifest, "apache", apache, "config/apache2-webadmin-public.conf.example");
     const auto units = services.at("units").get<Args>();

@@ -22,6 +22,16 @@ test("accepts the C++ status contract and strips unrecognized fields", () => {
   assert.equal(duration(0), "0s");
   assert.match(duration(90000, "pl-PL"), /^1.*d.*1.*godz/u);
 });
+test("the local panel can read MariaDB reachability from new hub versions", () => {
+  assert.deepEqual(parseSnapshot({ ...snapshot, database: { enabled: true } }).database, { enabled: true });
+  for (const reachable of [true, false]) {
+    const database = { enabled: true, reachable };
+    const candidate = { ...snapshot, database: { ...database, private_path: "never-forward" } };
+    assert.deepEqual(parseSnapshot(candidate).database, database);
+    assert.deepEqual(parseRemoteSummary(candidate), parseRemoteSummary(snapshot));
+  }
+  assert.throws(() => parseSnapshot({ ...snapshot, database: { enabled: true, reachable: "false" } }));
+});
 test("status requires the dc24h product ID, brand and API version on both paths", () => {
   assert.throws(() => parseSnapshot({ ...snapshot, api_version: "v2" }), UnsupportedStatusContract);
   assert.equal(parseSnapshot(snapshot).server.name, "dc24h.eu");

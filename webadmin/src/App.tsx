@@ -777,7 +777,11 @@ export default function App({ mode }: { mode: WebAdminMode }) {
                     : t.disabled
                   : t.unavailable}
               </Badge>
-              <p>{snapshot ? t.dbNote : t.dbUnavailable}</p>
+              {!snapshot && <p>{t.dbUnavailable}</p>}
+              {snapshot?.database.enabled && <p role="status">{
+                snapshot.database.reachable === undefined ? t.dbNoObservation :
+                  snapshot.database.reachable ? t.dbReachable : t.dbUnreachable
+              }</p>}
               <span className="database-footnote">
                 <Clock3 size={14} />
                 {t.dbLabel}
