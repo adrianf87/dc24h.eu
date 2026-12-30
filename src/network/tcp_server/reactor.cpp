@@ -186,6 +186,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                 published_capacity = capacity;
             }
         }
+        observed_at_.store(Clock::now(), std::memory_order_relaxed);
         observed_unix_ms_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count(), std::memory_order_release);
     };

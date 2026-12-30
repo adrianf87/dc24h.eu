@@ -84,7 +84,7 @@ void Logger::write_output(bool json, const Record& record, RecordResult result) 
                 message = "Text log write failed";
                 event = "text_sink_unavailable";
             } else {
-                if (stats.state == SinkState::healthy && now >= next_text_failure_report_) {
+                if (!text_failure_reported_ && now >= next_text_failure_report_) {
                     next_text_failure_report_ = now + std::chrono::seconds(5);
                     text_failure_reported_ = true;
                     message = "Text log write failed";

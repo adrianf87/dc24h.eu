@@ -147,6 +147,7 @@ public:
 
     void certificate(const fs::path& chain, const fs::path& key, const std::string& domain) const {
         create_loopback_certificate(openssl, chain, key, chain.parent_path() / "openssl.log", "DNS:" + domain, domain);
+        fs::permissions(chain, fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
     }
 
     const fs::path root;
@@ -230,6 +231,7 @@ void certificates(const BrowserFixture& fixture) {
         "-subj", "/CN=" + std::string(panel_domain), "-addext", "subjectAltName=DNS:" + std::string(panel_domain),
         "-addext", "basicConstraints=critical,CA:TRUE", "-out", ca.string(), "-keyout", ca_key.string()},
         directory.path / "ca.log", "Generate an installer certificate fixture");
+    fs::permissions(ca, fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
     rejects([&] { verify_certificate({ca, ca_key, false}, panel_domain, false); }, "server leaf");
 
     const auto uid = ::geteuid();
@@ -267,6 +269,9 @@ void certificates(const BrowserFixture& fixture) {
     const auto archived = archive / lineage.filename();
     fs::create_directories(lineage);
     fs::create_directories(archived);
+    for (const auto& path : {live.parent_path(), live, archive, lineage, archived}) {
+        fs::permissions(path, fs::perms::owner_all);
+    }
     for (const auto& [name, version] : {std::pair{"fullchain.pem", "fullchain1.pem"}, {"privkey.pem", "privkey1.pem"}}) {
         fs::copy_file(directory.path / "webadmin" / name, archived / version);
         fs::create_symlink(fs::path("../../archive") / lineage.filename() / version, lineage / name);

@@ -83,7 +83,7 @@ Utwórz bazę i osobne konto narzędziami administratora MariaDB. Nie uruchamiaj
 
 Hasło umieść w zwykłym pliku należącym do efektywnego UID procesu, z jednym dowiązaniem twardym, długością 1–4096 bajtów i bez uprawnień grupy oraz innych. Wszystkie katalogi nadrzędne muszą należeć do roota lub efektywnego UID. Zapis dla grupy lub innych jest dopuszczalny w katalogu z ustawionym bitem sticky. Użyj ścieżki bez dowiązań symbolicznych. Po odczycie hub porównuje tożsamość pliku, uprawnienia, rozmiar i znaczniki czasu oraz sprawdza, czy nazwa nadal wskazuje ten sam plik. Usuwa jedno końcowe LF lub CRLF i odrzuca znaki sterujące.
 
-Użyj `socket` do jawnego połączenia Unix. Do połączenia TCP pozostaw pustą wartość `socket`, ustaw `host` i opcjonalnie `port`. Komunikaty pomijają hasła, SQL, ścieżki i surowe błędy serwera.
+Użyj `socket` do jawnego połączenia Unix. Na Linuksie wynikowa ścieżka gniazda może mieć do 107 bajtów. Do połączenia TCP pozostaw pustą wartość `socket`, ustaw `host` i opcjonalnie `port`. Komunikaty pomijają hasła, SQL, ścieżki i surowe błędy serwera.
 
 ```ini
 [database]

@@ -150,6 +150,14 @@ void boundaries_and_precedence() {
     require(parsed.settings.network.listeners.empty(), "TLS-only CLI exposed plaintext");
     const auto duplicate = fx.write("[network]\nlisten=[::1]:411\nlisten=[0:0:0:0:0:0:0:1]:411\n");
     invalid([&] { (void)parse({"dc24h", "--config", duplicate.string()}); });
+    invalid([&] { (void)parse({"dc24h", "--listen", "0.0.0.0:411", "--listen", "127.0.0.1:411"}); });
+    invalid([&] {
+        (void)parse({"dc24h", "--listen", "[::1]:1511", "--adcs-listen", "[0:0:0:0:0:0:0:0]:1511",
+                     "--tls-cert", "cert.pem", "--tls-key", "key.pem"});
+    });
+    (void)parse({"dc24h", "--listen", "0.0.0.0:411", "--listen", "[::]:411"});
+    (void)parse({"dc24h", "--listen", "127.0.0.1:411", "--listen", "127.0.0.2:411"});
+    (void)parse({"dc24h", "--listen", "0.0.0.0:0", "--listen", "127.0.0.1:0"});
     invalid([&] { (void)parse({"dc24h", "--listen", "none", "--check-config"}); });
     invalid([&] { (void)parse({"dc24h", "--listen", "127.0.0.1:0", "--log-file", "--check-config"}); });
     invalid([&] { (void)parse({"dc24h", "--tls-cert", std::string(4096, 'x')}); });
@@ -247,8 +255,9 @@ void command_line_user_ceiling() {
     Fixture fixture;
     const auto ini = fixture.write("[network]\nmax_connections=8\n[users]\nmax_sessions=6\nmax_users=4\n"
                                    "[hub]\nprofile_file=profile.ini\n");
-    fixture.write("name=Test Hub\ndescription=Direct Connect\ntopic=\nusers.max_users=5\n"
-                  "users.max_users_0=3\n", "profile.ini");
+    const auto profile_path = fixture.write("name=Test Hub\ndescription=Direct Connect\ntopic=\nusers.max_users=5\n"
+                                            "users.max_users_0=3\n", "profile.ini");
+    require(::chmod(profile_path.c_str(), 0600) == 0, "Cannot set private fixture profile permissions");
     const auto settings = parse({"dc24h", "--config", ini.string(), "--max-users", "2"}).settings;
     dc24h::configuration::HubProfile profile(settings);
     auto current = profile.get();
@@ -508,13 +517,16 @@ int main() {
             require(safe.connect_timeout_seconds==8&&safe.read_timeout_seconds==2&&safe.write_timeout_seconds==9,"Timeout inheritance differs");
             const auto text=dc24h::api::configuration_json(safe);
             require(text.find("Private")==std::string::npos&&text.find("private-")==std::string::npos,"Public settings leak paths/credentials");
-            auto tcp = safe;
-            tcp.database_transport = dc24h::api::DatabaseTransport::tcp;
+            auto tcp_settings = settings;
+            tcp_settings.database.socket.clear();
+            tcp_settings.database.host = "private-database.example";
+            auto tcp = dc24h::configuration::public_settings(tcp_settings);
             tcp.administrative_services = false;
             tcp.ban_management = false;
             const auto limited = dc24h::api::configuration_json(tcp);
             require(text.find(R"("transport":"unix")") != std::string::npos &&
                 limited.find(R"("transport":"tcp")") != std::string::npos, "Wrong database transport projection");
+            require(limited.find("private-database.example") == std::string::npos, "Public settings leak the database host");
             require(limited.find(R"("key":"users.kick","implemented":true)") != std::string::npos &&
                 limited.find(R"("key":"users.ban","implemented":false)") != std::string::npos &&
                 limited.find(R"("key":"accounts.manage","implemented":false)") != std::string::npos,

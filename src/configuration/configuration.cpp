@@ -4,23 +4,34 @@ namespace dc24h::configuration {
 using namespace detail;
 
 namespace {
-void validate_endpoints(const std::vector<network::Endpoint>& list, std::unordered_set<std::string>& seen) {
+struct ListenerAddress {
+    int family;
+    std::uint16_t port;
+    std::array<unsigned char, 16> bytes{};
+
+    [[nodiscard]] bool wildcard() const noexcept { return bytes == decltype(bytes){}; }
+};
+
+void validate_endpoints(const std::vector<network::Endpoint>& list, std::vector<ListenerAddress>& seen) {
     for (const auto& endpoint : list) {
         const bool ipv6 = endpoint.address.find(':') != std::string::npos;
         (void)network::parse_endpoint((ipv6 ? "[" + endpoint.address + "]" : endpoint.address)
                                      + ":" + std::to_string(endpoint.port));
-        std::array<unsigned char, 16> address{};
-        std::array<char, INET6_ADDRSTRLEN> normalized{};
-        const int family = ipv6 ? AF_INET6 : AF_INET;
-        if (::inet_pton(family, endpoint.address.c_str(), address.data()) != 1 ||
-            ::inet_ntop(family, address.data(), normalized.data(), normalized.size()) == nullptr) {
+        // Port zero requests independent ephemeral sockets, so it may be repeated.
+        if (endpoint.port == 0) { continue; }
+        ListenerAddress address{ipv6 ? AF_INET6 : AF_INET, endpoint.port};
+        if (::inet_pton(address.family, endpoint.address.c_str(), address.bytes.data()) != 1) {
             throw std::invalid_argument("Invalid listener address");
         }
-        const auto key = std::string(normalized.data()) + ":" + std::to_string(endpoint.port);
-        // Port zero requests independent ephemeral sockets, so it may be repeated.
-        if (endpoint.port != 0 && !seen.insert(key).second) {
-            throw std::invalid_argument("Duplicate listener endpoint");
+        for (const auto& previous : seen) {
+            // Hub IPv6 sockets are IPv6-only, even for the wildcard.
+            if (previous.family != address.family || previous.port != address.port) { continue; }
+            if (previous.bytes == address.bytes) { throw std::invalid_argument("Duplicate listener endpoint"); }
+            if (previous.wildcard() || address.wildcard()) {
+                throw std::invalid_argument("Wildcard listener overlaps another endpoint");
+            }
         }
+        seen.push_back(address);
     }
 }
 } // namespace
@@ -96,7 +107,7 @@ void validate(const Settings& settings) {
         (!tls && (!net.tls_certificate.empty() || !net.tls_private_key.empty()))) {
         throw std::invalid_argument("ADCS requires listeners, a certificate and a private key");
     }
-    std::unordered_set<std::string> endpoints;
+    std::vector<ListenerAddress> endpoints;
     validate_endpoints(net.listeners, endpoints);
     validate_endpoints(net.tls_listeners, endpoints);
     reject_alias(settings.api.socket_path, {settings.source_file, net.tls_certificate, net.tls_private_key,
@@ -129,6 +140,8 @@ api::ConfigurationSnapshot public_settings(const Settings& settings, bool mainte
     const auto timeouts=database::effective_timeouts(settings.database);
     api::ConfigurationSnapshot out;
     out.maintenance=maintenance;out.database_enabled=settings.database.enabled;
+    out.database_transport = settings.database.host.empty()
+        ? api::DatabaseTransport::unix_socket : api::DatabaseTransport::tcp;
     out.timeout_seconds=settings.database.timeout;out.connect_timeout_seconds=timeouts.connect;
     out.read_timeout_seconds=timeouts.read;out.write_timeout_seconds=timeouts.write;
     out.authentication_enabled=settings.authentication.enabled;out.require_tls=settings.authentication.require_tls;

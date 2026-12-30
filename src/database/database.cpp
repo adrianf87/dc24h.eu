@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <new>
 #include <stdexcept>
+#ifndef _WIN32
+#include <sys/un.h>
+#endif
 
 namespace dc24h::database {
 Timeouts effective_timeouts(const Options& options) noexcept {
@@ -12,6 +15,12 @@ Timeouts effective_timeouts(const Options& options) noexcept {
         options.write_timeout ? options.write_timeout : options.timeout};
 }
 namespace {
+#ifdef _WIN32
+constexpr std::size_t unix_socket_limit = 4096;
+#else
+constexpr std::size_t unix_socket_limit = sizeof(sockaddr_un::sun_path) - 1;
+#endif
+
 const char* diagnostic(ErrorKind kind) noexcept {
     switch (kind) {
     case ErrorKind::initialization: return "Database initialization failed";
@@ -53,9 +62,8 @@ void validate(const QueryLimits& limits) {
 void validate(const Options& options) {
     const bool has_host = !options.host.empty();
     const bool has_socket = !options.socket.empty();
-    const bool endpoint_ok = (has_host != has_socket) &&
-        (has_host ? (clean(options.host, 253) && options.port >= 1 && options.port <= 65535)
-                  : (clean(options.socket, 4096) && options.port >= 1 && options.port <= 65535));
+    const bool endpoint_ok = (has_host != has_socket) && options.port >= 1 && options.port <= 65535 &&
+        (has_host ? clean(options.host, 253) : clean(options.socket, unix_socket_limit));
     if (!identifier(options.name) || !clean(options.user, 128) ||
         options.timeout == 0 || options.timeout > 60 || options.connect_timeout > 60 ||
         options.read_timeout > 60 || options.write_timeout > 60 || !endpoint_ok ||

@@ -294,7 +294,10 @@ void lifecycle() {
         state.listeners_ready = stage == 1 || stage == 3;
         state.accept_cooldown = stage == 2;
         state.accept_pauses = stage >= 2 ? 1 : 0;
-        if (stage != 0) { state.observed_unix_ms = sample_time; }
+        if (stage != 0) {
+            state.observed_unix_ms = sample_time;
+            state.observed_at = std::chrono::steady_clock::now() - std::chrono::seconds(2);
+        }
         return state;
     };
     {
@@ -317,6 +320,7 @@ void lifecycle() {
         const auto starting = request("/api/v1/status");
         require(starting.starts_with("HTTP/1.1 200 "));
         require(starting.find("\"observation\":") == std::string::npos);
+        require(starting.find("\"observation_age_ms\":") == std::string::npos);
         readiness = 1;
         require(request("/api/v1/ready").starts_with("HTTP/1.1 200 "));
         readiness = 2;
@@ -324,6 +328,9 @@ void lifecycle() {
         require(request("/api/v1/health").starts_with("HTTP/1.1 200 "));
         const auto cooldown = request("/api/v1/status");
         require(cooldown.find("\"observed_unix_ms\":" + std::to_string(sample_time)) != std::string::npos);
+        const auto age = cooldown.find("\"observation_age_ms\":");
+        require(age != std::string::npos);
+        require(std::stoull(cooldown.substr(age + std::string_view("\"observation_age_ms\":").size())) >= 2000);
         require(cooldown.find("\"listeners_started\":true,\"accepting\":false,\"accept_cooldown\":true,") != std::string::npos);
         require(cooldown.find("\"accept_pauses\":1") != std::string::npos);
         readiness = 3;

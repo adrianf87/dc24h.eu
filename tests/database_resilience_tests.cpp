@@ -1,8 +1,13 @@
 #include "dc24h/database/database.hpp"
 #include "process_test_command.hpp"
 
+#ifdef DC24H_ENABLE_DATABASE
+#include <mysql.h>
+#include <poll.h>
+#endif
 #include <sys/stat.h>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <exception>
@@ -11,8 +16,31 @@
 #include <new>
 #include <source_location>
 #include <thread>
+#include <utility>
 
 namespace { int fail_after = -1; }
+#ifdef DC24H_ENABLE_DATABASE
+namespace {
+bool simulate_missing_socket{};
+bool polled_missing_socket{};
+}
+
+extern "C" my_socket __real_mysql_get_socket(MYSQL*);
+extern "C" my_socket __wrap_mysql_get_socket(MYSQL* connection) {
+    return std::exchange(simulate_missing_socket, false) ? -1 : __real_mysql_get_socket(connection);
+}
+extern "C" int __real_poll(pollfd*, nfds_t, int);
+extern "C" int __wrap_poll(pollfd* descriptors, nfds_t count, int timeout) {
+    if (count == 1 && descriptors[0].fd < 0) {
+        polled_missing_socket = true;
+        // POSIX ignores negative descriptors. Avoid waiting out the test budget.
+        errno = EBADF;
+        return -1;
+    }
+    return __real_poll(descriptors, count, timeout);
+}
+#endif
+
 [[gnu::noinline]] void* operator new(std::size_t n) {
     if (fail_after == 0) { fail_after = -1; throw std::bad_alloc(); }
     if (fail_after > 0) { --fail_after; }
@@ -185,6 +213,14 @@ void handshake(Options options) {
     const auto error = rejects(ErrorKind::connection, [&] { Connection c(options); });
     timing(start); require(error.operation() == Operation::connect && !error.outcome_unknown());
 }
+#ifdef DC24H_ENABLE_DATABASE
+void handshake_without_socket(const Options& options) {
+    simulate_missing_socket = true;
+    const auto error = rejects(ErrorKind::connection, [&] { Connection c(options); });
+    require(!simulate_missing_socket && !polled_missing_socket);
+    require(error.operation() == Operation::connect && !error.outcome_unknown());
+}
+#endif
 void write_stall(Options options) {
     options.timeout = 10; options.write_timeout = 1;
     Connection c(options);
@@ -212,11 +248,17 @@ int main(int argc, char* argv[]) {
     try {
         if (argc == 1) { unit(); }
         else {
-            require(argc == 3 || argc == 4);
+            require(argc == 3 || argc == 4 || (argc == 5 && std::string_view(argv[3]) == "handshake"));
             Options options; options.enabled = true; options.socket = argv[1]; options.password_file = argv[2]; options.timeout = 2;
             if (argc == 3) { recover(options); timeouts(options); }
             else if (std::string_view(argv[3]) == "restart") { restart(options); }
-            else if (std::string_view(argv[3]) == "handshake") { handshake(options); }
+            else if (std::string_view(argv[3]) == "handshake") {
+                if (argc == 4) { handshake(options); }
+#ifdef DC24H_ENABLE_DATABASE
+                else if (std::string_view(argv[4]) == "without-socket") { handshake_without_socket(options); }
+#endif
+                else { throw std::runtime_error("Invalid Database Resilience handshake mode"); }
+            }
             else if (std::string_view(argv[3]) == "write") { write_stall(options); }
             else if (std::string_view(argv[3]) == "commit_ack") { commit_ack(options); }
             else { throw std::runtime_error("Invalid Database Resilience test mode"); }

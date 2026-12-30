@@ -31,6 +31,8 @@ interface WindowsBridge {
 
 const configurationError = () => new Error("Invalid local API adapter configuration");
 const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+const previewBundle = /^\/assets\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:css|js)$/;
+const privateFileExtension = /\.(?:token|password|key|pem|p12|pfx|ini|conf|sql|log)(?:\.|$)/i;
 
 function trustedDirectories(path: string, uid: bigint) {
   // A root-owned sticky directory such as /tmp protects entries owned by
@@ -317,13 +319,14 @@ export function localApiPlugin(): Plugin {
     },
     configurePreviewServer(server) {
       server.middlewares.use((req, res, next) => {
-        const path = req.url?.split("?", 1)[0];
-        if (path?.startsWith("/admin-api/") || path === "/admin-api" ||
-            path?.startsWith("/remote/") || path === "/remote.html") {
+        const path = req.url?.split("?", 1)[0] ?? "";
+        if (path === "/" || path === "/index.html") {
+          req.url = "/preview.html";
+        } else if (path !== "/preview.html" && path !== "/favicon.svg" &&
+            (!previewBundle.test(path) || privateFileExtension.test(path))) {
           reply(res, 403, { error: "static_preview" });
           return;
         }
-        if (path === "/" || path === "/index.html") req.url = "/preview.html";
         next();
       });
     },

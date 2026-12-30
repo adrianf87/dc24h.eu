@@ -48,6 +48,22 @@ test("the local adapter measures source age with the server clock", () => {
   assert.throws(() => parseSnapshot({ ...snapshot, observation: { ...observation, source_age_ms: -1 } }));
   assert.throws(() => parseSnapshot({ ...snapshot, observation: { ...observation, source_age_ms: "1" } }));
 });
+test("the adapters use the hub's monotonic age when the wall clock changes", () => {
+  const observation = { schema: 1, observed_unix_ms: 60_000 };
+  const sample = { ...snapshot, observation, observation_age_ms: 125 };
+  for (const receipt of [30_000, 120_000]) {
+    assert.deepEqual(parseSnapshot(sample, receipt).observation, { ...observation, source_age_ms: 125 });
+    assert.deepEqual(parseRemoteSummary(sample, receipt).observation, { schema: 1, source_age_ms: 125 });
+  }
+  for (const invalid of [-1, 0.5, "125", null]) {
+    const malformed = { ...sample, observation_age_ms: invalid };
+    assert.throws(() => parseSnapshot(malformed, 60_125));
+    assert.throws(() => parseRemoteSummary(malformed, 60_125));
+  }
+  const old = { ...sample, observation_age_ms: 15_000 };
+  assert.equal(parseSnapshot(old, 60_125).observation?.source_age_ms, 15_000);
+  assert.throws(() => parseRemoteSummary(old, 60_125));
+});
 test("status requires the dc24h product ID, brand and API version on both paths", () => {
   assert.throws(() => parseSnapshot({ ...snapshot, api_version: "v2" }), UnsupportedStatusContract);
   assert.equal(parseSnapshot(snapshot).server.name, "dc24h.eu");

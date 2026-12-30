@@ -751,9 +751,11 @@ void counters(const Programs& programs) {
     const auto snapshot = fx.status();
     require(snapshot.at("api_version") == "v1" && snapshot.at("observation").at("schema") == 1);
     const auto& observed = snapshot.at("observation").at("observed_unix_ms");
+    const auto& age = snapshot.at("observation_age_ms");
     const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     require(observed.is_number_integer() && std::abs(observed.get<std::int64_t>() - now) < 10000);
+    require(age.is_number_unsigned());
     const auto& server = snapshot.at("server");
     require(server.at("name") == "dc24h.eu" && server.at("product_id") == "dc24h" &&
             server.at("version") == dc24h::version && server.at("core_running") == true);

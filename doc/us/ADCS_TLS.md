@@ -45,7 +45,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -keyout /tmp/dc24h-test-key.pem -out /tmp/dc24h-test-cert.pem
 ```
 
-Keep private keys outside Git with permissions restricted to the service user. Restart the service to apply a replacement on an unmanaged listener. During service shutdown, the reactor waits up to 250 ms for the peer alert after sending its own, within the overall drain deadline. The test suite includes real ncdc ADCS negotiation. [Tests](TESTING.md)
+Keep private keys outside Git. On Linux use mode `0600` or `0640` with a restricted service group. The hub checks the file size and modification time after reading each PEM file. Managed certificates can use symbolic links. Restart the service to apply a replacement on an unmanaged listener. During service shutdown, the reactor waits up to 250 ms for the peer alert after sending its own, within the overall drain deadline. The test suite includes real ncdc ADCS negotiation. [Tests](TESTING.md)
 
 TLS paths can now be configured in INI; relative paths use the INI directory. `--check-config` loads credentials without opening ports or a log. See [configuration](CONFIGURATION.md).
 

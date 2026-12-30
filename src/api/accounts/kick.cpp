@@ -177,8 +177,14 @@ public:
             options.shutdown = stop;
             while (!stop.stop_requested()) {
                 auto job = next(stop);
+                if (stop.stop_requested()) { break; }
                 settle_one(options);
-                if (!job) { continue; }
+                if (!job) {
+                    // Pending work uses the steady clock. GCC 11's ThreadSanitizer
+                    // misses the mutex release in the corresponding timed wait.
+                    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                    continue;
+                }
                 try {
                     database::Connection connection(options);
                     Stage4Actor actor;
@@ -195,6 +201,13 @@ public:
                 } catch (...) {}
             }
         }) {}
+    ~DelayedKicks() {
+        worker_.request_stop();
+        // Pair the shutdown notification with the mutex used by the wait predicate.
+        std::lock_guard lock(mutex_);
+        changed_.notify_one();
+    }
+
     void remember(const audit::KickEvent& event) {
         remember(event.id, event.actor, event.result, bans::Directory::now());
     }
@@ -214,7 +227,7 @@ public:
         })) { return {}; }
         const auto id = event.id;
         const auto queued = queue_.try_emplace(id, std::move(event), digest).first;
-        changed_.notify_all();
+        changed_.notify_one();
         return queued->second.due_at;
     }
     bool cancel(std::uint64_t id, std::uint64_t actor) {
@@ -222,7 +235,6 @@ public:
         const auto found = queue_.find(id);
         if (found == queue_.end() || found->second.event.actor != actor) { return false; }
         queue_.erase(found);
-        changed_.notify_all();
         return true;
     }
     [[nodiscard]] std::optional<bans::Timestamp> due_at(std::uint64_t id) {
@@ -235,6 +247,7 @@ private:
         std::lock_guard lock(mutex_);
         if (settlements_.size() < 64) {
             settlements_.push_back({id, actor, std::string(result), at});
+            changed_.notify_one();
         }
     }
     void settle_one(const database::Options& options) {
@@ -260,8 +273,8 @@ private:
     }
     std::optional<Job> next(std::stop_token stop) {
         std::unique_lock lock(mutex_);
-        changed_.wait_for(lock,stop,std::chrono::milliseconds(200),[&] {
-            return std::ranges::any_of(queue_,[](const auto& job) { return job.second.due <= Clock::now(); });
+        changed_.wait(lock, [&] {
+            return stop.stop_requested() || !queue_.empty() || !settlements_.empty();
         });
         if (stop.stop_requested()) { return {}; }
         const auto now = Clock::now();
@@ -272,7 +285,7 @@ private:
         return job;
     }
     std::mutex mutex_;
-    std::condition_variable_any changed_;
+    std::condition_variable changed_;
     std::map<std::uint64_t,Job> queue_;
     std::deque<Settlement> settlements_;
     Clock::time_point retry_at_{};

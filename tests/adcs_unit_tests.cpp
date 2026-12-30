@@ -1,8 +1,10 @@
 #include "dc24h/adcs/tls.hpp"
 #include "process_test_support.hpp"
 
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <openssl/ssl.h>
 #include <openssl/err.h>
@@ -12,11 +14,55 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace {
+struct KeyUpdate {
+    const char* path{};
+    dev_t device{};
+    ino_t inode{};
+    bool appended{};
+};
+thread_local KeyUpdate key_update;
+
+ssize_t update_key_after_read(int fd, ssize_t count) noexcept {
+    struct stat status{};
+    if (count > 0 && key_update.path && ::fstat(fd, &status) == 0 &&
+        status.st_dev == key_update.device && status.st_ino == key_update.inode) {
+        const auto* path = std::exchange(key_update.path, nullptr);
+        const int file = ::open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
+        if (file >= 0) {
+            key_update.appended = ::write(file, "\n", 1) == 1;
+            ::close(file);
+        }
+    }
+    return count;
+}
+
 void require(bool condition, const char* message) {
     if (!condition) { throw std::runtime_error(message); }
 }
+
+void rejects_in_place_key_update(const std::string& cert, const std::string& key) {
+    struct stat status{};
+    require(::stat(key.c_str(), &status) == 0, "cannot inspect the test PEM");
+    key_update = {key.c_str(), status.st_dev, status.st_ino};
+    bool rejected = false;
+    try { (void)dc24h::adcs::Context(cert, key); }
+    catch (const std::runtime_error& error) { rejected = std::string_view(error.what()) == "Cannot load TLS private key"; }
+    key_update.path = nullptr;
+    require(key_update.appended && rejected, "ADCS did not reject a key that grew while being read");
+}
+}
+
+extern "C" ssize_t __real_read(int, void*, size_t);
+extern "C" ssize_t __real___read_chk(int, void*, size_t, size_t);
+extern "C" ssize_t __wrap_read(int fd, void* buffer, size_t size) {
+    return update_key_after_read(fd, __real_read(fd, buffer, size));
+}
+extern "C" ssize_t __wrap___read_chk(int fd, void* buffer, size_t size, size_t capacity) {
+    return update_key_after_read(fd, __real___read_chk(fd, buffer, size, capacity));
 }
 
 int main(int argc, char** argv) {
@@ -26,6 +72,7 @@ int main(int argc, char** argv) {
         const auto cert = fixture.path / "cert.pem";
         const auto key = fixture.path / "key.pem";
         process_test::create_loopback_certificate(argv[1], cert, key, fixture.path / "openssl.log");
+        rejects_in_place_key_update(cert, key);
         dc24h::adcs::Context context(cert, key);
         int pair[2];
         require(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, pair) == 0,
@@ -34,10 +81,13 @@ int main(int argc, char** argv) {
         dc24h::adcs::Connection server(context, pair[0]);
         std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> client_context(SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
         require(client_context != nullptr, "client TLS context failed");
-        SSL_CTX_set_verify(client_context.get(), SSL_VERIFY_NONE, nullptr); // test-only self-signed cert
+        SSL_CTX_set_verify(client_context.get(), SSL_VERIFY_PEER, nullptr);
+        require(SSL_CTX_load_verify_locations(client_context.get(), cert.c_str(), nullptr) == 1,
+                "could not load the test certificate");
         std::unique_ptr<SSL, decltype(&SSL_free)> client(SSL_new(client_context.get()), SSL_free);
         require(client != nullptr, "client TLS session failed");
-        require(SSL_set_fd(client.get(), pair[1]) == 1, "client fd failed");
+        require(SSL_set_fd(client.get(), pair[1]) == 1 && SSL_set1_host(client.get(), "localhost") == 1,
+                "could not configure the TLS client");
         SSL_set_connect_state(client.get());
         bool client_complete = false, server_complete = false;
         for (int i = 0; i < 100 && !(client_complete && server_complete); ++i) {

@@ -146,6 +146,13 @@ function hasProductIdentity(server: Record<string, unknown>): boolean {
 function hasStatusIdentity(root: Record<string, unknown>, server: Record<string, unknown>): boolean {
   return root.api_version === STATUS_API_VERSION && hasProductIdentity(server);
 }
+
+function monotonicObservationAge(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    throw new Error("Invalid C++ observation age");
+  return value;
+}
+
 export function parseRemoteSummary(value: unknown, receiptUnixMs = Date.now()): RemoteStatusProjection {
   const root = record(value);
   const server = record(root.server);
@@ -185,8 +192,10 @@ export function parseRemoteSummary(value: unknown, receiptUnixMs = Date.now()): 
         observed.schema !== 1 || !Number.isSafeInteger(receiptUnixMs) ||
         receiptUnixMs < 0 || !Number.isSafeInteger(observed.observed_unix_ms) ||
         (observed.observed_unix_ms as number) < 0) throw new Error("Invalid C++ observation");
-    const age = receiptUnixMs - (observed.observed_unix_ms as number);
-    // Both processes run on the hub host, where their clock resolutions can differ.
+    const age = root.observation_age_ms === undefined
+      ? receiptUnixMs - (observed.observed_unix_ms as number)
+      : monotonicObservationAge(root.observation_age_ms);
+    // Older hubs use the wall clock, whose resolution can differ between processes.
     if (!Number.isSafeInteger(age) || age < -LOCAL_CLOCK_TOLERANCE_MS || age > 10_000)
       throw new Error("C++ observation outside bounded source age");
     result.observation = { schema: 1, source_age_ms: Math.max(0, age) };
@@ -278,7 +287,8 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
   const search = root.search === undefined ? undefined : parseSearch(root.search, dashboard);
   const transfers = root.transfers === undefined ? undefined : parseTransfers(root.transfers, dashboard);
   const monitoring = root.monitoring === undefined ? undefined : parseMonitoring(root.monitoring);
-  const observation = root.observation === undefined ? undefined : parseLocalObservation(root.observation, receiptUnixMs);
+  const observation = root.observation === undefined ? undefined
+    : parseLocalObservation(root.observation, root.observation_age_ms, receiptUnixMs);
   const uptime = readCounter(server.uptime_seconds, dashboard?.uptime_seconds);
   const networkValues = {
     active_connections: counter(network.active_connections),
@@ -374,12 +384,14 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
   };
 }
 
-function parseLocalObservation(value: unknown, receiptUnixMs?: number): NonNullable<HubSnapshot["observation"]> {
+function parseLocalObservation(value: unknown, hubAge: unknown, receiptUnixMs?: number): NonNullable<HubSnapshot["observation"]> {
   const { schema, observed_unix_ms, source_age_ms } = record(value);
   if (schema !== 1 || typeof observed_unix_ms !== "number" ||
       !Number.isSafeInteger(observed_unix_ms) || observed_unix_ms < 0) {
     throw new Error("Invalid C++ observation");
   }
+  if (hubAge !== undefined)
+    return { schema, observed_unix_ms, source_age_ms: monotonicObservationAge(hubAge) };
   // The adapter and hub share a clock. Preserve the age when the browser
   // validates the adapter's response, since its own wall clock may differ.
   const age = receiptUnixMs === undefined ? source_age_ms : receiptUnixMs - observed_unix_ms;

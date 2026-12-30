@@ -93,6 +93,8 @@ Material issue(Workspace& workspace, const std::string& stem, EVP_PKEY* key, con
                 PEM_write_bio_X509(certificate_file.get(), certificate.get()) == 1 &&
                 PEM_write_bio_PrivateKey(key_file.get(), key, nullptr, nullptr, 0, nullptr, nullptr) == 1,
             "Cannot write test certificate");
+    std::filesystem::permissions(material.key,
+        std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
     return material;
 }
 

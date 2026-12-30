@@ -169,6 +169,24 @@ void invalid_leaf_roles(const char* binary, const char* openssl) {
     }
 }
 
+void private_key_permissions(const char* binary, const char* openssl) {
+    const TestDirectory directory("dc24h-tls-key-mode");
+    const TlsCredentials credentials{directory.path / "hub.pem", directory.path / "hub.key"};
+    create_loopback_certificate(openssl, credentials.cert, credentials.key, directory.path / "openssl.log");
+    const auto link = directory.path / "managed.key";
+    fs::create_symlink(credentials.key, link);
+    const auto group_readable = fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read;
+    for (const auto extra : {fs::perms::group_write, fs::perms::others_read}) {
+        fs::permissions(credentials.key, group_readable | extra);
+        const auto result = check(binary, {credentials.cert, link});
+        result.expect(2);
+        contains(result.err, "Cannot load TLS private key");
+        excludes(result.err, "BEGIN PRIVATE KEY");
+    }
+    fs::permissions(credentials.key, group_readable);
+    check(binary, {credentials.cert, link}).expect(0);
+}
+
 void aead_without_resumption(const char* binary, const char* openssl) {
     AdcHub hub(binary, openssl, "dc24h-tls-aead", {.plain = false});
     check(binary, {hub.cert(), hub.key()}).expect(0);
@@ -227,6 +245,7 @@ int main(int argc, char** argv) try {
     cutover(argv[1], argv[2]);
     restart_rotation(argv[1], argv[2]);
     invalid_leaf_roles(argv[1], argv[2]);
+    private_key_permissions(argv[1], argv[2]);
     aead_without_resumption(argv[1], argv[2]);
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

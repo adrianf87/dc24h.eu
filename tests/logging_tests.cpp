@@ -742,6 +742,31 @@ void write_failure_keeps_suppression_totals() {
         "an ENOSPC summary loss erased or duplicated the suppressed events");
 }
 
+void reports_a_second_outage_after_the_warning_interval() {
+    using namespace dc24h::logging;
+    using namespace std::chrono_literals;
+    Fixture fixture;
+    const auto text = fixture.dir / "text.log";
+    Logger logger({.file_path = text.string(), .connection_json_path = (fixture.dir / "events.jsonl").string()});
+    const auto fail_write = [&] {
+        inject_write_steps(text, {-ENOSPC});
+        logger.info("Write during outage");
+        logger.flush();
+        require(logger.sink_snapshot().text.state == SinkState::degraded, "Text sink did not report degraded state");
+    };
+    const auto reports = [&] { return occurrences(fixture.contents("events.jsonl"), "text_sink_degraded"); };
+    fail_write();
+    require(reports() == 1, "First text outage was not reported");
+    const auto warning_interval = std::chrono::steady_clock::now() + 5s;
+    logger.info("Write after recovery");
+    logger.flush();
+    require(logger.sink_snapshot().text.state == SinkState::healthy, "Text sink did not recover");
+    fail_write();
+    std::this_thread::sleep_until(warning_interval);
+    fail_write();
+    require(reports() == 2, "Continued text outage after recovery was not reported");
+}
+
 void disconnected_writer_accounts_for_chat_suppression() {
     using namespace dc24h::logging;
     Fixture fixture;
@@ -1092,6 +1117,7 @@ int main() {
         shutdown_accounts_for_pending_records();
         suppression_reports_survive_congestion_and_idle_windows();
         write_failure_keeps_suppression_totals();
+        reports_a_second_outage_after_the_warning_interval();
         disconnected_writer_accounts_for_chat_suppression();
         text_writer_survives_blocked_json_and_json_failure();
         text_rotation_reopens_only_owned_paths();

@@ -88,6 +88,7 @@ struct Snapshot {
     std::optional<users::CapacityStatus> user_capacity_status{};
     std::uint64_t user_limit_revision{};
     std::optional<std::int64_t> observed_unix_ms{};
+    std::optional<std::chrono::steady_clock::time_point> observed_at{};
 };
 // Fixed read-only summary of counters already stored on Snapshot. Decimal
 // strings keep the full uint64 range. No SQL, secrets, names or derived rates.

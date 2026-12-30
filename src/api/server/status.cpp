@@ -2,6 +2,7 @@
 #include "json.hpp"
 #include "dc24h/version.hpp"
 
+#include <algorithm>
 #include <chrono>
 
 namespace dc24h::api::server_detail {
@@ -113,6 +114,12 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
     if (value.observed_unix_ms) {
         json += ",\"observation\":{\"schema\":1,\"observed_unix_ms\":" +
             std::to_string(*value.observed_unix_ms) + '}';
+        if (value.observed_at) {
+            const auto elapsed = std::chrono::steady_clock::now() - *value.observed_at;
+            const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+            // Keep the existing observation object readable by older adapters.
+            json += ",\"observation_age_ms\":" + std::to_string(std::max(age, decltype(age){0}));
+        }
     }
     std::string database_json = std::string("{\"enabled\":") + (value.database_enabled ? "true" : "false");
     if (value.database_observation) {

@@ -234,6 +234,8 @@ private:
     void check_timeouts(const std::string& resilience) const {
         sql("GRANT CREATE TEMPORARY TABLES ON dc24h.* TO 'dc24h'@'localhost';");
         no_secrets(database_fault_case(resilience, folder, db.socket, password, DatabaseFault::handshake));
+        no_secrets(database_fault_case(resilience, folder, db.socket, password, DatabaseFault::handshake,
+            {"without-socket"}));
         for (const std::string key : {"connect_timeout", "read_timeout", "write_timeout"}) {
             for (const auto* value : {"1", "60"}) {
                 config(key + '=' + value + '\n');

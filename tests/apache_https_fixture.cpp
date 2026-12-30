@@ -102,7 +102,7 @@ std::string config(const ApacheOptions& options, const fs::path& work, unsigned 
         replace_text(vhosts, "/usr/local/share/dc24h/webadmin", options.assets.string());
     } else {
         replace_text(vhosts, "127.0.0.1:8080", "127.0.0.1:" + std::to_string(http));
-        replace_text(vhosts, "/usr/local/share/dc24h/webadmin", "\"" + options.assets.string() + "\"");
+        replace_text(vhosts, "/usr/local/share/dc24h/webadmin", options.assets.string());
     }
     return result + options.inherited + '\n' + vhosts;
 }

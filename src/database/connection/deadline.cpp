@@ -45,6 +45,7 @@ int Connection::Impl::events(Operation operation, int wanted) {
             (FD_ISSET(socket, &except) ? MYSQL_WAIT_EXCEPT : 0);
 #else
         pollfd socket{mysql_get_socket(handle), events, 0};
+        if (socket.fd < 0) { connection_lost(operation, true); }
         const auto ready = ::poll(&socket, 1, static_cast<int>(interval));
         if (ready < 0 && errno != EINTR) { connection_lost(operation, true); }
         if (ready <= 0) { continue; }

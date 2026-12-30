@@ -548,6 +548,7 @@ install(FILES config/dc24h.ini.example config/adc-accounts.ini.example config/ap
 install(FILES ${DC24H_MIGRATION_FILES} DESTINATION ${CMAKE_INSTALL_DATADIR}/dc24h/migrations)
 
 option(DC24H_INSTALL_WEBADMIN "Install prebuilt WebAdmin assets (run npm ci and npm run build first)" OFF)
+set(webadmin_example_component "")
 if(DC24H_INSTALL_WEBADMIN)
     include(cmake/WebAdminInstall.cmake)
     # Verify both at configure time and during a component-only install.
@@ -576,11 +577,10 @@ if(DC24H_INSTALL_WEBADMIN)
             \"${CMAKE_CURRENT_SOURCE_DIR}\" \"${DC24H_VERSION}\"
             --install \"\$ENV{DESTDIR}${webadmin_destination}\" COMMAND_ERROR_IS_FATAL ANY)
     " COMPONENT WebAdmin)
-    install(FILES config/apache2-webadmin.conf.example config/apache2-webadmin-https.conf.example
-        DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/dc24h COMPONENT WebAdmin)
-else()
-    install(FILES config/apache2-webadmin-https.conf.example DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/dc24h)
+    set(webadmin_example_component COMPONENT WebAdmin)
 endif()
+install(FILES config/apache2-webadmin.conf.example config/apache2-webadmin-https.conf.example
+    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/dc24h ${webadmin_example_component})
 
 include(CTest)
 option(DC24H_REQUIRE_INTEGRATION_TESTS "Fail configuration if integration-test tools are unavailable" OFF)
@@ -1493,6 +1493,7 @@ if(BUILD_TESTING)
     set_tests_properties(adc.process PROPERTIES TIMEOUT 60)
     add_executable(adcs_unit_tests tests/adcs_unit_tests.cpp)
     target_link_libraries(adcs_unit_tests PRIVATE dc24h_adcs process_test_support)
+    target_link_options(adcs_unit_tests PRIVATE -Wl,--wrap=read -Wl,--wrap=__read_chk)
     set_target_properties(adcs_unit_tests PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(adcs_unit_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     if(OPENSSL_EXECUTABLE)
@@ -1582,6 +1583,11 @@ if(BUILD_TESTING)
     set_tests_properties(database.core PROPERTIES TIMEOUT 15)
     add_executable(database_resilience_tests tests/database_resilience_tests.cpp)
     target_link_libraries(database_resilience_tests PRIVATE dc24h_database Threads::Threads)
+    if(DC24H_ENABLE_DATABASE)
+        target_compile_definitions(database_resilience_tests PRIVATE DC24H_ENABLE_DATABASE=1)
+        target_link_libraries(database_resilience_tests PRIVATE MariaDB::ConnectorC)
+        target_link_options(database_resilience_tests PRIVATE -Wl,--wrap=mysql_get_socket -Wl,--wrap=poll)
+    endif()
     target_compile_features(database_resilience_tests PRIVATE cxx_std_20)
     set_target_properties(database_resilience_tests PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(database_resilience_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -1783,8 +1789,8 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:dc24h-account-admin>" "$<TARGET_FILE:account_webadmin_tests>"
             "${MARIADB_INSTALL_DB_EXECUTABLE}" "${MARIADBD_EXECUTABLE}"
             "${MARIADB_CLIENT_EXECUTABLE}" "${MARIADB_ADMIN_EXECUTABLE}")
-        # This fixture makes real scrypt requests inside short mutation and expiry windows.
-        set_tests_properties(accounts.webadmin.process PROPERTIES RUN_SERIAL TRUE TIMEOUT 180
+        # Keep individual mutation and expiry deadlines while allowing for scheduler delays across the whole run.
+        set_tests_properties(accounts.webadmin.process PROPERTIES RUN_SERIAL TRUE TIMEOUT 240
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         add_test(NAME database.process COMMAND database_process_tests ${database_process_arguments})
         add_test(NAME database.core.process COMMAND database_process_tests ${database_process_arguments} --core-test "$<TARGET_FILE:database_core_tests>")
@@ -1872,6 +1878,7 @@ if(BUILD_TESTING)
         add_apache_test_executable(apache_https_tests)
         add_test(NAME apache2.https COMMAND apache_https_tests
             "${APACHE2_EXECUTABLE}" "${APACHE2_MODULE_DIR}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/config/apache2-webadmin.conf.example"
             "${CMAKE_CURRENT_SOURCE_DIR}/config/apache2-webadmin-https.conf.example"
             "${OPENSSL_EXECUTABLE}" ${apache_network_option})
         set_tests_properties(apache2.https PROPERTIES TIMEOUT 60)

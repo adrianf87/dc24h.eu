@@ -77,7 +77,7 @@ test("the site validator rejects mismatched listeners, vhosts, host and Origin r
     debian + "Listen 7178\n",
   ]) {
     assert.notEqual(altered, debian);
-    writeFileSync(site, altered);
+    writeFileSync(site, altered, { mode: 0o600 });
     assert.throws(() => checkStage4ApacheSite(PUBLIC_WEBADMIN_ORIGIN, site), /does not match/);
   }
 });

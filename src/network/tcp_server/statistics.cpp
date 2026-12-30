@@ -59,7 +59,10 @@ Statistics TcpServer::statistics() const noexcept {
         std::lock_guard lock(user_snapshot_mu_);
         result.user_capacity_status = user_capacity_status_;
     }
-    if (observed != 0) { result.observed_unix_ms = observed; }
+    if (observed != 0) {
+        result.observed_unix_ms = observed;
+        result.observed_at = observed_at_.load(std::memory_order_relaxed);
+    }
     return result;
 }
 
