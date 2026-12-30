@@ -93,7 +93,7 @@ Copy the [configuration template](../../config/install-dc24h.conf.example) only 
 - When resuming or upgrading an installation with an older record, the installer can add the selected ADC port and IPv6 address alongside the existing endpoints.
 - Supply the MariaDB connection parameters: host (`127.0.0.1` for local or a hostname/IPv4 for an existing server), TCP port (`3306` by default), Unix socket (`/run/mysqld/mysqld.sock` for local socket auth, or `none` to use TCP `host:port`), database name and dedicated hub login (up to 27 lowercase letters, digits, and underscores, beginning with a letter; may be a new or already pre-created database/account), plus the MariaDB administrator login and password (press Enter for local root socket authentication). The hub, WebAdmin and the WebAdmin account service use distinct SQL accounts in the same database.
 - If the selected database already exists and contains tables or routines from another installation, the installer can (after interactive confirmation or explicit MARIADB_RESET_EXISTING=true in config mode) create a root-only SQL backup under `/var/backups/dc24h/` via `mariadb-dump`, optionally export (MARIADB_IMPORT_EXISTING_USERS=true) existing non-owner `dc24h` users (accounts, password verifiers, verified emails, hub identities and bans), completely wipe all old tables/views/routines/events from that database, recreate the fresh schema, and import the exported users into the new tables (skipping an account only when the exact name bytes already exist, including a conflict with the newly created WebAdmin Owner or Hub Owner; imported hub identities must re-enroll ADC passwords under the new hub key).
-- During installation, the installer records the installed software release (`dc24h.eu RC.2 Build 94`), hub and WebAdmin versions, the versioned database schema label (`dc24h_schema_versions`), and every file copied or generated on the host (`dc24h_installed_files` linked to `dc24h_installed_releases`, with SHA-256 digests for non-secret files and redacted hashes for secrets) in MariaDB so future upgrades can inspect installed versions, schema history and file locations.
+- During installation, the installer records the software release of the checkout, hub and WebAdmin versions, the versioned database schema label (`dc24h_schema_versions`), and every file copied or generated on the host (`dc24h_installed_files` linked to `dc24h_installed_releases`, with SHA-256 digests for non-secret files and redacted hashes for secrets) in MariaDB so future upgrades can inspect installed versions, schema history and file locations.
 - Choose separate **WebAdmin Owner** and **Hub Owner** accounts with passwords of at least 15 characters. Set the WebAdmin email address for enrollment and login codes. To enroll the Hub Owner at installation, supply the client's 39-character ADC CID ending in `A`, `I`, `Q` or `Y` and a separate ADCS password of at least 15 characters. In a config file, use `HUB_OWNER_CID`, `HUB_OWNER_PASSWORD` for the account proof and `HUB_OWNER_ADC_PASSWORD` for ADCS. The installer seals the ADCS password with `hub/state/adc.key`. A blank CID defers enrollment.
 - The installer lowercases the Owner email address and offers `admin@dc24h.eu` by default. Use an authenticated SMTP account authorized to send from the configured address. The terminal hides password entry, checks for distinct passwords, and asks before installing missing packages and compiling.
 
@@ -159,6 +159,24 @@ Use the printed `adc://` URL for guest access, `adcs://` for TLS and registered
 accounts, and the selected HTTP or HTTPS address for WebAdmin. Keep MariaDB, the WebAdmin loopback backend, and the
 hub's Unix API private. Manage DNS, NAT, firewall and certificate renewal
 through the host's deployment procedures.
+
+### First sign-in after installation
+
+Run the checks on the test installation after activation. Use the URLs printed
+for the installed services and record the source SHA and client version with
+the result.
+
+1. Check that `systemctl is-active dc24h.eu.service` reports `active`.
+2. If ADC is enabled, connect to the printed `adc://` URL with a fresh guest
+   nickname. Confirm that the client shows the expected hub name and user list.
+3. Open the printed `adcs://` URL and check certificate trust or the pin printed
+   by the installer. Sign in with the Hub Owner nickname and its separate ADCS
+   password. In terminal and config modes, complete Hub Owner enrollment first
+   if you left its CID blank. The browser wizard uses the shared Owner name and
+   the ADCS password set for it. [Enrollment](ADC_AUTHENTICATION.md#provisioning-and-startup)
+4. Open the installed WebAdmin URL. Enter the WebAdmin Owner username and
+   password, then complete the email-code challenge. Confirm that the account
+   page opens after sign-in. [WebAdmin](WEBADMIN.md)
 
 ## Build for local evaluation
 

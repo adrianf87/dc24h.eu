@@ -79,6 +79,23 @@ Użyj pakietu z obsługą MariaDB, Node.js 24 w `%ProgramFiles%\nodejs\node.exe`
 
 Pierwsze polecenie sprawdza konfigurację huba i Stage IV. Drugie wykonuje oba zestawy migracji, zakłada konta Owner oraz uruchamia hub, obsługę kont, bramę i usługę konserwacji. Usługi Stage IV korzystają z automatycznego startu z opóźnieniem. Przy błędzie uruchomienia instalator usuwa usługi, schemat i konta SQL utworzone w tej próbie. Połącz publiczny serwer HTTPS z lokalną bramą według [instrukcji Stage IV](STAGE_IV_DEDICATED_SERVICE.md).
 
+### Pierwsze logowanie po instalacji
+
+W instalacji testowej wykonaj `Get-Service dc24h` i sprawdź, czy usługa huba
+działa. Użyj adresów z konfiguracji huba. Jeśli włączono ADC, połącz się jako
+gość i sprawdź nazwę huba oraz listę użytkowników. W profilu z bazą danych
+i ADCS zweryfikuj certyfikat, a potem zaloguj się zarejestrowaną nazwą Hub
+Ownera oraz jego osobnym hasłem ADCS. Zapisz SHA źródeł, wersję Windows
+i wersję klienta. [Uwierzytelnianie ADC](ADC_AUTHENTICATION.md)
+
+Wybierz próbę WebAdmina odpowiadającą zainstalowanemu profilowi.
+
+| Profil | Próba |
+| --- | --- |
+| Lokalny WebAdmin | Z uprawnionego konta Windows uruchom adapter. Otwórz `http://127.0.0.1:5173/` na hoście i sprawdź, czy panel odczytuje telemetrię huba. |
+| WebAdmin Stage IV | Sprawdź `Get-Service dc24h-stage4,dc24h-webadmin`, a potem otwórz adres HTTPS skonfigurowany w proxy. Podaj nazwę i hasło WebAdmin Ownera oraz kod e-mail. Sprawdź, czy otwiera się strona konta. |
+| Zdalny WebAdmin | Otwórz skonfigurowany prywatny adres HTTPS. Przy logowaniu podaj hasło konta i potwierdź dostęp kodem TOTP albo kluczem dostępu. Sprawdź, czy ładuje się stan huba. [Konfiguracja zdalna](REMOTE_GATEWAY.md) |
+
 ## Administracja w lokalnym WebAdmin
 
 Użyj pakietu z obsługą bazy, bazy huba na poziomie migracji 15 i aktywnego lokalnego konta z odpowiednią rolą administracyjną oraz hasłem do WebAdmina. Dostęp lokalny działa bez rejestracji poczty etapu IV, SMTP i publicznego punktu dostępu. Adapter korzysta z istniejącej bazy huba, uprawnień ról, krótkotrwałych poświadczeń przeglądarki i historii administracyjnej.

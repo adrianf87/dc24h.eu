@@ -79,6 +79,23 @@ Use the MariaDB-enabled package, Node.js 24 at `%ProgramFiles%\nodejs\node.exe` 
 
 The first command validates the hub and Stage IV configuration files. The second applies both migration catalogs, provisions the Owners, and starts the hub, account, gateway and maintenance services. The Stage IV services use delayed automatic startup. When activation fails, the installer removes the services, schema and SQL users created by that attempt. Connect the public HTTPS front end to the Stage IV loopback gateway as described in [Stage IV dedicated service](STAGE_IV_DEDICATED_SERVICE.md).
 
+### First sign-in after installation
+
+On the test installation, run `Get-Service dc24h` and confirm that the hub
+is running. Use the addresses in the hub configuration. If ADC is enabled,
+connect as a guest and check the hub name and user list. For a database-enabled
+profile with ADCS, verify the certificate and sign in with the enrolled Hub
+Owner nickname and its separate ADCS password. Record the source SHA,
+Windows version and client version. [ADC authentication](ADC_AUTHENTICATION.md)
+
+Use the WebAdmin check that matches the installed profile.
+
+| Profile | Check |
+| --- | --- |
+| Local WebAdmin | Start the adapter from an authorized Windows account. Open `http://127.0.0.1:5173/` on the host and verify that the hub telemetry loads. |
+| Stage IV WebAdmin | Check `Get-Service dc24h-stage4,dc24h-webadmin`, then open the HTTPS address configured on the front-end proxy. Enter the WebAdmin Owner username, password and email code. Confirm that the account page loads. |
+| Remote WebAdmin | Open the configured private HTTPS address and sign in with the account password and either a TOTP code or a passkey. Confirm that the hub status loads. [Remote setup](REMOTE_GATEWAY.md) |
+
 ## Local WebAdmin administration
 
 Use the database-enabled package, a hub database at native migration 15 and an active local hub account with the appropriate administrative role and its WebAdmin password. Local access operates without Stage IV email enrollment, SMTP or a public endpoint. The adapter uses the existing hub database, role permissions, short-lived browser grants and administrative audit history.

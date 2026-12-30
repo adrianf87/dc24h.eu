@@ -62,7 +62,7 @@ Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapi
 
 Zbuduj cel `dc24h-install-support` przed wygenerowaniem manifestu. Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `src/operations/installer/stage4.cpp`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `./build-installer/dc24h-install-support upgrade-manifest --source . --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
 
-## Instalacja huba ADC/ADCS i WebAdmin (RC.2 Build 94)
+## Instalacja huba ADC/ADCS i WebAdmin
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
@@ -159,6 +159,25 @@ apache2ctl configtest && systemctl reload apache2
 ```
 
 Użyj wypisanego adresu `adc://` dla gości, `adcs://` dla połączeń TLS i kont zarejestrowanych oraz wybranego adresu HTTP lub HTTPS dla WebAdmin. [Procedury Stage IV](STAGE_IV_DEDICATED_SERVICE.md) opisują dodatkową kwalifikację SMTP. Przygotowanie instalacji ani test statyczny nie oznaczają zgody na produkcję.
+
+### Pierwsze logowanie po instalacji
+
+Po aktywacji wykonaj poniższe próby w instalacji testowej. Użyj adresów
+wyświetlonych dla zainstalowanych usług. Zapisz SHA źródeł i wersję klienta
+razem z wynikiem.
+
+1. Sprawdź, czy `systemctl is-active dc24h.eu.service` zwraca `active`.
+2. Jeśli włączono ADC, połącz się z wyświetlonym adresem `adc://`, używając
+   nowej nazwy gościa. Sprawdź nazwę huba i listę użytkowników w kliencie.
+3. Otwórz wyświetlony adres `adcs://` i sprawdź zaufanie do certyfikatu lub
+   odcisk podany przez instalator. Zaloguj się nazwą Hub Ownera oraz jego
+   osobnym hasłem ADCS. W trybie terminalowym lub z plikiem konfiguracyjnym
+   najpierw zarejestruj hasło ADCS, jeśli pole CID Ownera pozostało puste.
+   Kreator WWW używa wspólnej nazwy Ownera oraz ustawionego dla niego hasła
+   ADCS. [Rejestracja hasła ADCS](ADC_AUTHENTICATION.md)
+4. Otwórz adres zainstalowanego WebAdmina. Podaj nazwę i hasło WebAdmin
+   Ownera, następnie wprowadź kod z wiadomości e-mail. Sprawdź, czy po
+   zalogowaniu otwiera się strona konta. [WebAdmin](WEBADMIN.md)
 
 ## Budowanie do lokalnych testów
 

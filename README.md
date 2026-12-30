@@ -16,7 +16,7 @@ The Build 59–64 acceptance checklist tracks installation, recovery and release
 - **Linux targets** — Debian 11, 12 and 13, and Ubuntu 22.04, 24.04, and 26.04 LTS.
 - **TLS operations** — Certbot and systemd for the approved Ubuntu deployment. [Operator guide (EN)](doc/us/TLS_AUTO_RENEWAL.md) · [PL](doc/pl/TLS_AUTO_RENEWAL.md)
 
-[Issue #36](https://github.com/adrianf87/dc24h.eu/issues/36) tracks the dc24h.eu rename. The [systemd and WebAdmin migration guide](doc/us/REBRAND_MIGRATION.md) · [PL](doc/pl/REBRAND_MIGRATION.md) covers service-name collisions, coordinated upgrade, and rollback. The [Twilight rebrand issue](https://github.com/adrianf87/dc24h.eu-twilight/issues/1) and its [Stage V records](doc/us/DC24H_STAGE_V.md) document the earlier transition.
+The dc24h.eu rename guide covers service-name collisions, coordinated upgrade, and rollback. [Migration guide (EN)](doc/us/REBRAND_MIGRATION.md) · [PL](doc/pl/REBRAND_MIGRATION.md). The [Twilight rebrand issue](https://github.com/adrianf87/dc24h.eu-twilight/issues/1) and its [Stage V records](doc/us/DC24H_STAGE_V.md) document the earlier transition.
 
 [![dc24h.eu Check status on main](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml)
 
@@ -115,6 +115,8 @@ sudo apache2ctl configtest && sudo systemctl reload apache2
 ```
 
 Use the printed `adc://` URL for guest access and the `adcs://` URL for TLS and registered logins. Publish DNS A records for the hub's IPv4 addresses and AAAA records for its IPv6 addresses. Use the HTTPS URL for WebAdmin. Check the hub and WebAdmin with `systemctl status dc24h.eu.service` and `journalctl -u dc24h.eu.service`. Keep SQL, the backend and Unix API private. Never publish tokens or secret files.
+
+Verify client access and the appropriate WebAdmin sign-in on your test installation. [First sign-in on Debian and Ubuntu](doc/us/INSTALLATION.md#first-sign-in-after-installation) · [PL](doc/pl/INSTALLATION.md#pierwsze-logowanie-po-instalacji) · [First sign-in on Windows Server](doc/us/WINDOWS.md#first-sign-in-after-installation) · [PL](doc/pl/WINDOWS.md#pierwsze-logowanie-po-instalacji)
 
 ### Installer modes and recovery
 
