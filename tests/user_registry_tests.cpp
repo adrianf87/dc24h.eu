@@ -158,6 +158,34 @@ void staged_session() {
     require(std::get<const Session*>(admitted) == manager.find(id(3)) && manager.size() == 2 &&
         manager.user_by_cid("C") == existing, "Retry changed the existing user or failed to publish the new session");
 }
+void public_membership_order() {
+    SessionManager manager(4);
+    for (std::uint64_t number = 1; number <= 4; ++number) {
+        require(std::holds_alternative<const Session*>(manager.add(id(number), Transport::adcs, {})),
+                "Could not stage a membership fixture");
+    }
+    for (const auto number : {3U, 1U, 4U}) {
+        const auto key = std::to_string(number);
+        require(!manager.start_negotiation(id(number), {}) &&
+                !manager.identify(id(number), user("S" + key, "C" + key, "User" + key), TimePoint{} + 1ms),
+                "Could not verify a fixture identity");
+    }
+    allocation_budget = 0;
+    const bool ready = !manager.mark_ready(id(4), TimePoint{} + 2ms) &&
+                       !manager.mark_ready(id(1), TimePoint{} + 2ms);
+    allocation_budget = -1;
+    require(ready && manager.public_users(0, 2) == std::vector{id(1), id(3)} &&
+            manager.public_users(3) == std::vector{id(4)} && manager.ready_users() == std::vector{id(1), id(4)},
+            "Membership order followed admission order or included an anonymous connection");
+    allocation_budget = 0;
+    const bool closing = !manager.begin_close(id(3), CloseCause::shutdown, TimePoint{} + 3ms) &&
+                         !manager.finish_close(id(4), CloseCause::peer_closed, TimePoint{} + 3ms);
+    allocation_budget = -1;
+    require(closing && manager.public_users() == std::vector{id(1)} &&
+            manager.ready_users() == std::vector{id(1)} && manager.identified_users() == 3 &&
+            manager.by_cid("C3")->id() == id(3) && manager.by_sid("S4")->id() == id(4),
+            "Retiring public membership changed a reservation or kept a departed member visible");
+}
 void presence_directory() {
     static_assert(noexcept(std::declval<const SessionManager&>().export_presence(std::declval<PresenceDirectory&>())));
     SessionManager manager(80);
@@ -222,7 +250,8 @@ void allocation_failures() {
         } catch (const std::bad_alloc&) { allocation_budget = -1;
             require(manager.snapshot(id(2)) == before && manager.identified_users() == 1 &&
                 !manager.by_sid(candidate.identity().sid()) && !manager.by_cid(candidate.identity().cid()) &&
-                !manager.by_nickname(candidate.identity().nickname()), "Admission left partial registry/nickname/model state");
+                !manager.by_nickname(candidate.identity().nickname()) && manager.public_users() == std::vector{id(1)},
+                "Admission left partial registry/nickname/model state");
             require(!manager.identify(id(2),candidate,TimePoint{}+2ms), "Admission allocation failure blocked retry");
         }
         require(manager.by_sid("FirstSID")->id() == id(1) && manager.by_cid("FirstCID")->id() == id(1) &&
@@ -233,7 +262,7 @@ void allocation_failures() {
 }
 }
 int main() {
-    try { standalone_contract(); managed_users(); staged_session(); presence_directory(); allocation_failures();
+    try { standalone_contract(); managed_users(); staged_session(); public_membership_order(); presence_directory(); allocation_failures();
         std::cout << "PASS: SID/CID registry, owner uniqueness, lifecycle, bounded lookup, reuse and allocation rollback\n";
     } catch (const std::exception& error) { allocation_budget = -1; std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }

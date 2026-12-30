@@ -321,7 +321,7 @@ alpha-0.9.12 nie dodaje trasy ani pola statusu. Pomiar działa tylko w swoim te�
 
 alpha-0.9.11 dodaje obiekt `monitoring` w tej samej odpowiedzi statusu. To jedna próbka procesu oraz liczniki sesji i opóźnień. Health pozostaje `{"status":"ok"}`. Powyższy przykład JSON pozostaje bez zmian. Zobacz [Monitorowanie](MONITORING.md).
 
-Liczniki są niezależnymi odczytami atomowymi, nie jedną transakcją. `core_running` podaje tylko stan Core, nie pełne logowanie/gotowość ADC. Uptime pochodzi z zegara monotonicznego od przygotowania transportu/API po opcjonalnym połączeniu bazy; nie jest wiekiem procesu według zegara ściennego. `database.enabled` opisuje konfigurację startową. W hubie z włączoną MariaDB pole `database.reachable` zwraca ostatni wynik sprawdzenia dostępności przez wątek bazy. Pole `database.checked_unix_ms` podaje czas zakończenia tej próby w milisekundach od epoki Unix. Żądania nie wykonują SQL. API nie zwraca adresów klientów, nicków, ramek, ścieżek, sekretów ani ustawień administracyjnych. Nieznane ścieżki (również query string) dają 404 po autoryzacji; inne metody dają 405 i `Allow: GET`. HEAD jest nieobsługiwane (405), bez treści odpowiedzi.
+Liczniki transportu, sesji i wykorzystania limitów pochodzą z jednej próbki reaktora. Pomiary procesu i bazy mają własne czasy odczytu. `core_running` podaje tylko stan Core, nie pełne logowanie/gotowość ADC. Uptime pochodzi z zegara monotonicznego od przygotowania transportu/API po opcjonalnym połączeniu bazy; nie jest wiekiem procesu według zegara ściennego. `database.enabled` opisuje konfigurację startową. W hubie z włączoną MariaDB pole `database.reachable` zwraca ostatni wynik sprawdzenia dostępności przez wątek bazy. Pole `database.checked_unix_ms` podaje czas zakończenia tej próby w milisekundach od epoki Unix. Żądania nie wykonują SQL. API nie zwraca adresów klientów, nicków, ramek, ścieżek, sekretów ani ustawień administracyjnych. Nieznane ścieżki (również query string) dają 404 po autoryzacji; inne metody dają 405 i `Allow: GET`. HEAD jest nieobsługiwane (405), bez treści odpowiedzi.
 
 Na Linuksie i Windows `observation.observed_unix_ms` wskazuje czas ostatniego odczytu liczników w reaktorze huba. Pole `observation` pojawia się po pierwszym odczycie reaktora. Adaptery Local i Remote WebAdmin korzystają w pierwszej kolejności z pola `observation_age_ms`, mierzonego zegarem monotonicznym huba. W przypadku starszego API v1 obliczają wiek na podstawie zegara systemowego i traktują próbkę wyprzedzającą ten zegar o maksymalnie 100 ms jako próbkę o wieku 0 ms. Lokalny WebAdmin oznacza próbki co najmniej 15-sekundowe jako historyczne. Remote WebAdmin dopuszcza próbki w wieku do 10 sekund.
 
@@ -365,9 +365,8 @@ Nagłówek `dc24h/network/tcp_server.hpp`:
   przy stopie/błędzie. Drugie wywołanie rzuca `logic_error`.
 - `request_stop() noexcept` — atomowa flaga i nieblokujące budzenie; bezpieczne
   współbieżnie, również przed `run()`.
-- `statistics()` — niezależnie odczytane atomowe liczniki `active`, `accepted`,
-  `rejected`, `received_bytes`, `adc_frames`, `adc_unknown`, `adc_invalid`,
-  `adc_keepalives`, `adcs_handshakes`, `adcs_incomplete`. Nie stanowią wspólnego transakcyjnego snapshotu.
+- `statistics()` — ostatnia kompletna próbka reaktora oraz bieżący stan
+  nasłuchu i wątku odświeżania blokad.
 
 Właściciel dołącza wątek `run()` i wszystkich wywołujących `request_stop()` przed
 zniszczeniem obiektów. Destruktor nie zastępuje stop/join. Gniazda TCP należą

@@ -16,7 +16,7 @@ DepartureResult UserDisconnect::begin(users::SessionId id, users::CloseCause cau
     }
     return departure;
 }
-std::optional<users::RegistryError> UserDisconnect::release(users::SessionId id) noexcept {
-    return sessions_.remove(id);
+std::optional<users::RegistryError> UserDisconnect::release(users::SessionId id, users::TimePoint now) noexcept {
+    return sessions_.remove(id, now);
 }
 } // namespace dc24h::adc

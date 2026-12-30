@@ -34,7 +34,7 @@ A verified identity awaiting welcome is identified, consumes user capacity, and 
 
 ## Network publication and API
 
-The reactor alone reads SessionManager and publishes numeric values to Network atomics before waiting and on reactor exit. The API reads `users.online` and `monitoring.sessions_ready` from the same gauge. Active connections and online users stay within their corresponding historical totals and peaks. Other relationships, including the sum of active and closed connections, can vary during a reactor update. Current active/online gauges reset to zero on normal or exceptional reactor exit. Historical totals remain queryable on the C++ TcpServer object after run returns. The HTTP worker stops during process shutdown.
+The reactor publishes transport counters, session phases, capacity usage and observation time together before waiting for socket activity. Under reader contention Linux retains the last complete observation and retries on the next turn. The API reads `users.online` and `monitoring.sessions_ready` from the same ready gauge. Listener readiness and database worker health are read separately. The final observation clears live gauges and preserves historical totals, including after a reactor error. The HTTP worker stops during process shutdown.
 
 `GET /api/v1/status` keeps existing v1 fields and adds:
 
@@ -48,7 +48,7 @@ The reactor alone reads SessionManager and publishes numeric values to Network a
 | `network.peak_connections` | Most concurrently admitted sockets, including anonymous and closing peers |
 | `network.received_bytes/sent_bytes` | Application bytes actually read/written, including ADC framing; excludes TLS handshake/record overhead |
 
-Existing `active_connections` counts admitted sockets; `accepted_connections` is cumulative admitted sockets, not raw accept4 attempts and not logins. A failed ADC identity after admission increments accepted/closed, not transport rejected. A refused socket never increments closed. API HTTP sockets are excluded from all hub connection/user counters. Existing ADCS and security counters retain their meaning. Byte counters measure hub protocol traffic, not peer-to-peer file transfers. At a quiescent point accepted = active + closed; independent concurrent samples need not satisfy it.
+Existing `active_connections` counts admitted sockets; `accepted_connections` is cumulative admitted sockets, not raw accept4 attempts and not logins. A failed ADC identity after admission increments accepted/closed, not transport rejected. A refused socket never increments closed. API HTTP sockets are excluded from all hub connection/user counters. Existing ADCS and security counters retain their meaning. Byte counters measure hub protocol traffic, not peer-to-peer file transfers. Within one observation, accepted equals active plus closed.
 
 The additive fields use numeric JSON values and are protected by the same-UID Unix socket and Bearer requirements. When a byte total exceeds JavaScript's safe integer range, WebAdmin displays and exports the exact decimal string from the dashboard summary. Larger byte totals require that decimal counterpart. The other numeric fields still require safe integers.
 

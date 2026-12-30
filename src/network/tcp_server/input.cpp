@@ -6,9 +6,9 @@ using namespace tcp_detail;
 void TcpServer::Reactor::record_frame(Iterator found, std::uint64_t token, std::size_t frame_input_bytes, const adc::ParseResult& result) {
     auto& connection = found->second;
     if (const auto* message = std::get_if<adc::Message>(&result)) {
-        server.adc_frames_.fetch_add(1);
+        ++totals.adc_frames;
         ++connection.received_frames;
-        if (message->kind == adc::Command::unknown) { server.adc_unknown_.fetch_add(1); }
+        if (message->kind == adc::Command::unknown) { ++totals.adc_unknown; }
         if (login.needs_identity_check(token,*message) && !peer_limiter.identity_check(connection.peer_key,Clock::now())) {
             connection.security_violation = connection.identity_violation = true;
             log_adc_input(server.logger_, "adc_frame_dropped", token, connection, frame_input_bytes, "identity_limit");
@@ -29,11 +29,11 @@ void TcpServer::Reactor::record_frame(Iterator found, std::uint64_t token, std::
             }
         }
     } else if (std::holds_alternative<adc::KeepAlive>(result)) {
-        server.adc_keepalives_.fetch_add(1);
+        ++totals.adc_keepalives;
         ++connection.keepalives;
         log_adc_input(server.logger_, "adc_keepalive", token, connection, frame_input_bytes);
     } else {
-        server.adc_invalid_.fetch_add(1);
+        ++totals.adc_invalid;
         ++connection.invalid_frames;
         log_adc_input(server.logger_, "adc_invalid_frame", token, connection, frame_input_bytes,
                       adc::parse_error_name(std::get<adc::ParseError>(result)));
@@ -99,7 +99,7 @@ void TcpServer::Reactor::read_input(Iterator found, std::uint64_t token, bool re
             const auto read_at = Clock::now();
             auto& connection = found->second;
             connection.received += size;
-            server.received_bytes_.fetch_add(static_cast<std::uint64_t>(size));
+            totals.received_bytes += static_cast<std::uint64_t>(size);
             if (expire(found, read_at)) { removed = true; break; }
             if (login.closing(token)) {
                 // Finish an existing SSL_read WANT_WRITE dependency,
@@ -111,7 +111,7 @@ void TcpServer::Reactor::read_input(Iterator found, std::uint64_t token, bool re
             const bool connection_credit = connection.byte_budget.admit(read_at, size);
             if (!connection_credit || !peer_limiter.admit_bytes(connection.peer_key, size, read_at)) {
                 connection.security_violation = true;
-                server.input_rate_closed_.fetch_add(1);
+                ++totals.transport_security.input_rate_closed;
                 quota_warning = {Warning::input_rate, "Security input byte rate reached; connection closed"};
                 log_adc_input(server.logger_, "adc_input_dropped", token, connection, size,
                               connection_credit ? "ip_input_byte_rate" : "connection_input_byte_rate");
@@ -167,7 +167,7 @@ void TcpServer::Reactor::read_input(Iterator found, std::uint64_t token, bool re
                         oversized ? 0U : static_cast<std::uint32_t>(body_bytes));
                     if (!parser_budget.admit(now, work)) {
                         connection.security_violation = true;
-                        server.parser_work_closed_.fetch_add(1);
+                        ++totals.transport_security.parser_work_closed;
                         quota_warning = {Warning::parser_work, "Security parser work budget reached; connection closed"};
                         log_adc_input(server.logger_, "adc_frame_dropped", token, connection, frame_input_bytes, "parser_work_budget");
                         (void)connection.decoder.finish();

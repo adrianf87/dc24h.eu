@@ -47,7 +47,7 @@ bool TcpServer::Reactor::finish_terminal_close(Iterator iterator, std::optional<
                 connection.clear_input(result.bytes);
                 connection.tls_close_wait = adcs::IoStatus::want_read;
                 connection.received += result.bytes;
-                server.received_bytes_.fetch_add(result.bytes);
+                totals.received_bytes += result.bytes;
                 continue;
             }
             if (result.status == adcs::IoStatus::want_read || result.status == adcs::IoStatus::want_write) {

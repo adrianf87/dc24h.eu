@@ -1,6 +1,7 @@
 #include "adc_process_test_peer.hpp"
 #include "api_support.hpp"
 #include "dc24h/version.hpp"
+#include "process_test_command.hpp"
 
 #include <algorithm>
 #include <array>
@@ -748,7 +749,12 @@ void counters(const Programs& programs) {
         peer.drain_until_closed();
     }
     require(fx.get(users_route) == Json{{"schema", 1}, {"truncated", false}, {"users", Json::array()}});
-    const auto snapshot = fx.status();
+    // The peer can observe EOF before the reactor publishes the completed turn.
+    Json snapshot;
+    process_test::wait_for([&] {
+        snapshot = fx.status();
+        return snapshot.at("network").at("closed_connections").get<std::uint64_t>() >= 1;
+    }, 3s, "Status did not publish the closed ADC connection");
     require(snapshot.at("api_version") == "v1" && snapshot.at("observation").at("schema") == 1);
     const auto& observed = snapshot.at("observation").at("observed_unix_ms");
     const auto& age = snapshot.at("observation_age_ms");
@@ -1106,26 +1112,28 @@ void peer_uid(const Programs& programs) {
     };
     const bool hosted = env_is("GITHUB_ACTIONS", "true") && env_is("RUNNER_ENVIRONMENT", "github-hosted") &&
                         os_release_value("ID") == "ubuntu";
-    if (::geteuid() != 0 && !hosted) {
+    const bool root = ::geteuid() == 0;
+    if (!root && !hosted) {
         std::cout << "Skipping cross-UID check outside a root or hosted Ubuntu harness\n";
         return;
     }
     Fixture fx(programs);
     fx.start();
     std::vector<std::string> arguments{programs.self, "--foreign-uid", fx.api.endpoint.string()};
-    if (::geteuid() != 0) {
-        require(!programs.sudo.empty() && !programs.setpriv.empty(),
+    if (!root || !programs.setpriv.empty()) {
+        require(!programs.setpriv.empty() && (root || !programs.sudo.empty()),
                 "Hosted cross-UID fixture requires sudo and setpriv");
-        // The build directory can be private to the runner. Only the packaged
-        // setpriv starts as root and drops privileges before executing the probe.
+        // The build directory can be private. Start the copy after the UID
+        // change so LeakSanitizer can inspect the unprivileged probe.
         const auto executable = fx.folder / "uid-probe";
         fs::copy_file(programs.self, executable);
         fs::permissions(executable, fs::perms::owner_read | fs::perms::owner_exec |
                         fs::perms::others_read | fs::perms::others_exec);
         const auto id = std::to_string(foreign_id);
-        arguments = {programs.sudo, "-n", "--", programs.setpriv, "--reuid=" + id, "--regid=" + id,
+        arguments = {programs.setpriv, "--reuid=" + id, "--regid=" + id,
                      "--clear-groups", "--no-new-privs", "--", executable.string(), "--foreign-uid",
                      fx.api.endpoint.string()};
+        if (!root) { arguments.insert(arguments.begin(), {programs.sudo, "-n", "--"}); }
     }
     fs::permissions(fx.folder, fs::perms::others_exec, fs::perm_options::add);
     const auto private_mode = fs::perms::owner_read | fs::perms::owner_write;

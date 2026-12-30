@@ -8,7 +8,7 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
     const auto reject = [&](std::string_view reason, int error = 0) noexcept {
         if (rejected || client.get() == -1) { return; }
         rejected = true;
-        server.rejected_.fetch_add(1);
+        ++totals.rejected;
         if (!server.logger_.connection_json_enabled()) { return; }
         try {
             const auto key = peer_identity(remote);
@@ -40,13 +40,13 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
         login.observe_ip_admission(address, banned);
         if (banned) {
             reject("ip_banned");
-            server.security_rejected_.fetch_add(1);
+            ++totals.security_rejected;
             return;
         }
         using Admission = security::PeerLimiter::Admission;
         if (secure && !tls_start_budget.available(admitted_at)) {
-            server.tls_rate_rejected_.fetch_add(1);
-            server.security_rejected_.fetch_add(1);
+            ++totals.transport_security.tls_rate_rejected;
+            ++totals.security_rejected;
             reject("tls_start_rate");
             warn_once(Warning::tls_rate, "ADCS handshake start rate reached; peer rejected");
             return;
@@ -54,7 +54,7 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
         const auto [admitted, shared_limit] = peer_limiter.admit_with_details(key, admitted_at, secure, peer_ipv6_prefix(remote));
         if (admitted != Admission::accepted) {
             using Gate = users::CapacityDenialTracker::Gate;
-            server.security_rejected_.fetch_add(1);
+            ++totals.security_rejected;
             if (shared_limit) {
                 login.note_capacity_denial(admitted == Admission::tls_handshake_limit ? Gate::tls_handshake : Gate::pending_login,
                                            admitted_at);
@@ -64,7 +64,7 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
                 reject("tls_handshake_limit");
                 warn_once(Warning::tls_handshake_limit, "ADCS pending handshake limit reached; peer rejected");
             } else if (admitted == Admission::history_full) {
-                server.history_rejected_.fetch_add(1);
+                ++totals.transport_security.history_rejected;
                 reject("admission_history_full");
                 warn_once(Warning::history_full, "Security admission history is full; peer rejected");
             } else {
@@ -122,10 +122,8 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
         connection.fd = std::move(client);
         admission.committed = true;
         modified.push(connection.modified);
-        const auto active = connections.size();
-        server.peak_connections_.store(std::max(server.peak_connections_.load(), active));
-        server.accepted_.fetch_add(1);
-        server.active_.store(active);
+        totals.peak_connections = std::max(totals.peak_connections, connections.size());
+        ++totals.accepted;
         server.logger_.connection(Event::accepted, token, secure);
         if (server.logger_.connection_json_enabled()) {
             connection.peer_port = peer_port(remote);

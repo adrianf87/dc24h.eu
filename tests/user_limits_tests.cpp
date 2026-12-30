@@ -297,6 +297,34 @@ void capacity_pressure() {
         sessions.capacity_pressure(start + 14s) == users::CapacityPressure{7, 7},
         "A new period did not accumulate alongside the previous one");
 }
+void capacity_pressure_clock_range() {
+    using namespace std::chrono;
+    const auto first = ceil<seconds>(users::TimePoint::min().time_since_epoch());
+    const auto last = floor<seconds>(users::TimePoint::max().time_since_epoch());
+    const users::TimePoint accepted{first};
+    const users::TimePoint finalized{last};
+    const auto seconds_at_capacity = static_cast<std::uint64_t>((last - first).count());
+    const users::CapacityPressure expected{seconds_at_capacity, seconds_at_capacity};
+    users::SessionManager sessions(1);
+    require(std::holds_alternative<const users::Session*>(sessions.add(id(1), users::Transport::adcs, accepted)) &&
+            !sessions.start_negotiation(id(1), accepted) && !sessions.identify(id(1), user("1"), accepted),
+            "Could not reserve capacity at the start of the clock range");
+    require(sessions.capacity_pressure(finalized) == expected, "Live pressure overflowed across the clock range");
+    require(!sessions.finish_close(id(1), users::CloseCause::peer_closed, finalized) && !sessions.remove(id(1), accepted),
+            "Could not release the session at the end of the clock range");
+    require(sessions.capacity_pressure(finalized) == expected, "Cleanup shortened or overflowed the pressure interval");
+}
+void disconnect_pressure_uses_supplied_time() {
+    using namespace std::chrono_literals;
+    const auto start = users::Clock::now() + 1h;
+    adc::LoginLimits options;
+    options.connections = 1;
+    adc::LoginHub hub(options);
+    hub.connect(1, "127.0.0.1", users::Transport::adc, start);
+    hub.disconnect(1, false, users::CloseCause::peer_closed, start + 3s);
+    require(hub.sessions().size() == 0 && hub.sessions().capacity_pressure(start + 8s) == users::CapacityPressure{3, 0},
+            "Disconnect released capacity on a different clock timeline");
+}
 void allocation_rollback() {
     bool failed=false,succeeded=false;
     for (long budget=0;budget<40 && !succeeded;++budget) {
@@ -359,7 +387,8 @@ void login_preflight() {
 }
 int main() {
     try { bounds();lifetime_capacity();rank_capacity();authenticated_slot_transfer();batch_role_exchange();batch_role_vacancies();live_capacity_usage();
-        capacity_denial_window();capacity_pressure();allocation_rollback();login_preflight();
+        capacity_denial_window();capacity_pressure();capacity_pressure_clock_range();disconnect_pressure_uses_supplied_time();
+        allocation_rollback();login_preflight();
         std::cout<<"PASS: bounded session/user ceilings, lifetime accounting, transactional slots and pre-welcome rejection\n";
     } catch (const std::exception& error) { allocation_budget=-1;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

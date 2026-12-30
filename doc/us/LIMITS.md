@@ -36,7 +36,7 @@ WebAdmin shows the saved limit and the effective capacity from the last refresh.
 
 Choose **Restore configured limit** to remove the override for the selected scope from an editable profile. In hub chat, `!webadmin set users.max_users_0 default` restores the Guest limit. The fallback comes from the INI file or startup flag. Saving a role value of zero explicitly disables its additional cap across reloads. [Hub commands](HUB_COMMANDS.md)
 
-The WebAdmin preview shows the effective cap and available places at the last sampled occupancy. It also indicates when the reactor is waiting to apply the saved revision. The counters identify the gate that refused an attempt and report time at or above 90% session and user occupancy.
+The WebAdmin preview shows the effective cap and available places at the last sampled occupancy. It also indicates when the reactor is waiting to apply the saved revision. The counters identify the gate that refused an attempt and report time at or above 90% session and user occupancy. The pressure timer uses the monotonic session timeline and counts reservations through cleanup.
 
 When the initial user list exceeds the output queue, the hub closes the connection before reserving a user slot. Set `output_per_client_bytes` in `[network]` and restart the hub to accommodate a larger queue. The default is 262144 bytes and the accepted range is 128 through 16777216. Windows also accepts the numeric field in a standalone JSON profile. The shared output budget across all sessions is 16 MiB.
 

@@ -337,12 +337,13 @@ public:
     }
 
     void simultaneous_streams_and_shutdown() const {
+        // Give instrumented builds the same stream deadline at both ends.
+        constexpr auto stream_io_timeout = 20s;
         auto running = hub({.extra_sections = "[security]\nmax_frames_per_second=100000\nframe_burst=100000\n"
-                                               "parser_work_burst=67108864\n"});
+                                               "parser_work_burst=67108864\noutput_timeout=" +
+                                               std::to_string(stream_io_timeout.count()) + '\n'});
         const auto context = trust_loopback_certificate(running.cert());
         std::vector<std::unique_ptr<AdcPeer>> clients;
-        // Allow instrumented builds time to process the full batch of keepalives.
-        constexpr auto stream_io_timeout = 20s;
         for (unsigned index = 0; index < 12; ++index) {
             auto client = std::make_unique<AdcPeer>(running.connect_socket(true, stream_io_timeout), &context);
             client->login("Throughput" + std::to_string(index), index + 1);

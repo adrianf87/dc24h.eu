@@ -147,7 +147,7 @@ private:
     void record_transition(Phase before, const Session& model) noexcept;
     struct NearLimitTime {
         std::optional<TimePoint> since;
-        Clock::duration elapsed{};
+        std::uint64_t elapsed_ticks{};
         void observe(std::size_t reserved, std::size_t maximum, TimePoint now) noexcept;
         [[nodiscard]] std::uint64_t seconds(TimePoint now) const noexcept;
     };
@@ -173,6 +173,9 @@ private:
     NearLimitTime sessions_near_limit_, users_near_limit_;
     std::uint64_t greatest_id_{};
     std::map<std::uint64_t, std::unique_ptr<Session>> sessions_;
+    // Visible membership in lifetime order, independent of SID/CID reservations.
+    // Pointers are valid while the corresponding model remains in sessions_.
+    std::map<std::uint64_t, const Session*> public_members_;
     UserRegistry users_;
     NickManager nicknames_;
 };

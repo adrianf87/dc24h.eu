@@ -12,7 +12,7 @@ The [ADC protocol](https://adc.sourceforge.io/ADC.html) uses public INF and QUI 
 
 `SessionManager::public_users(after, limit)` returns only identified/ready lifetime IDs in ascending order, strictly after an exclusive cursor. It copies no User/profile data. Limits are 1–256 (default 64); invalid limits throw invalid_argument. Accepted/negotiating/closing/closed sessions are omitted. UserRegistry still retains closing/closed reservations until removal; public membership and reserved identity count are distinct. Each page is an independent owner-thread read, not a cross-thread/frozen transaction.
 
-UserList iterates 256-ID pages until exhaustion, so lists do not truncate at that boundary. Identified users awaiting their welcome are included, preventing simultaneous admissions from missing each other. Closing/closed users are omitted even if their public keys remain reserved. Existing session objects and indexes remain authoritative; there is no duplicate membership store.
+UserList iterates 256-ID pages until exhaustion. The membership index contains references to the identified and ready session models in lifetime order. A page starts at the exclusive cursor and walks only public members. The hub allocates the index entry during identification and removes it when the session leaves public membership. SID, CID and nickname reservations are released later during cleanup.
 
 ## Validation and limits
 

@@ -15,6 +15,18 @@ namespace {
 void increment(std::uint64_t& value) noexcept {
     if (value != std::numeric_limits<std::uint64_t>::max()) { ++value; }
 }
+using UnsignedDuration = std::chrono::duration<std::uint64_t, Clock::period>;
+
+std::uint64_t ticks_between(TimePoint start, TimePoint end) noexcept {
+    if (end < start) { return 0; }
+    // The full time-point range can be wider than a signed Clock::duration.
+    using Ticks = std::make_unsigned_t<Clock::duration::rep>;
+    return static_cast<Ticks>(static_cast<Ticks>(end.time_since_epoch().count()) -
+                              static_cast<Ticks>(start.time_since_epoch().count()));
+}
+std::uint64_t saturating_add(std::uint64_t left, std::uint64_t right) noexcept {
+    return left + std::min(right, std::numeric_limits<std::uint64_t>::max() - left);
+}
 std::size_t& phase_count(SessionCounts& counts, Phase phase) noexcept {
     switch (phase) {
     case Phase::accepted: return counts.accepted;
@@ -58,14 +70,15 @@ void SessionManager::NearLimitTime::observe(std::size_t reserved, std::size_t ma
     if (near_limit) {
         since = now;
     } else {
-        elapsed += std::max(Clock::duration::zero(), now - *since);
+        elapsed_ticks = saturating_add(elapsed_ticks, ticks_between(*since, now));
         since.reset();
     }
 }
 
 std::uint64_t SessionManager::NearLimitTime::seconds(TimePoint now) const noexcept {
-    const auto current = elapsed + std::max(Clock::duration::zero(), now - since.value_or(now));
-    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(current).count());
+    const UnsignedDuration current{saturating_add(elapsed_ticks, ticks_between(since.value_or(now), now))};
+    using Seconds = std::chrono::duration<std::uint64_t>;
+    return std::chrono::duration_cast<Seconds>(current).count();
 }
 
 CapacityPressure SessionManager::capacity_pressure(TimePoint now) const noexcept {
@@ -182,6 +195,9 @@ MutationResult SessionManager::identify(SessionId id, User user, TimePoint now, 
     if (users_.by_cid(identity.cid())) { return RegistryError::duplicate_cid; }
     if (nicknames_.owner(identity.nickname())) { return RegistryError::duplicate_nickname; }
     if (const auto error = user_capacity_error(role)) { return *error; }
+    // Allocate the public membership node before committing any reservations.
+    decltype(public_members_) staged;
+    const auto member = staged.emplace(id.value(), model).first;
     // Each index rolls back its own failed insertion. Only undo reservations
     // that this admission acquired before the next step failed.
     if (users_.add(id,user)) {
@@ -199,6 +215,7 @@ MutationResult SessionManager::identify(SessionId id, User user, TimePoint now, 
         erase_identity(id);
         return error;
     }
+    public_members_.insert(staged.extract(member));
     model->admission_rank_ = *rank;
     ++users_by_rank_[*rank];
     users_near_limit_.observe(identified_users(), user_capacity(), now);
@@ -239,6 +256,7 @@ std::optional<RegistryError> SessionManager::remove(SessionId id, TimePoint now)
     const auto found = sessions_.find(id.value());
     if (found == sessions_.end()) { return RegistryError::missing; }
     if (found->second->phase() != Phase::closed) { return RegistryError::not_closed; }
+    const auto released_at = std::max(now, found->second->last_mutation());
     const bool had_identity = found->second->user().has_value();
     if (had_identity) { --users_by_rank_[found->second->admission_rank_]; }
     erase_identity(id);
@@ -246,8 +264,8 @@ std::optional<RegistryError> SessionManager::remove(SessionId id, TimePoint now)
     --statistics_.sessions.closed;
     if (found->second->transport() == Transport::adcs) { --adcs_sessions_; }
     sessions_.erase(found);
-    sessions_near_limit_.observe(size(), capacity(), now);
-    if (had_identity) { users_near_limit_.observe(identified_users(), user_capacity(), now); }
+    sessions_near_limit_.observe(size(), capacity(), released_at);
+    if (had_identity) { users_near_limit_.observe(identified_users(), user_capacity(), released_at); }
     return {};
 }
 std::optional<Snapshot> SessionManager::snapshot(SessionId id) const {
@@ -265,27 +283,33 @@ std::vector<Snapshot> SessionManager::page(std::uint64_t after, std::size_t limi
 }
 std::vector<SessionId> SessionManager::public_users(std::uint64_t after, std::size_t limit) const {
     if (limit == 0 || limit > max_page_size) { throw std::invalid_argument("Invalid public user page size"); }
+    auto it = public_members_.upper_bound(after);
     std::vector<SessionId> result;
-    result.reserve(std::min(limit, identified_users()));
-    for (auto it = sessions_.upper_bound(after); it != sessions_.end() && result.size() < limit; ++it) {
-        if (it->second->phase() == Phase::identified || it->second->phase() == Phase::ready) {
-            result.push_back(it->second->id());
-        }
+    if (it == public_members_.end()) { return result; }
+    result.reserve(std::min(limit, public_members_.size()));
+    for (; it != public_members_.end() && result.size() < limit; ++it) {
+        result.push_back(*SessionId::from_value(it->first));
     }
     return result;
 }
 std::vector<SessionId> SessionManager::ready_users() const {
     std::vector<SessionId> result;
-    result.reserve(statistics_.online());
-    for (const auto& entry : sessions_) {
-        const auto& session = *entry.second;
-        if (session.ready()) { result.push_back(session.id()); }
+    const auto online = statistics_.online();
+    if (online == 0) { return result; }
+    result.reserve(online);
+    const bool all_ready = online == public_members_.size();
+    for (const auto& [id, session] : public_members_) {
+        if (all_ready || session->ready()) {
+            result.push_back(*SessionId::from_value(id));
+            if (result.size() == online) { break; }
+        }
     }
     return result;
 }
 void SessionManager::export_presence(PresenceDirectory& out) const noexcept {
     out = {};
-    for (const auto& entry : sessions_) {
+    if (statistics_.online() == 0) { return; }
+    for (const auto& entry : public_members_) {
         const auto& model = *entry.second;
         if (!model.ready() || !model.identity()) { continue; }
         const auto& sid = model.identity()->sid();
@@ -318,20 +342,18 @@ void SessionManager::export_presence(PresenceDirectory& out) const noexcept {
 void SessionManager::record_transition(Phase before, const Session& model) noexcept {
     const auto after = model.phase();
     if (before == after) { return; }
+    if (before == Phase::ready || (before == Phase::identified && after != Phase::ready)) {
+        public_members_.erase(model.id().value());
+    }
     if (before == Phase::ready || after == Phase::ready) { ++presence_revision_; }
     --phase_count(statistics_.sessions, before);
     ++phase_count(statistics_.sessions, after);
     if (after == Phase::ready) {
         increment(statistics_.successful_logins);
         statistics_.peak_online = std::max(statistics_.peak_online, statistics_.online());
-        // The monotonic timeline guarantees ready >= accepted. The distance
-        // can exceed the range of the signed clock representation.
-        using Ticks = std::make_unsigned_t<Clock::duration::rep>;
-        using UnsignedDuration = std::chrono::duration<Ticks, Clock::period>;
         using UnsignedMilliseconds = std::chrono::duration<std::uint64_t, std::milli>;
         const auto& timeline = model.timeline();
-        const auto elapsed = UnsignedDuration{static_cast<Ticks>(timeline.ready->time_since_epoch().count()) -
-                                              static_cast<Ticks>(timeline.accepted.time_since_epoch().count())};
+        const UnsignedDuration elapsed{ticks_between(timeline.accepted, *timeline.ready)};
         const auto login_ms = std::chrono::duration_cast<UnsignedMilliseconds>(elapsed).count();
         increment(statistics_.login_samples);
         statistics_.login_last_ms = login_ms;

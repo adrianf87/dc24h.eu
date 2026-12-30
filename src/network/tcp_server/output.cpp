@@ -45,7 +45,7 @@ bool TcpServer::Reactor::flush_output(Iterator found, std::uint64_t token, const
         }
         if (sent == 0) { failure = Cause::write_error; break; }
         const auto completed_at = Clock::now();
-        server.sent_bytes_.fetch_add(static_cast<std::uint64_t>(sent));
+        totals.sent_bytes += static_cast<std::uint64_t>(sent);
         connection.sent += sent;
         if (sent == output.size()) { ++connection.sent_frames; }
         connection.output_progress = completed_at;

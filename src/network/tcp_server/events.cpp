@@ -61,7 +61,7 @@ void TcpServer::Reactor::process_events(const EventBatch& events, int ready_coun
                 peer_limiter.release_tls_handshake(connection.peer_key);
                 login.transport_ready(token, completed_at, connection.tls->negotiated_version());
                 connection.last_activity = completed_at;
-                server.adcs_handshakes_.fetch_add(1);
+                ++totals.adcs_handshakes;
                 server.logger_.connection(Event::tls_ready, token, true);
                 log_peer("tls_ready", token, connection);
                 connection.input_wants_write = false;
