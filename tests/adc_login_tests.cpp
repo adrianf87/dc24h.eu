@@ -511,6 +511,38 @@ void global_output_pressure() {
     require(hub.queued_bytes() == 0, "Aggregate output accounting leaked");
 }
 
+void presence_reclaims_multiple_backlogs() {
+    LoginLimits limits;
+    limits.output_per_client = limits.output_total = 1024;
+    limits.welcome_text.reset();
+    LoginHub hub(limits);
+    const auto first = handshake(hub, 1);
+    hub.receive(1, identity(first, 1, "First"));
+    const auto second = handshake(hub, 2);
+    hub.receive(2, identity(second, 2, "Second"));
+    const auto third = handshake(hub, 3);
+    hub.receive(3, identity(third, 3, "Third"));
+    for (const auto id : {1U, 2U, 3U}) {
+        drain(hub, id);
+        require(hub.ready(id), "Pressure fixture login failed");
+    }
+    const auto queue = [&](LoginHub::Id id, std::size_t length) {
+        const auto result = hub.send_hub_message(std::string(length, 'x'), dc24h::users::SessionId::from_value(id));
+        require(std::get<dc24h::chat::DispatchReport>(result).queued == 1, "Fixture notice did not fit");
+    };
+    queue(1, 194);
+    queue(2, 294);
+    queue(3, 344);
+    const auto pinned = hub.output_for_write(1);
+    const auto update = "BINF " + first + " DE" + std::string(550, 'x');
+    hub.receive(1, parse(update));
+    require(hub.ready(1) && hub.overloaded(2) && hub.overloaded(3) && hub.queued_bytes() <= limits.output_total,
+            "Required presence did not reclaim the two larger backlogs");
+    require(hub.output_for_write(1).data() == pinned.data(), "Reclamation moved a surviving peer's pinned output");
+    require(drain(hub, 1) == std::vector<std::string>{"IMSG " + std::string(194, 'x') + '\n', update + '\n'},
+            "The surviving peer missed a queued frame");
+}
+
 void command_bot_roster() {
     LoginLimits limits;
     limits.output_per_client = 512;
@@ -619,7 +651,7 @@ int main() {
         serialization(); guests(); partial_roster(); rejection(); output_limits(); welcome_budget();
         updated_roster_limits(); nickname_update_policy();
         snapshot_roster(); nickname_reuse_during_welcome(); late_nickname_reuse_during_welcome(); closing_member(); global_output_pressure();
-        localized_greeting_boundary(); command_bot_roster(); inf_diagnostics();
+        presence_reclaims_multiple_backlogs(); localized_greeting_boundary(); command_bot_roster(); inf_diagnostics();
         std::cout << "PASS: streamed guest login, queue bounds, registry and INF diagnostics\n";
     }
     catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }

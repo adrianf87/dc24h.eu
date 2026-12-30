@@ -1,6 +1,8 @@
 #include "output.hpp"
 #include "diagnostics.hpp"
 
+#include <tuple>
+
 namespace dc24h::adc {
 using namespace login_detail;
 using admin::HubCommand;
@@ -51,14 +53,32 @@ void LoginHub::force_close_for_output(Peer& peer, users::CloseCause cause) {
 }
 
 bool LoginHub::make_room_for_presence(Peer& peer, std::size_t bytes) {
+    if (bytes <= limits_.output_total - queued_) { return true; }
+
+    // Collect the nonempty queues once. A publication may need to reclaim
+    // several small queues before it fits into the aggregate budget.
+    struct Backlog {
+        Peer* owner;
+        std::size_t priority;
+    };
+    std::vector<Backlog> backlogs;
+    backlogs.reserve(peers_.size());
+    for (const auto& entry : peers_) {
+        if (entry.second->queued != 0) {
+            backlogs.push_back({entry.second.get(), peers_.size() - backlogs.size()});
+        }
+    }
+    const auto priority = [](const Backlog& backlog) {
+        // Prefer immediate closes, then the largest backlog, then the
+        // first peer in traversal order when both priorities match.
+        return std::tuple{backlog.owner->lifecycle.immediate(), backlog.owner->queued, backlog.priority};
+    };
+    const auto smaller = [&](const Backlog& a, const Backlog& b) { return priority(a) < priority(b); };
+    std::make_heap(backlogs.begin(), backlogs.end(), smaller);
     while (bytes > limits_.output_total - queued_) {
-        // Reclaim aborted output first, then make room for presence updates
-        // using the largest actual backlog, including the destination's.
-        const auto largest = std::ranges::max_element(peers_, {}, [](const auto& entry) {
-            const auto& candidate = *entry.second;
-            return std::pair{candidate.lifecycle.immediate() && candidate.queued != 0, candidate.queued};
-        });
-        auto& owner = *largest->second;
+        std::pop_heap(backlogs.begin(), backlogs.end(), smaller);
+        auto& owner = *backlogs.back().owner;
+        backlogs.pop_back();
         force_close_for_output(owner, users::CloseCause::output_limit);
         // The reactor drops an immediate-close transport without retrying its
         // pending write. Any other client's front remains intact.

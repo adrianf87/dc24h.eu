@@ -4,6 +4,8 @@
 #include "dc24h/text/nfc.hpp"
 #include "wire_syntax.hpp"
 
+#include <openssl/crypto.h>
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -11,23 +13,39 @@
 
 namespace dc24h::adc {
 namespace {
-std::optional<std::string> unescape(std::string_view value) {
-    if (value.find('\\') == std::string_view::npos) { return std::string(value); }
-    std::string result;
+bool unescape(std::string_view value, std::string& result) {
+    if (value.find('\\') == std::string_view::npos) {
+        result.assign(value);
+        return true;
+    }
     result.reserve(value.size());
     for (std::size_t i = 0; i < value.size(); ++i) {
         if (value[i] != '\\') { result.push_back(value[i]); continue; }
-        if (++i == value.size()) { return std::nullopt; }
+        if (++i == value.size()) { return false; }
         switch (value[i]) {
         case 's': result.push_back(' '); break;
         case 'n': result.push_back('\n'); break;
         case '\\': result.push_back('\\'); break;
-        default: return std::nullopt;
+        default: return false;
         }
     }
-    return result;
+    return true;
 }
 } // namespace
+
+PrivateParameterGuard::~PrivateParameterGuard() {
+    if (!message_) { return; }
+    if (message_->kind == Command::pas && !message_->parameters.empty()) {
+        auto& proof = message_->parameters.front();
+        OPENSSL_cleanse(proof.data(), proof.size());
+    } else if (message_->kind == Command::inf) {
+        for (auto& field : message_->parameters) {
+            if (field.starts_with("PD") && field.size() > 2) {
+                OPENSSL_cleanse(field.data() + 2, field.size() - 2);
+            }
+        }
+    }
+}
 
 std::optional<ParseError> wire::validate_arguments(Command command, const std::vector<std::string>& values,
                                                    std::optional<std::size_t>& positional_count) {
@@ -185,6 +203,7 @@ ParseResult parse_line(std::string_view body) {
     if (count - index > max_parameters) { return ParseError::too_many_parameters; }
     Message result{type, std::string(body.substr(1, 3)), recognize_command(body.substr(1, 3)),
                    {}, {}, {}, {}, std::nullopt};
+    PrivateParameterGuard private_parameters(&result);
     if (!source.empty()) { result.source.emplace(source); }
     if (!target.empty()) { result.target.emplace(target); }
     result.features.reserve(selectors.size() / 5);
@@ -193,23 +212,47 @@ ParseResult parse_line(std::string_view body) {
     }
     result.parameters.reserve(count - index);
     for (; index < count; ++index) {
-        auto value = unescape(token(index));
-        if (!value) { return ParseError::invalid_escape; }
+        auto& value = result.parameters.emplace_back();
+        if (!unescape(token(index), value)) { return ParseError::invalid_escape; }
         if (!ascii) {
             // Validate decoded text. The 's' and 'n' in escapes are wire
             // syntax and must never act as bases for Unicode composition.
-            switch (text::check_nfc(*value)) {
+            switch (text::check_nfc(value)) {
             case text::NfcCheck::valid: break;
             case text::NfcCheck::invalid_utf8: return ParseError::invalid_utf8;
             case text::NfcCheck::not_normalized: return ParseError::non_normalized_text;
             }
         }
-        result.parameters.push_back(std::move(*value));
     }
     if (const auto error = wire::validate_arguments(result.kind, result.parameters, result.positional_count)) {
         return *error;
     }
+    private_parameters.release();
     return result;
+}
+
+StreamDecoder::~StreamDecoder() { clear_buffer(); }
+
+void StreamDecoder::clear_buffer() noexcept {
+    OPENSSL_cleanse(buffer_.data(), buffer_.size());
+    buffer_.clear();
+}
+
+void StreamDecoder::append(std::string_view body) {
+    if (body.size() <= buffer_.capacity() - buffer_.size()) {
+        buffer_.append(body);
+        return;
+    }
+    // Keep amortized growth without letting string reallocation release a
+    // previous copy of a partial PID or password proof without wiping it.
+    std::string expanded;
+    const auto needed = buffer_.size() + body.size();
+    const auto growth = std::min(max_frame_bytes, buffer_.capacity() * 2);
+    expanded.reserve(std::max(needed, growth));
+    expanded.append(buffer_);
+    expanded.append(body);
+    clear_buffer();
+    buffer_.swap(expanded);
 }
 
 void StreamDecoder::feed(std::string_view bytes, const Sink& sink) {
@@ -229,26 +272,26 @@ std::optional<ParseResult> StreamDecoder::feed_part(std::string_view body, bool 
         return std::nullopt;
     }
     if (body.size() > max_frame_bytes - buffer_.size()) {
-        buffer_.clear();
+        clear_buffer();
         discarding_ = !terminated;
         return ParseError::frame_too_long;
     }
     if (!terminated) {
-        if (!body.empty()) { buffer_.append(body); }
+        if (!body.empty()) { append(body); }
         return std::nullopt;
     }
     if (buffer_.empty()) { return parse_line(body); }
     struct Reset {
-        std::string& buffer;
-        ~Reset() { buffer.clear(); }
-    } reset{buffer_};
-    if (!body.empty()) { buffer_.append(body); }
+        StreamDecoder& decoder;
+        ~Reset() { decoder.clear_buffer(); }
+    } reset{*this};
+    if (!body.empty()) { append(body); }
     return parse_line(buffer_);
 }
 
 std::optional<ParseError> StreamDecoder::finish() noexcept {
     const bool partial = !buffer_.empty() && !discarding_;
-    buffer_.clear();
+    clear_buffer();
     discarding_ = false;
     return partial ? std::optional{ParseError::truncated_frame} : std::nullopt;
 }

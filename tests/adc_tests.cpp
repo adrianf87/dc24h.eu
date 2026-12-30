@@ -85,6 +85,24 @@ void escaping_and_unicode() {
     error("HMSG bad\\r", ParseError::invalid_escape);
 }
 
+void private_input_parameters() {
+    auto info = message("BINF ABC2 NIexample PDprivate PDduplicate DEpublic");
+    {
+        const PrivateParameterGuard clear(&info);
+    }
+    require(info.parameters[0] == "NIexample" && info.parameters[3] == "DEpublic",
+            "Clearing private parameters changed public metadata");
+    require(info.parameters[1] == "PD" + std::string(7, '\0') &&
+            info.parameters[2] == "PD" + std::string(9, '\0'), "A private INF value was retained");
+
+    auto password = message("HPAS proof EXpublic");
+    {
+        const PrivateParameterGuard clear(&password);
+    }
+    require(password.parameters[0] == std::string(5, '\0') && password.parameters[1] == "EXpublic",
+            "Clearing private parameters did not isolate the password proof");
+}
+
 void malformed_and_limits() {
     for (const auto* line : {"H", "HSU", "hsup", "Hsup", "H1UP", "HSuP", "XMSG", "HSUPX"}) {
         error(line, ParseError::invalid_header);
@@ -228,6 +246,7 @@ int main() {
     try {
         headers_and_commands();
         escaping_and_unicode();
+        private_input_parameters();
         malformed_and_limits();
         stream_boundaries();
         callback_exception_preserves_boundary();

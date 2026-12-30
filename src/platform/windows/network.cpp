@@ -21,6 +21,7 @@
 #include "dc24h/adcs/tls.hpp"
 #include "dc24h/hublist/registration.hpp"
 
+#include <openssl/crypto.h>
 #include <psapi.h>
 #include <algorithm>
 #include <array>
@@ -37,6 +38,12 @@ using Id = adc::LoginHub::Id;
 using Io = adcs::IoStatus;
 using Event = logging::ConnectionEvent;
 using Cause = users::CloseCause;
+
+struct ClearInput {
+    char* data;
+    std::size_t size;
+    ~ClearInput() { OPENSSL_cleanse(data, size); }
+};
 
 struct Socket {
     SOCKET value{INVALID_SOCKET};
@@ -450,8 +457,10 @@ private:
             if (peer.alive() && (!check_deadline(id, peer, Clock::now()) || !advance(id, peer))) {
                 disconnect(id, peer);
             }
-            if (!peer.alive() && !peer.reading && !peer.writing) { it = peers.erase(it); }
-            else { ++it; }
+            if (!peer.alive() && !peer.reading && !peer.writing) {
+                OPENSSL_cleanse(peer.input.data(), peer.input.size());
+                it = peers.erase(it);
+            } else { ++it; }
         }
     }
 
@@ -826,6 +835,7 @@ private:
                 peer.diagnostic_event = Event::adc_parser_allocation;
                 return peer.fail(Cause::internal_error);
             }
+            const adc::PrivateParameterGuard private_parameters(result ? std::get_if<adc::Message>(&*result) : nullptr);
             const auto decoded_at = Clock::now();
             if (!check_deadline(id, peer, decoded_at)) { return false; }
             if (hub.closing(id)) { break; }
@@ -865,7 +875,9 @@ private:
     }
 
     bool input(Id id, Peer& peer, bool terminal = false) {
-        std::string_view bytes(peer.input.data(), std::exchange(peer.received, 0));
+        const auto size = std::exchange(peer.received, 0);
+        const ClearInput clear_read{peer.input.data(), size};
+        const std::string_view bytes(peer.input.data(), size);
         if (!peer.tls) { return decode(id, peer, bytes, peer.received_at); }
         if (std::exchange(peer.eof_pending, false)) { peer.tls->end_input(); }
         if (!bytes.empty() && !peer.tls->feed(bytes)) {
@@ -903,6 +915,7 @@ private:
                 if (terminal) { return false; }
                 return peer.fail(Cause::tls_read_error, result.system_error);
             }
+            const ClearInput clear_plaintext{clear.data(), result.bytes};
             if (terminal) {
                 // Drain TLS control messages through the peer's close alert.
                 // ADC dispatch has already stopped for this session.

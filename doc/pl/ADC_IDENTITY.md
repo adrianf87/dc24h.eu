@@ -1,5 +1,7 @@
 # CID/PID — alpha-0.2.7
 
+Build 96 czyści wartości `PD` i dowody hasła po obsłużeniu lub odrzuceniu ramki w reaktorach TCP/TLS napisanych w C++. Dekoder czyści bufor częściowej ramki przed jego zwolnieniem, także przy powiększaniu bufora. Wywołujący samodzielny moduł odpowiada za dane wejściowe weryfikatora oraz zachowane wyniki parsowania.
+
 **Etap dostarczony w alpha-0.3.12:** [Limits](LIMITS.md) dodaje konfigurowalne limity sesji/użytkowników wspólne dla ADC/ADCS, ograniczone limitem połączeń. SessionManager transakcyjnie sprawdza pojemność; LoginHub odrzuca pełny rejestr przed przygotowaniem powitania/listy przez ISTA 211 i własne IQUI. Rezerwacje closing liczą się aż do sprzątania. Starsze opisy zachowują zakres historyczny.
 
 **Etap dostarczony w alpha-0.3.5:** [User Core](USER_CORE.md) dodaje typ Nickname sprawdzający UTF-8/NFC, wspólną walidację tekstu ADC/Users, samodzielnych kandydatów zmiany nicku i jawną projekcję ClientInfo/VerifiedIdentity. Users korzysta z neutralnego dc24h_text i istniejącego utf8proc. Własność/unikalność managera pozostają bez zmian. Starsze opisy dotyczą zakresu historycznego.
@@ -56,4 +58,4 @@ Brak zmian HTTP, SQL, TLS, INI i katalogów komunikatów. Rzeczywisty Network na
 
 `adc.identity.failure` używa opcji linkera `--wrap` w osobnym programie do symulacji niedostępności algorytmu oraz błędów otwarcia, finalizacji i odczytu. Test sprawdza wyzerowanie bufora, zamknięcie otwartego kontekstu, utrzymanie rezerwacji SID i brak zatwierdzenia INF. Sprawdza też, czy sesja może wznowić weryfikację po ustąpieniu awarii. `adc.identity.failure.initialization` symuluje błąd pierwszej kontroli wersji Libgcrypt w osobnym procesie.
 
-`adc.identity.ncdc` uruchamia prawdziwy ncdc z tymczasowym TCP loopback i TLS Pythona. Sterownik C++ wykonuje modułowe SUP/SID, odrzuca zmieniony jednym bitem kanoniczny CID bez zmiany IDENTIFY, następnie przyjmuje prawdziwą parę, sprawdza typowany wynik i eksport bez PD. Celowo pozostaje w niezatwierdzonym IDENTIFY i zwalnia SID po disconnect. Rzeczywiste testy transportu C++ TCP/OpenSSL i fixture INF/SID/SUP są osobne. Zobacz [TESTING.md](TESTING.md).
+`adc.identity.ncdc` uruchamia prawdziwego klienta ncdc na interfejsie loopback przez TCP oraz TLS obsługiwany przez OpenSSL w teście C++. Test wykonuje SUP/SID, odrzuca niepasujący testowy CID, następnie weryfikuje prawidłową parę klienta w stanie IDENTIFY i sprawdza, czy publiczny INF pomija PD. Zobacz [TESTING.md](TESTING.md).

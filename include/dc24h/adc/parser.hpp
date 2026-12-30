@@ -54,6 +54,19 @@ struct Message {
     friend bool operator==(const Message&, const Message&) = default;
 };
 
+// Clear the PID and password proof in an owned input message after dispatch.
+// The message, when present, must outlive the guard.
+class PrivateParameterGuard final {
+public:
+    explicit PrivateParameterGuard(Message* message) noexcept : message_(message) {}
+    ~PrivateParameterGuard();
+    PrivateParameterGuard(const PrivateParameterGuard&) = delete;
+    PrivateParameterGuard& operator=(const PrivateParameterGuard&) = delete;
+    void release() noexcept { message_ = nullptr; }
+private:
+    Message* message_;
+};
+
 struct KeepAlive {
     friend bool operator==(KeepAlive, KeepAlive) = default;
 };
@@ -74,6 +87,11 @@ using ParseResult = std::variant<KeepAlive, Message, ParseError>;
 // One decoder per TCP stream; confined to its owner's thread. No retained messages.
 class StreamDecoder final {
 public:
+    StreamDecoder() = default;
+    ~StreamDecoder();
+    StreamDecoder(const StreamDecoder&) = delete;
+    StreamDecoder& operator=(const StreamDecoder&) = delete;
+
     using Sink = std::function<void(ParseResult)>;
     // Synchronous ordered delivery. Sink must not reenter the decoder. If it
     // throws, the reported frame boundary is committed and delivery stops for
@@ -89,6 +107,8 @@ public:
     [[nodiscard]] bool discarding() const noexcept { return discarding_; }
     [[nodiscard]] std::size_t buffered_bytes() const noexcept { return buffer_.size(); }
 private:
+    void append(std::string_view body);
+    void clear_buffer() noexcept;
     std::string buffer_;
     bool discarding_{false};
 };

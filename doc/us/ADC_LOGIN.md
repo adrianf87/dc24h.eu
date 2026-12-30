@@ -48,7 +48,7 @@ TCP uses nonblocking send with MSG_NOSIGNAL and exact partial-write offsets. ADC
 
 Queue wire-byte budgets are **256 KiB per connection and 16 MiB per hub**. A partially consumed frame counts in full until completion. An individual queue overflow closes its owner. At the hub limit, ordinary new deliveries can be refused while existing output drains. Reliable presence notifications reclaim output from sessions already marked for immediate close, then from the largest backlogs if needed. The reactor aborts those transports before another write retry. A departure releases the old queue and identity before publishing its `IQUI`.
 
-The hub prepares the next initial-roster frame as the previous one finishes. The complete roster can exceed the queue budget. A pending roster reads current metadata for entries it has yet to stage. Later joins and changes to staged entries follow the recipient's own `BINF`. Readiness begins when that `BINF` is fully written. Optional welcome messages fit into the available budget after readiness.
+Build 96 checks the complete initial roster against the available queue budget before admission. Existing public INF frames can be shared across queues, and each recipient is charged the full wire size. Later joins and metadata changes follow the recipient's own `BINF`. Its final byte marks readiness. Set `[network] output_per_client_bytes` to size the per-client queue. The hub-wide budget still applies.
 
 Shutdown closes listeners and clients without waiting for output or close_notify. TLS close_notify/reload and production load/fuzz/fault-injection work remain separate follow-ups.
 

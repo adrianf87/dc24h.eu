@@ -4,9 +4,9 @@
 #include "dc24h/users/connectivity.hpp"
 
 #include "dc24h/platform/inet.hpp"
+#include "wire_syntax.hpp"
 
 #include <algorithm>
-#include <bitset>
 #include <cstring>
 #include <set>
 #include <stdexcept>
@@ -183,17 +183,14 @@ std::variant<ClientInfo, InfError> InfValidator::validate(const Message& message
         (previous && previous->source() != source)) { return InfError::wrong_source; }
     if (hash != SessionHash::tiger192) { return InfError::unsupported_hash; }
     auto candidate = previous ? *previous : ClientInfo(source);
-    std::bitset<26*36> seen;
+    wire::NamedFieldSet seen;
     std::string_view pid;
     for (const auto& token : message.parameters) {
         if (token.size() > max_frame_bytes) { return InfError::field_limit; }
         const auto parameter = parse_named_parameter(token);
         if (!parameter) { return InfError::invalid_message; }
         const auto [name, value] = *parameter;
-        const auto second = name[1] >= 'A' ? name[1]-'A' : name[1]-'0'+26;
-        const auto index = static_cast<std::size_t>((name[0]-'A')*36+second);
-        if (seen.test(index)) { return fail_field(InfError::duplicate_field, name); }
-        seen.set(index);
+        if (!seen.insert(name)) { return fail_field(InfError::duplicate_field, name); }
         if (name == "PD") {
             if (previous) { return fail_field(InfError::unexpected_pid, name); }
             pid = value; // Borrow only; never insert into public metadata.

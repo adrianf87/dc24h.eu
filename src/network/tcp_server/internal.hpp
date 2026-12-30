@@ -111,6 +111,8 @@ struct Connection {
           frame_budget(limits.max_frames_per_second, limits.frame_burst), byte_budget(limits.input_per_connection),
           negotiation(limits.max_login_bytes, limits.max_login_frames),
           modified{token}, buffered{token} {}
+    ~Connection();
+    void clear_input(std::size_t bytes) noexcept;
 
     Fd fd;
     Clock::time_point last_activity;

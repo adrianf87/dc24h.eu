@@ -47,7 +47,7 @@ TCP używa nieblokującego send, MSG_NOSIGNAL i dokładnego przesunięcia. ADCS 
 
 Limity zakodowanego wyjścia wynoszą **256 KiB na połączenie i 16 MiB na hub**. Częściowo wysłana ramka liczy się w całości do zakończenia. Przepełnienie indywidualnej kolejki zamyka jej połączenie. Po wyczerpaniu limitu huba zwykłe nowe wiadomości mogą zostać odrzucone podczas opróżniania kolejek. Powiadomienia o obecności najpierw odzyskują miejsce z kolejek sesji oznaczonych do natychmiastowego zamknięcia, a w razie potrzeby z największych zaległości. Reaktor zamyka te połączenia przed kolejną próbą zapisu. Rozłączenie zwalnia starą kolejkę i tożsamość przed publikacją `IQUI`.
 
-Hub przygotowuje kolejną ramkę listy po wysłaniu poprzedniej. Cała lista może być większa od budżetu kolejki. Dla wpisów jeszcze niezakolejkowanych hub pobiera aktualne metadane. Późniejsze dołączenia i zmiany wpisów już zakolejkowanych następują po własnym `BINF` odbiorcy. Pełny zapis tej ramki oznacza gotowość. Po jej uzyskaniu hub wysyła opcjonalne komunikaty powitalne w miarę wolnego miejsca w kolejce.
+Build 96 sprawdza, czy cała początkowa lista użytkowników mieści się w dostępnym budżecie kolejki, zanim dopuści klienta. Kolejki mogą współdzielić publiczne ramki INF, a rozmiar ramki obciąża budżet każdego odbiorcy. Późniejsze dołączenia i zmiany metadanych następują po własnym `BINF` odbiorcy. Pełny zapis tej ramki oznacza gotowość. Rozmiar kolejki klienta ustawia `[network] output_per_client_bytes`. Obowiązuje również limit całego huba.
 
 Zatrzymanie zamyka porty i klientów bez oczekiwania na kolejki lub close_notify. TLS close_notify/reload oraz produkcyjne testy obciążenia/fuzz/fault injection pozostają osobnymi zadaniami.
 
