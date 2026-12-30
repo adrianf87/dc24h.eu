@@ -96,6 +96,7 @@ bool parse_headers(std::string_view bytes, FormPolicy forms, Request& request, s
         target.empty() || target.front() != '/' || target.starts_with("//") ||
         target.find_first_of(" \t#") != std::string_view::npos) { return false; }
     const bool allow_form = forms.all_paths || std::ranges::find(forms.paths, target) != forms.paths.end();
+    const auto form_limit = target == stage4_admin_path ? max_stage4_admin_form_bytes : max_form_bytes;
     std::array<std::string_view, max_header_count> headers{};
     std::size_t count = 0;
     bool host = false, form = false;
@@ -124,7 +125,7 @@ bool parse_headers(std::string_view bytes, FormPolicy forms, Request& request, s
                 if (value.empty() || (value.size() > 1 && value.front() == '0')) { return false; }
                 const auto* end = value.data() + value.size();
                 const auto [last_byte, error] = std::from_chars(value.data(), end, length);
-                if (error != std::errc{} || last_byte != end || length > 7000) { return false; }
+                if (error != std::errc{} || last_byte != end || length > form_limit) { return false; }
             }
         } else if (equal_header(name, "content-type")) {
             form = value == "application/x-www-form-urlencoded";
@@ -170,6 +171,7 @@ ParseState RequestParser::parse(std::string_view bytes, Request& request, FormPo
     if (failure_ != ParseState::incomplete) { return failure_; }
     if (bytes.size() > max_request_bytes) { return failure_ = ParseState::too_large; }
     for (; scanned_ < bytes.size(); ++scanned_) {
+        if (header_end_ == 0 && scanned_ == max_header_bytes) { return failure_ = ParseState::too_large; }
         const auto c = static_cast<unsigned char>(bytes[scanned_]);
         const bool after_cr = scanned_ > 0 && bytes[scanned_ - 1] == '\r';
         if ((c == '\n') != after_cr || (c < 32 && c != '\r' && c != '\n' && c != '\t') || c > 126) {
@@ -180,13 +182,14 @@ ParseState RequestParser::parse(std::string_view bytes, Request& request, FormPo
             if (!parse_headers(bytes.substr(0, header_end_), forms, request, body_length_)) {
                 return failure_ = ParseState::invalid;
             }
-            if (header_end_ + body_length_ > max_request_bytes) { return failure_ = ParseState::too_large; }
         }
     }
     if (header_end_ == 0) {
-        return bytes.size() == max_request_bytes ? (failure_ = ParseState::too_large) : ParseState::incomplete;
+        return bytes.size() == max_header_bytes ? (failure_ = ParseState::too_large) : ParseState::incomplete;
     }
     const auto end = header_end_ + body_length_;
+    const auto request_limit = request.target == stage4_admin_path ? max_request_bytes : max_header_bytes;
+    if (end > request_limit || bytes.size() > request_limit) { return failure_ = ParseState::too_large; }
     if (bytes.size() < end) { return ParseState::incomplete; }
     if (bytes.size() != end || bytes.back() == '\r') { return failure_ = ParseState::invalid; }
     request.body = bytes.substr(header_end_, body_length_);

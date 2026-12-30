@@ -6,6 +6,7 @@
 #include <charconv>
 #include <chrono>
 #include <limits>
+#include <tuple>
 
 namespace dc24h::bans {
 namespace {
@@ -164,6 +165,13 @@ bool Directory::IpRecord::matches(const security::AuthenticationAddress& address
 Directory::Directory(const std::vector<Rule>& rules, std::uint64_t policy_revision, const std::vector<FeatureRule>& features,
     const std::vector<IpException>& exceptions, const std::vector<Duty>& duties) : exceptions_(exceptions), policy_revision_(policy_revision) {
     if(rules.size()>max_active_bans){fail(ErrorKind::capacity);}
+    std::ranges::sort(exceptions_, {}, [](const IpException& exception) {
+        return std::tuple{exception.account_id, exception.ban_id, exception.ends_at};
+    });
+    std::vector<std::uint64_t> exception_bans;
+    exception_bans.reserve(exceptions_.size());
+    for (const auto& exception : exceptions_) { exception_bans.push_back(exception.ban_id); }
+    std::ranges::sort(exception_bans);
     for(const auto& rule:rules){const auto subject=canonical_subject(rule.kind,rule.subject);
         if(!subject||*subject!=rule.subject||(rule.expires_at&&(*rule.expires_at<=0||*rule.expires_at>accounts::max_timestamp))){fail(ErrorKind::invalid_record);}
         if (rule.id && !entries_.emplace(rule.id, Entry{rule.revision, rule.expires_at}).second) { fail(ErrorKind::invalid_record); }
@@ -177,13 +185,30 @@ Directory::Directory(const std::vector<Rule>& rules, std::uint64_t policy_revisi
             const auto prefix = slash == std::string::npos ? bits :
                 *prefix_length(std::string_view(rule.subject).substr(slash+1), bits);
             const auto key = network_key(address,prefix);
-            if (rule.id && !exceptions.empty()) { ip_records_.emplace(rule.id, IpRecord{key,rule.expires_at}); }
+            if (!exceptions.empty()) {
+                const bool individual = rule.id && std::ranges::binary_search(exception_bans, rule.id);
+                ip_rules_by_network_.push_back({key, individual ? rule.id : 0, rule.expires_at});
+                if (individual) {
+                    ip_records_.emplace(rule.id, IpRecord{key, rule.expires_at});
+                }
+            }
             if (slash == std::string::npos) { merge(ips_,address,rule.expires_at); }
             else {
                 merge(networks_,key,rule.expires_at);
                 (v4?v4_prefixes_:v6_prefixes_)[prefix]=true;
             }
             break;}}}
+    // Rules without exceptions share ID 0 within a network. Keep the latest
+    // expiration for those entries, with permanent bans sorted first.
+    std::ranges::sort(ip_rules_by_network_, {}, [](const IndexedIpRule& rule) {
+        const auto expiry = rule.expiry.value_or(accounts::max_timestamp + 1);
+        return std::tuple{rule.network, rule.id, -expiry};
+    });
+    const auto duplicates = std::unique(ip_rules_by_network_.begin(), ip_rules_by_network_.end(),
+        [](const IndexedIpRule& lhs, const IndexedIpRule& rhs) {
+            return lhs.network == rhs.network && lhs.id == rhs.id;
+    });
+    ip_rules_by_network_.erase(duplicates, ip_rules_by_network_.end());
     for (const auto& feature : features) {
         if (!feature.account_id || feature.starts_at < 0 || feature.starts_at >= feature.ends_at ||
             feature.ends_at > accounts::max_timestamp) { fail(ErrorKind::invalid_record); }
@@ -213,16 +238,38 @@ bool Directory::maybe_excepted(const security::AuthenticationAddress& address, T
 }
 std::optional<Decision> Directory::ip_for_account(const security::AuthenticationAddress& address,
     std::optional<std::uint64_t> account_id, Timestamp now) const noexcept {
-    if (!account_id || !std::ranges::any_of(exceptions_, [&](const IpException& exception) {
+    if (!account_id || exceptions_.empty()) { return ip(address, now); }
+    const auto first_exception = std::ranges::lower_bound(exceptions_, *account_id, {}, &IpException::account_id);
+    const auto last_exception = std::ranges::upper_bound(first_exception, exceptions_.end(),
+        *account_id, {}, &IpException::account_id);
+    if (!std::any_of(first_exception, last_exception, [&](const IpException& exception) {
             const auto rule = ip_records_.find(exception.ban_id);
-            return exception.account_id == *account_id && exception.ends_at > now && rule != ip_records_.end() &&
-                rule->second.matches(address,now);
+            return exception.ends_at > now && rule != ip_records_.end() && rule->second.matches(address, now);
         })) { return ip(address,now); }
+    // Exceptions refer to individual records. Look up only the exact address
+    // and matching prefixes while keeping overlapping records independent.
+    const bool v4 = address.bytes()[0] == 4;
+    const auto bits = v4 ? 32U : 128U;
+    const auto& prefixes = v4 ? v4_prefixes_ : v6_prefixes_;
     std::optional<Decision> decision;
-    for (const auto& [id,rule] : ip_records_) {
-        if (rule.matches(address,now) && !std::ranges::any_of(exceptions_, [&](const IpException& exception) {
-                return exception.ban_id == id && exception.account_id == *account_id && now < exception.ends_at;
-            })) { combine(decision, active(rule.expiry,now)); }
+    for (unsigned prefix = 0; prefix <= bits; ++prefix) {
+        if (prefix != bits && !prefixes[prefix]) { continue; }
+        const auto key = network_key(address, prefix);
+        auto rule = std::ranges::lower_bound(ip_rules_by_network_, key, {}, &IndexedIpRule::network);
+        for (; rule != ip_rules_by_network_.end() && rule->network == key; ++rule) {
+            const auto candidate = active(rule->expiry, now);
+            if (!candidate) { continue; }
+            if (rule->id) {
+                const auto stop = std::ranges::upper_bound(first_exception, last_exception,
+                    rule->id, {}, &IpException::ban_id);
+                if (stop != first_exception) {
+                    const auto& latest = *(stop - 1);
+                    if (latest.ban_id == rule->id && now < latest.ends_at) { continue; }
+                }
+            }
+            combine(decision, candidate);
+            if (!decision->expires_at) { return decision; }
+        }
     }
     return decision;
 }
@@ -239,7 +286,7 @@ bool Directory::contains(std::uint64_t id, std::uint64_t revision, Timestamp tim
 bool Directory::same_enforcement(const Directory& previous) const {
     return ips_ == previous.ips_ && networks_ == previous.networks_ &&
         cids_ == previous.cids_ && accounts_ == previous.accounts_ && exceptions_ == previous.exceptions_ &&
-        ip_records_ == previous.ip_records_;
+        ip_rules_by_network_ == previous.ip_rules_by_network_;
 }
 std::optional<Decision> Directory::ip(std::string_view value,Timestamp time) const noexcept {const auto key=security::AuthenticationAddress::parse(value);return key?ip(*key,time):std::nullopt;}
 std::optional<Decision> Directory::ip(const security::AuthenticationAddress& address,Timestamp time) const noexcept {

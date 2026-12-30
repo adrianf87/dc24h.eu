@@ -51,7 +51,8 @@ std::uint64_t number(std::string_view text, bool zero = false);
 void require_grant_actor(std::uint64_t actor, std::uint64_t proof_actor);
 std::string json_string(std::string_view text);
 std::string json(const accounts::StoredAccount& stored);
-void form(std::string_view body, Fields& fields, std::size_t maximum_fields = 7);
+void form(std::string_view body, Fields& fields, std::size_t maximum_fields = 7,
+    std::size_t maximum_bytes = max_form_bytes);
 
 std::string ban_write_response(const bans::Record& record);
 std::string ban_record_json(const bans::Record& record);

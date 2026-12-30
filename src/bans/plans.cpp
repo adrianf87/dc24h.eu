@@ -109,7 +109,7 @@ Plan Plans::submit(const accounts::StoredAccount& actor, std::string_view key, c
     if (!subject || !admin::moderation_operation_id(key) || (start && (duration || !proposal.expires_at || proposal.kind == Kind::ip))) {
         fail(ErrorKind::invalid_input);
     }
-    require_target(connection_, actor, proposal.kind, *subject);
+    require_staff(actor);
     WorkflowLock lock(connection_);
     const auto actor_id = actor.account.id().value();
     const auto prior = connection_.scalar("SELECT MAX(id) FROM dc24h_ban_plans WHERE actor_id=? AND operation_id=?",
@@ -120,6 +120,7 @@ Plan Plans::submit(const accounts::StoredAccount& actor, std::string_view key, c
             plan->starts_at != start || plan->ends_at != proposal.expires_at || plan->duration != duration) { fail(ErrorKind::conflict); }
         return *plan;
     }
+    require_target(connection_, actor, proposal.kind, *subject);
     if (start && (*start <= now || *start >= *proposal.expires_at)) { fail(ErrorKind::invalid_input); }
     if (duration && proposal.expires_at) { fail(ErrorKind::invalid_input); }
     const auto at = start.value_or(now);

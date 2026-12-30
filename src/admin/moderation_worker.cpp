@@ -141,11 +141,26 @@ std::jthread start_moderation(database::Options options, std::shared_ptr<LiveMod
                         job->record_id=service.revoke_authenticated(*actor,*record,now).id;
                     }
                     job->succeeded=true;job->state.store(LiveState::complete);
-                }catch(const bans::Error& error){
-                    if(error.kind()==bans::ErrorKind::forbidden||error.kind()==bans::ErrorKind::invalid_input||
-                        error.kind()==bans::ErrorKind::stale||error.kind()==bans::ErrorKind::not_found){
-                        job->succeeded=false;job->state.store(LiveState::complete);
-                    }else{warning("Moderation storage unavailable");job->state.store(LiveState::failed);}
+                } catch (const bans::Error& error) {
+                    switch (error.kind()) {
+                    case bans::ErrorKind::approval_required:
+                        job->refusal = "Ban requires a second approval";
+                        break;
+                    case bans::ErrorKind::capacity:
+                        job->refusal = "Active ban catalog is full";
+                        break;
+                    case bans::ErrorKind::forbidden:
+                    case bans::ErrorKind::invalid_input:
+                    case bans::ErrorKind::stale:
+                    case bans::ErrorKind::not_found:
+                        break;
+                    default:
+                        warning("Moderation storage unavailable");
+                        job->state.store(LiveState::failed);
+                        continue;
+                    }
+                    job->succeeded = false;
+                    job->state.store(LiveState::complete);
                 }catch(...){
                     warning("Moderation result not confirmed; inspect audit");
                     job->state.store(LiveState::failed);

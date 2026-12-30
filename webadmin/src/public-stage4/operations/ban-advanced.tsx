@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { PublicAdminResult } from "../../../server/public-admin.ts";
 import type { Ban } from "../../lib/bans.ts";
+import { newModerationOperationId } from "../../lib/moderation-records.ts";
 import { Confirm, Notice, Pages, labels, local, locale, t, useAdmin, useOperation } from "./shared.tsx";
 
 const timestamp = (value: string) => value ? String(Math.floor(new Date(value).getTime() / 1000)) : "0";
@@ -26,7 +27,7 @@ export function BanRecordActions({ csrf, ban, onSaved }: { csrf: string; ban: Ba
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const operation_id = crypto.randomUUID();
+    const operation_id = newModerationOperationId();
     const expiry = mode === "reason" || narrowed ? ban.expires_at === null ? "permanent" : "until:" + ban.expires_at :
       proposedEnd ? "until:" + timestamp(proposedEnd) : "permanent";
     const subject = narrowed ? value(form, "subject") : ban.subject;
@@ -89,6 +90,7 @@ export function BanRecordActions({ csrf, ban, onSaved }: { csrf: string; ban: Ba
 export function BanPlans({ csrf, owner }: { csrf: string; owner: boolean }) {
   const request = useAdmin(csrf);
   const activity = useOperation();
+  const pending = useRef<{ draft: string; id: string } | null>(null);
   const [page, setPage] = useState<PublicAdminResult<"bans.plans"> | null>(null);
   const [selected, setSelected] = useState<PublicAdminResult<"bans.plan.submit"> | null>(null);
   const [scheduled, setScheduled] = useState(false);
@@ -97,10 +99,19 @@ export function BanPlans({ csrf, owner }: { csrf: string; owner: boolean }) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const end = timestamp(value(form,"end"));
-    void activity.run(signal => request("bans.plan.submit", {
-      operation_id: crypto.randomUUID(), kind: value(form,"kind"), subject: value(form,"subject"), reason: value(form,"reason"),
+    const fields = {
+      kind: value(form,"kind"), subject: value(form,"subject"), reason: value(form,"reason"),
       expiry: end === "0" ? "permanent" : "until:" + end, starts_at: timestamp(value(form,"start")),
-    }, signal), setSelected, true);
+    };
+    const draft = JSON.stringify(fields);
+    void activity.run(signal => {
+      const operation_id = pending.current?.draft === draft ? pending.current.id : newModerationOperationId();
+      pending.current = { draft, id: operation_id };
+      return request("bans.plan.submit", { ...fields, operation_id }, signal);
+    }, plan => {
+      pending.current = null;
+      setSelected(plan);
+    }, true);
   }
   return <section className="surface operation-card">
     <h2>{local("Ban plans and approvals", "Plany i akceptacje banów")}</h2>
@@ -181,7 +192,7 @@ export function BanBatch({ csrf, owner }: { csrf: string; owner: boolean }) {
     const entries = JSON.stringify(approved?.rows.filter(row => row.state === "ready").map(({ kind, subject, reason, expiry }) =>
       ({ kind, subject, reason, expiry })));
     if (!entries || entries === "[]") return;
-    const operation_id = crypto.randomUUID();
+    const operation_id = newModerationOperationId();
     setPending(operation_id);
     void activity.run(async signal => {
       try { return await request(importer ? "bans.import" : "bans.batch", { entries, operation_id }, signal); }

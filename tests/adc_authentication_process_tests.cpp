@@ -444,7 +444,9 @@ Json Config::api(std::string_view path, const Form& form, int status) const {
                   std::to_string(body.size()) + "\r\n\r\n" + body);
     }
     const auto reply = peer.read_all();
-    starts(reply, "HTTP/1.1 " + std::to_string(status) + " ");
+    require(reply.starts_with("HTTP/1.1 " + std::to_string(status) + " "),
+        "Expected HTTP " + std::to_string(status) + " for " + std::string(path) + ", got " +
+            reply.substr(0, reply.find("\r\n")));
     const auto body = reply.find("\r\n\r\n");
     require(body != reply.npos, "Incomplete fixture HTTP response");
     return Json::parse(reply.substr(body + 4), nullptr, false);
@@ -1680,6 +1682,86 @@ void live_mute(const Suite& suite) {
     }
 }
 
+void stage4_delayed_kick(const Suite& suite) {
+    Config config(suite.options, suite.database.config(), suite.key, false);
+    config.enable_api();
+    Hub hub(suite.options, config);
+    Peer target(hub, config);
+    target.login("DelayedKickTarget", 103);
+    Json directory;
+    hub.wait_for([&] {
+        directory = config.api("/api/v1/users");
+        return directory.at("users").size() == 1;
+    });
+
+    constexpr std::string_view path = "/api/v1/stage4/kick";
+    const std::string session(64, 'a');
+    const std::string requested = "5b78013a-5ec0-4860-822d-dd4765b4ac40";
+    const std::string rejected = "d48ed22a-4db4-4f4a-820d-bf1a41774f01";
+    const std::string retried = "0ea4667c-3a4d-441d-b6a1-376b43896f65";
+    const std::string executed = "9ecd05dd-42f3-4791-af57-497712bb67ad";
+    Form draft{{"operation", "kicks.delay"}, {"session_digest", session},
+        {"instance", directory.at("moderation_instance").get<std::string>()},
+        {"target_session", directory.at("users").at(0).at("session").get<std::string>()},
+        {"operation_id", requested}, {"reason", "Scheduled test"}, {"confirm", "KICK"},
+        {"category", "other"}, {"staff_note", ""}};
+    suite.database.sql("USE dc24h; CREATE TRIGGER slow_delayed_kick_audit BEFORE INSERT ON dc24h_live_kick_details "
+        "FOR EACH ROW DO SLEEP(IF(NEW.operation_id='" + requested + "',1.2,0));");
+    const auto scheduled = config.api(path, draft);
+    suite.database.sql("DROP TRIGGER dc24h.slow_delayed_kick_audit;");
+    const auto audit_started_at = std::stoll(suite.database.sql(
+        "SELECT a.occurred_at FROM dc24h.dc24h_live_kick_audit a JOIN dc24h.dc24h_live_kick_details d ON d.kick_id=a.id "
+        "WHERE d.operation_id='" + requested + "'"));
+    require(scheduled.at("due_at").get<std::int64_t>() >= audit_started_at + 21,
+        "The delayed kick deadline did not account for time spent saving the audit");
+    expect_equal(config.api(path, draft), scheduled);
+
+    draft["operation_id"] = rejected;
+    expect_equal(config.api(path, draft, 429).at("error"), "rate_limited");
+    expect_equal(config.api(path, draft, 429).at("error"), "rate_limited");
+
+    const Form cancel{{"operation", "kicks.cancel"}, {"session_digest", session},
+        {"id", scheduled.at("id").get<std::string>()}};
+    expect_equal(config.api(path, cancel).at("changed"), true);
+    expect_equal(config.api(path, cancel).at("changed"), true);
+    draft["operation_id"] = requested;
+    expect_equal(config.api(path, draft, 409).at("error"), "stale");
+    expect_equal(suite.database.sql("SELECT result FROM dc24h.dc24h_live_kick_details WHERE operation_id='" +
+        requested + "'"), "canceled");
+    expect_equal(config.api("/api/v1/users").at("users").at(0).at("session"),
+        directory.at("users").at(0).at("session"));
+
+    draft["operation_id"] = retried;
+    const auto pending = config.api(path, draft);
+    auto retry_cancel = cancel;
+    retry_cancel["id"] = pending.at("id").get<std::string>();
+    suite.database.sql("CREATE TRIGGER dc24h.delayed_kick_cancel_failure BEFORE UPDATE ON dc24h.dc24h_live_kick_details "
+        "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Fixture settlement unavailable';");
+    expect_equal(config.api(path, retry_cancel, 503).at("error"), "outcome_unknown");
+    expect_equal(config.api(path, draft, 503).at("error"), "outcome_unknown");
+    suite.database.sql("DROP TRIGGER dc24h.delayed_kick_cancel_failure;");
+    hub.wait_for([&] {
+        return suite.database.sql("SELECT result FROM dc24h.dc24h_live_kick_details WHERE kick_id=" +
+            retry_cancel.at("id")) == "canceled";
+    });
+    expect_equal(config.api(path, retry_cancel).at("changed"), true);
+
+    draft["operation_id"] = executed;
+    const auto submitted_at = std::chrono::steady_clock::now();
+    const auto execution = config.api(path, draft);
+    target.timeout(26s);
+    expect_equal(target.line(), R"(ISTA 230 Scheduled\stest)");
+    require(std::chrono::steady_clock::now() >= submitted_at + 20s, "A delayed kick closed the target early");
+    expect_equal(target.line(), "IQUI " + target.sid + R"( TL0 MSScheduled\stest)");
+    target.terminal();
+    hub.wait_for([&] {
+        return suite.database.sql("SELECT result FROM dc24h.dc24h_live_kick_details WHERE kick_id=" +
+            execution.at("id").get<std::string>()) == "closing";
+    });
+    expect_equal(config.api(path, draft, 409).at("error"), "already_closing");
+    hub.stop();
+}
+
 void live_kick(const Suite& suite) {
     for (const bool secure : {false, true}) {
         Config config(suite.options, suite.database.config(), suite.key, false);
@@ -1763,9 +1845,74 @@ void live_ban(const Suite& suite) {
     }
 }
 
+void live_kick_duty(const Suite& suite) {
+    constexpr auto moderator = "(SELECT account_id FROM dc24h_account_identities WHERE nickname='ModeratorADC')";
+    suite.database.sql("USE dc24h; INSERT INTO dc24h_moderation_duties"
+        "(account_id,starts_at,ends_at,max_seconds,channels,scope) VALUES (" + std::string(moderator) +
+        ",UNIX_TIMESTAMP()-10,UNIX_TIMESTAMP()+3600,0,'webadmin','kick');");
+    for (const bool allowed : {false, true}) {
+        if (allowed) {
+            suite.database.sql("USE dc24h; UPDATE dc24h_moderation_duties SET channels='adc' WHERE account_id=" +
+                std::string(moderator) + ";");
+        }
+        const Config config(suite.options, suite.database.config(), suite.key, false);
+        Hub hub(suite.options, config);
+        Peer target(hub, config);
+        target.login("DutyTarget", 174);
+        Peer actor(hub, config);
+        actor.authenticate("ModeratorADC", 12);
+        joined(target, actor);
+        actor.chat("+warn DutyTarget DutyWarning");
+        if (allowed) {
+            expect_equal(actor.bot_reply(), R"(Private\swarning\squeued)");
+            expect_equal(target.bot_reply(), "DutyWarning");
+        } else {
+            constexpr auto refusal = R"(Moderation\sduty\sdoes\snot\spermit\sthis\saction)";
+            expect_equal(actor.bot_reply(), refusal);
+            expect_equal(actor.command("!kickwatch DutyTarget DutyWarning"), refusal);
+            expect_equal(actor.command("!kicklater DutyTarget DutyWarning"), refusal);
+            target.silence(200ms);
+        }
+        hub.stop();
+    }
+    suite.database.sql("USE dc24h; DELETE FROM dc24h_moderation_duties WHERE account_id=" + std::string(moderator));
+}
+
+void live_ban_refusals(const Suite& suite) {
+    const Config config(suite.options, suite.database.config(), suite.key, false);
+    Hub hub(suite.options, config);
+    Peer actor(hub, config);
+    actor.authenticate("OperatorADC", 15);
+
+    suite.database.sql("INSERT INTO dc24h.dc24h_moderation_settings(id,require_approval) VALUES (1,1) "
+        "ON DUPLICATE KEY UPDATE require_approval=1");
+    actor.chat("+ban ip:198.51.100.91 ApprovalTest");
+    starts(actor.line(), R"(ISTA 000 Moderation\squeued)");
+    starts(actor.line(), R"(ISTA 100 Ban\srequires\sa\ssecond\sapproval)");
+    suite.database.sql("UPDATE dc24h.dc24h_moderation_settings SET require_approval=0 WHERE id=1");
+
+    const auto active = std::stoul(suite.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_bans "
+        "WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at>UNIX_TIMESTAMP())"));
+    require(active < 4096, "The fixture ban catalog was already full");
+    const std::string digits = "(SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 "
+        "UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
+    suite.database.sql("USE dc24h; INSERT INTO dc24h_bans(kind,subject,reason,created_at,created_by) "
+        "SELECT 'ip','198.51.100.90','ModerationCapacityTest',UNIX_TIMESTAMP(),"
+        "(SELECT account_id FROM dc24h_account_identities WHERE nickname='OperatorADC') FROM " +
+        digits + " a CROSS JOIN " + digits + " b CROSS JOIN " + digits + " c CROSS JOIN " + digits +
+        " d LIMIT " + std::to_string(4096 - active));
+    actor.chat("+ban ip:198.51.100.92 CapacityTest");
+    starts(actor.line(), R"(ISTA 000 Moderation\squeued)");
+    starts(actor.line(), R"(ISTA 100 Active\sban\scatalog\sis\sfull)");
+    expect_equal(suite.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_bans WHERE reason IN "
+        "('ApprovalTest','CapacityTest')"), "0");
+    suite.database.sql("DELETE FROM dc24h.dc24h_bans WHERE reason='ModerationCapacityTest'");
+    hub.stop();
+}
+
 void ban_list(const Suite& suite) {
     constexpr auto owner = "(SELECT account_id FROM dc24h_account_identities WHERE nickname='OwnerADC')";
-    const std::string reason = "PagedBanListTest";
+    const std::string reason = "PagedBanListTest " + std::string(56, ' ') + "Łącze ADC";
     std::string insert = "USE dc24h; INSERT INTO dc24h_bans(kind,subject,reason,created_at,expires_at,created_by,"
                          "revoked_at,revoked_by,revision) VALUES ";
     const std::array expiries{"NULL", "UNIX_TIMESTAMP()+3600", "2", "NULL"};
@@ -1781,8 +1928,9 @@ void ban_list(const Suite& suite) {
                   (index % 4 == 3 ? std::string(",3,") + owner + ",2)" : ",NULL,NULL,1)");
     }
     suite.database.sql(insert);
-    {
-        const Config config(suite.options, suite.database.config(), suite.key);
+    for (const std::size_t output_limit : {1024, 256 * 1024}) {
+        const Config config(suite.options, suite.database.config(), suite.key, true,
+            "[network]\noutput_per_client_bytes=" + std::to_string(output_limit) + "\n");
         Hub hub(suite.options, config, true);
         Peer guest(hub, config);
         guest.login("BanListGuest", 171);
@@ -1792,6 +1940,7 @@ void ban_list(const Suite& suite) {
         expect_equal(guest.command("!banlist"), R"(Ban\slist\srequires\sthe\susers.ban\spermission)");
         auto page = actor.command("!banlist");
         std::string listing = page;
+        const auto wire_reason = replaced(reason, " ", R"(\s)");
         unsigned pages = 1;
         while (page.find(R"(End\sof\sban\slist.)") == page.npos) {
             require(pages < 10, "Ban list exceeded its page bound");
@@ -1804,14 +1953,14 @@ void ban_list(const Suite& suite) {
         for (std::size_t i = 0; i < subjects.size(); ++i) {
             const auto field = "ip:" + subjects[i] + R"(\s()" + states[i % 4];
             expect_equal(std::ranges::count_if(rows, [&](const auto& row) {
-                return row.find(field) != row.npos && row.find(reason) != row.npos;
+                return row.find(field) != row.npos && row.find(wire_reason) != row.npos;
             }), 1);
         }
         guest.silence(200ms);
         hub.stop();
         excludes(hub.log(), {reason});
     }
-    suite.database.sql("DELETE FROM dc24h.dc24h_bans WHERE reason='PagedBanListTest';");
+    suite.database.sql("DELETE FROM dc24h.dc24h_bans WHERE reason LIKE 'PagedBanListTest %';");
 }
 
 void publish_tcp4(const std::vector<Peer*>& peers) {
@@ -2343,13 +2492,15 @@ void run_adc(const Suite& suite, const std::string& seeder, bool live_only) {
     }
     seed_web_sessions(suite);
     // Keep case names in CTest output without logging wire data or the terminal transcript.
-    for (const auto& [name, test] : {std::pair{"raw challenges", &raw_challenges},
+    for (const auto& [name, test] : {std::pair{"Stage IV delayed kick", &stage4_delayed_kick},
+              {"raw challenges", raw_challenges},
               {"shared Owner", shared_owner}, {"verified PID/CID", verified_identity},
               {"role and global user limits", user_limits}, {"pinger", pinger}, {"roster roles", roster_roles},
               {"public role policy", public_role_policy}, {"Owner WebAdmin commands", owner_webadmin},
               {"hub language", hub_language}, {"share limits", share_limits}, {"Owner reload", owner_reload},
               {"Owner restart and listener conflict", owner_restart}, {"SIGTERM during restart", sigterm_restart},
-              {"live mute", live_mute}, {"live kick", live_kick}, {"live ban", live_ban}, {"ban list", ban_list},
+              {"live mute", live_mute}, {"live kick", live_kick}, {"live kick duty", live_kick_duty}, {"live ban", live_ban},
+              {"live ban refusals", live_ban_refusals}, {"ban list", ban_list},
               {"role permissions and global switches", role_grants}, {"authentication attempt limits", attempt_limits},
               {"attempt configuration bounds", attempt_bounds}, {"fresh login after disconnect", fresh_login},
               {"revocation and restart", revocation}, {"wrong key and config validation", wrong_key}}) {

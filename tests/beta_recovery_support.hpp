@@ -36,6 +36,8 @@ void report_if_requested(std::string_view name, const Json& value);
 std::string hex_bytes(std::string_view input);
 
 using MigrationIdentities = std::map<int, std::pair<std::string, std::string>>;
+inline constexpr int min_recovery_migration_version = 11;
+inline constexpr int max_recovery_migration_version = 15;
 MigrationIdentities migration_identities(const fs::path& migrations);
 inline int latest_migration_version(const fs::path& migrations) {
     return migration_identities(migrations).rbegin()->first;

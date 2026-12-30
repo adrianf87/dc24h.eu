@@ -60,7 +60,7 @@ bool allowed(const api::Request& request, Scope scope) {
     switch (scope) {
     case Scope::account:
         return access || (read && request.target == "/api/v1/stage4/identity-summary") ||
-            (write && (request.target == "/api/v1/stage4/admin" || stage4_live_route(request.target)));
+            (write && (request.target == api::stage4_admin_path || stage4_live_route(request.target)));
     case Scope::live:
         return write && stage4_live_route(request.target);
     case Scope::remote:

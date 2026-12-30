@@ -15,6 +15,16 @@ export const kickOutcomes = ["started", "succeeded", "failed"] as const;
 export const kickSources = ["adc", "webadmin"] as const;
 
 export const operationId = (value: string) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
+
+export function newModerationOperationId(): string {
+  // getRandomValues is also available on explicitly configured HTTP panels.
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
 export const moderationInstance = (value: string) => /^[a-f0-9]{32}$/.test(value);
 const object = (value: unknown) => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Invalid moderation response");

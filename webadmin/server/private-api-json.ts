@@ -5,6 +5,10 @@ export class InvalidPrivateApiResponse extends Error {
   constructor() { super("invalid_api_response"); }
 }
 
+export class PublicUpstreamError extends Error {
+  constructor(readonly status: number, readonly code?: unknown) { super("upstream_denied"); }
+}
+
 export function decodeJson(bytes: Buffer): unknown {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }

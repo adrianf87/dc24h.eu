@@ -248,6 +248,10 @@ admin::KickError LoginHub::kick_verified(admin::VerifiedKickActor actor,Id targe
     }
     return result;
 }
+bool LoginHub::kick_duty_allows(std::uint64_t account, std::string_view channel) const noexcept {
+    return !limits_.bans || limits_.bans->duty_allows(account, channel, {}, {}, bans::Directory::now());
+}
+
 admin::KickError LoginHub::kick_impl(std::optional<Id> actor,std::optional<admin::VerifiedKickActor> verified,
                                     Id target,std::string_view reason,users::TimePoint now,std::string_view redirect) {
     using admin::KickError;auto& stats=kick_statistics_.values;kick_increment(stats[0]);
@@ -267,7 +271,7 @@ admin::KickError LoginHub::kick_impl(std::optional<Id> actor,std::optional<admin
     const auto permission=verified?kick_core_.check_verified(*verified,*destination):kick_core_.check(*source,*destination,now);
     if(permission!=KickError::none){return denied(permission);}
     const auto acting = verified ? std::optional{verified->account.value()} : authenticated_account(*actor);
-    if (acting && limits_.bans && !limits_.bans->duty_allows(*acting, verified ? "webadmin" : "adc", {}, {}, bans::Directory::now())) {
+    if (acting && !kick_duty_allows(*acting, verified ? "webadmin" : "adc")) {
         return denied(KickError::forbidden);
     }
     bool committed=false;
@@ -334,10 +338,13 @@ void LoginHub::poll_moderation() {
                     const bool success=state==LiveState::complete&&job->succeeded;
                     if (job->action == LiveAction::banlist) {
                         if (actor->role == job->actor_role) {
-                            // Drain earlier output before queuing the next bounded page.
+                            // Drain each wire chunk before queuing more of the page.
                             if (!peer.output.empty()) { continue; }
                             const auto reply = success ? std::string_view(job->reply) : "Ban list unavailable";
-                            if (reply_to_command(peer, reply) && success && job->ban_cursor != 0) {
+                            job->ban_reply_offset += reply_to_command_chunk(peer, reply.substr(job->ban_reply_offset));
+                            if (job->ban_reply_offset < reply.size()) { continue; }
+                            if (success && job->ban_cursor != 0) {
+                                job->ban_reply_offset = 0;
                                 job->state.store(LiveState::queued);
                                 continue;
                             }
@@ -362,6 +369,7 @@ void LoginHub::poll_moderation() {
                     } else {
                         std::string description;
                         if(state==LiveState::failed){description="Moderation not confirmed; inspect audit before retrying";}
+                        else if (!success && !job->refusal.empty()) { description = job->refusal; }
                         else if(!success){description=job->action == LiveAction::kick && job->record_id ?
                             std::string(admin::kick_result_key(job->kick_result)) + "; kick ID " + std::to_string(job->record_id)
                             : "Moderation refused";}

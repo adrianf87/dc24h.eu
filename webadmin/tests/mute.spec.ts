@@ -47,7 +47,7 @@ test("Stage IV shows mute scopes and clears malformed monitoring data", async ({
 
   await page.goto("/public-stage4/index.html#moderation");
   const panel = page.getByTestId("mute-statistics");
-  const refresh = page.getByRole("button", { name: "Odśwież", exact: true });
+  const refresh = page.locator(".hub-metrics").getByRole("button", { name: "Odśwież", exact: true });
   await expect(panel.locator("dd")).toHaveCount(8);
   counters = { ...mute, attempts: "01" };
   await refresh.click();

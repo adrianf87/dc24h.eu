@@ -1,5 +1,6 @@
 import { build } from "esbuild";
 import { readFileSync, writeFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { join } from "node:path";
 
 const root = join(import.meta.dirname, "..");
@@ -28,13 +29,22 @@ const compilation = await build({
   target: profile === "remote" || profile === "tools" ? "node22" : "node24",
   format: "esm",
   packages: bundleDependencies ? "bundle" : "external",
-  metafile: profile === "windows-remote",
+  metafile: profile === "windows" || profile === "windows-remote",
   banner: bundleDependencies ? {
     js: 'import { createRequire as dc24hBundleRequire } from "node:module"; const require = dc24hBundleRequire(import.meta.url);',
   } : undefined,
   outExtension: { ".js": ".mjs" },
   outdir: join(root, config.stage4_bundle_dir),
 });
+if (profile === "windows" && compilation.metafile) {
+  // The installed local panel runs without node_modules.
+  for (const output of Object.values(compilation.metafile.outputs)) {
+    for (const entry of output.imports) {
+      if (entry.external && !isBuiltin(entry.path))
+        throw Error("Unexpected Windows local WebAdmin dependency " + entry.path);
+    }
+  }
+}
 if (profile === "windows-stage4") {
   const dependencies = ["denque", "iconv-lite", "lru-cache", "mariadb", "nodemailer", "safer-buffer"];
   const notices = dependencies.map(name => {

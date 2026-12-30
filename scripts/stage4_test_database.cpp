@@ -145,6 +145,7 @@ public:
         owns_config_ = true;
         check_invalid_config(config);
         initialize();
+        query("REVOKE SELECT ON dc24h_stage4_test.dc24h_account_identities FROM 'dc24h_stage4_auth'@'localhost'");
         initialize();
         check_legacy_schema(release, config);
         check_live_authority(password);

@@ -614,6 +614,7 @@ input[type="checkbox"] {
 .empty-panel { border-style: dashed; }
 .api-table .empty-panel { margin: .7rem; }
 .selection-note strong { color: var(--text); }
+.ban-observation { overflow-wrap: anywhere; }
 .operation-notice:empty, .dialog-message:empty, .service-result:empty, .status-message:empty { display: none; }
 .api-note, .service-result { color: var(--muted); font-size: .86rem; }
 .api-panel fieldset { display: grid; gap: .85rem; min-width: 0; margin: 0; padding: 0; border: 0; }

@@ -123,14 +123,20 @@ void check_history(const OfflineRecoveryFixture& fixture, const fs::path& migrat
                     .preflight(migrations, sql, state).at("sql_export_applied_migration_rows") == 11,
                 "A valid MariaDB v11 export was refused");
     }
-    for (int version : {11, 12, 13, 14}) {
+    for (int version = min_recovery_migration_version; version <= max_recovery_migration_version; ++version) {
         require(sql_migration_rows(fixture_dump(fixture.identities, version), fixture.identities) == version,
                 "A historical or current migration prefix was refused");
     }
-    const auto& latest = fixture.identities.at(14).second;
+    const auto& latest = fixture.identities.at(max_recovery_migration_version).second;
+    const auto latest_dump = fixture_dump(fixture.identities, max_recovery_migration_version);
+    const auto latest_pair = fixture.pair / "current.json";
+    write_private_file(fixture.dump, latest_dump);
+    record_offline_pair(latest_pair, fixture.dump, fixture.snapshot, recovery_sha, max_recovery_migration_version);
+    require(RecoveryPair(latest_pair, fixture.dump, fixture.snapshot, recovery_sha)
+                .preflight(migrations, sql, state).at("sql_export_applied_migration_rows") == max_recovery_migration_version,
+            "The current migration export was refused");
     rejects([&] {
-        (void)sql_migration_rows(replace_first(fixture_dump(fixture.identities, 14), latest, std::string(64, '0')),
-                                 fixture.identities);
+        (void)sql_migration_rows(replace_first(latest_dump, latest, std::string(64, '0')), fixture.identities);
     }, "migration identity");
     require(redacted_row_shape("(1,'PersonallyIdentifyingAccountName','abc',NULL,'applied');") == "fields5_nqqzq" &&
             redacted_row_shape("garbagePersonallyIdentifyingAccountName") == "missing_tuple",

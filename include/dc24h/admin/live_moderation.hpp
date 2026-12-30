@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 
 namespace dc24h::admin {
 // Reactor and dedicated SQL worker exchange bounded requests. No SQL or
@@ -24,7 +25,9 @@ struct LiveJob {
     admin::KickError kick_result{admin::KickError::forbidden};
     // Ban lists move one repository page at a time through the same job.
     std::uint64_t ban_cursor{};
+    std::size_t ban_reply_offset{};
     std::string reply;
+    std::string_view refusal;
     bool succeeded{};
     std::atomic<LiveState> state{LiveState::queued};
 };

@@ -11,12 +11,18 @@ namespace dc24h::api::accounts_detail {
 namespace {
 using Json = nlohmann::json;
 
+bans::Timestamp absolute_expiry(std::string_view value) {
+    if (!value.starts_with("until:")) { bad(); }
+    const auto end = number(value.substr(6));
+    if (end > std::uint64_t(accounts::max_timestamp)) { bad(); }
+    return static_cast<bans::Timestamp>(end);
+}
+
 std::optional<bans::Timestamp> expiry(std::string_view value, bans::Timestamp now) {
     if (value == "permanent") { return {}; }
     if (value.starts_with("duration:")) { return bans::expires_after(now, number(value.substr(9))); }
-    if (!value.starts_with("until:")) { bad(); }
-    const auto end = static_cast<bans::Timestamp>(number(value.substr(6)));
-    if (end <= now || end > accounts::max_timestamp) { bad(); }
+    const auto end = absolute_expiry(value);
+    if (end <= now) { bad(); }
     return end;
 }
 Json record_json(const bans::Record& row) { return Json::parse(ban_record_json(row)); }
@@ -96,7 +102,8 @@ std::string plans(const Fields& fields, database::Connection& connection, Stage4
     const auto term = fields.get("expiry");
     const auto duration = term.starts_with("duration:") ? std::optional{number(term.substr(9))} : std::nullopt;
     if (!kind || start > std::uint64_t(accounts::max_timestamp)) { bad(); }
-    const bans::Proposal proposal{*kind,fields.get("subject"),fields.get("reason"),duration ? std::nullopt : expiry(term, now)};
+    const auto end = duration || term == "permanent" ? std::nullopt : std::optional{absolute_expiry(term)};
+    const bans::Proposal proposal{*kind, fields.get("subject"), fields.get("reason"), end};
     const auto result = plans.submit(stored, key(fields), proposal,
         start ? std::optional{static_cast<bans::Timestamp>(start)} : std::nullopt,duration,now);
     written = true;
@@ -129,12 +136,12 @@ Json batch(const Fields& fields, database::Connection& connection, Stage4Actor a
             const auto term = entry.at("expiry").get<std::string>();
             if (!normalized || reason.empty() || reason.size() > 256 || !text::valid_public_text(reason) ||
                 (!importer && *kind == bans::Kind::ip)) { bad(); }
-            if (term.starts_with("until:") && number(std::string_view(term).substr(6)) <= std::uint64_t(now)) {
+            if (preview && term.starts_with("until:") && number(std::string_view(term).substr(6)) <= std::uint64_t(now)) {
                 state = "expired";
             } else {
-                (void)expiry(term, now);
+                if (preview) { (void)expiry(term, now); }
                 if (!unique.emplace(*kind,*normalized).second) { state = "duplicate"; }
-                else if (*kind == bans::Kind::account &&
+                else if (preview && *kind == bans::Kind::account &&
                     !connection.scalar("SELECT MAX(id) FROM dc24h_accounts WHERE id=?", {*normalized})) { state = "missing_account"; }
                 else {
                     state = "ready";
@@ -144,6 +151,10 @@ Json batch(const Fields& fields, database::Connection& connection, Stage4Actor a
             rows.push_back({{"kind",kind ? bans::kind_key(*kind) : ""},{"subject",normalized.value_or("")},
                 {"reason",reason},{"expiry",term},{"state",state}});
         } catch (const HttpError&) { rows.push_back({{"state",state}}); }
+          catch (const bans::Error& error) {
+            if (error.kind() != bans::ErrorKind::invalid_input) { throw; }
+            rows.push_back({{"state",state}});
+        }
           catch (const Json::exception&) { rows.push_back({{"state",state}}); }
     }
     if (preview) {
@@ -153,10 +164,6 @@ Json batch(const Fields& fields, database::Connection& connection, Stage4Actor a
         return {{"rows",std::move(rows)},{"active",active.value_or("0")},{"capacity",bans::max_active_bans}};
     }
     if (drafts.size() != entries.size()) { bad(); }
-    std::vector<bans::Proposal> proposals;
-    for (const auto& draft : drafts) {
-        proposals.push_back({draft.kind,draft.subject,draft.reason,expiry(draft.expiry, now)});
-    }
     const auto identity = std::string(operation) + "\n" + rows.dump();
     // Store a bounded fixed-size binding, even when the approved import contains Unicode text.
     std::array<unsigned char, 32> digest{};
@@ -165,8 +172,20 @@ Json batch(const Fields& fields, database::Connection& connection, Stage4Actor a
         throw HttpError{503,"unavailable"};
     }
     const std::string intent(reinterpret_cast<const char*>(digest.data()), digest.size());
-    const auto saved = bans::Service(connection).change_authenticated(current_actor(connection,actor), proposals, {},
-        now, {key(fields),intent});
+    const bans::RequestKey request{key(fields), intent};
+    bans::Service service(connection);
+    if (const auto replay = service.request_results(actor.account.id, request); !replay.empty()) {
+        return {{"bans", records_json(replay)}, {"observed_at", now}};
+    }
+
+    std::vector<bans::Proposal> proposals;
+    for (const auto& draft : drafts) {
+        const auto end = expiry(draft.expiry, now);
+        if (draft.kind == bans::Kind::account &&
+            !connection.scalar("SELECT MAX(id) FROM dc24h_accounts WHERE id=?", {draft.subject})) { bad(); }
+        proposals.push_back({draft.kind, draft.subject, draft.reason, end});
+    }
+    const auto saved = service.change_authenticated(current_actor(connection, actor), proposals, {}, now, request);
     written = true;
     return {{"bans",records_json(saved)},{"observed_at",now}};
 }

@@ -10,7 +10,7 @@ import { MAXMINDDB_UPLOAD_TIMEOUT, parseMaxMindStatus } from "../src/lib/maxmind
 import type { MaxMindCommand } from "../src/lib/maxminddb.ts";
 import { parseTlsRenewal } from "../src/lib/tls-renewal.ts";
 import type { TlsRenewalOperation } from "../src/lib/tls-renewal.ts";
-import { readPrivateApiJson } from "./private-api-json.ts";
+import { PublicUpstreamError, readPrivateApiJson } from "./private-api-json.ts";
 import type { Identity } from "./stage4-store.ts";
 import type { PublicAdminRole, PublicPasswordGrant } from "./public-email-code.ts";
 import { liveModerationOperation, type PublicAdminOperation } from "./public-admin.ts";
@@ -34,9 +34,7 @@ type APIPath = "/api/v1/admin/access" | "/api/v1/management" | "/api/v1/status" 
 export type PublicBackendTransport = (path: APIPath, method: "GET" | "POST", body?: string | IncomingMessage,
   grant?: PublicBackendGrant, sessionDigest?: string) => Promise<unknown>;
 
-export class PublicUpstreamError extends Error {
-  constructor(readonly status: number, readonly code?: unknown) { super("upstream_denied"); }
-}
+export { PublicUpstreamError } from "./private-api-json.ts";
 
 type IdentitySummary = { schema: 1; source: "stage4-account-service";
   accounts: { total: number; active: number; owners: number; administrators: number; registered: number };

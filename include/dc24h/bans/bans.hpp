@@ -127,7 +127,14 @@ private:
         [[nodiscard]] bool matches(const security::AuthenticationAddress& address, Timestamp now) const noexcept;
         friend bool operator==(const IpRecord&, const IpRecord&) = default;
     };
+    struct IndexedIpRule {
+        std::array<unsigned char,18> network;
+        std::uint64_t id;
+        std::optional<Timestamp> expiry;
+        friend bool operator==(const IndexedIpRule&, const IndexedIpRule&) = default;
+    };
     std::map<std::uint64_t, IpRecord> ip_records_;
+    std::vector<IndexedIpRule> ip_rules_by_network_;
     std::vector<IpException> exceptions_;
     std::unordered_map<std::uint64_t,Duty> duties_;
     std::uint64_t policy_revision_{};

@@ -64,3 +64,10 @@ export const dashboardSnapshot = {
     kicks_succeeded: "18446744073709551615", kicks_refused: "0", mutes_applied: "7", mutes_public_blocked: "8", mutes_private_blocked: "9",
   },
 };
+
+export const quotedBanBatch = Array.from({ length: 5 }, (_, index) => ({
+  kind: "cid",
+  subject: String.fromCharCode(66 + index) + "A".repeat(38),
+  reason: '"'.repeat(256),
+  expiry: "duration:3600",
+}));

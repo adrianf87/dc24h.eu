@@ -68,6 +68,15 @@ void parser() {
     require(parse_request(form_request,true).request.body=="a=b%20c");
     require(parse_request(form_request).state==ParseState::invalid);
     require(parse_request(form_request+"x",true).state==ParseState::invalid);
+    const auto form_with_size = [](std::string_view path, std::size_t size) {
+        return "POST " + std::string(path) + " HTTP/1.1\r\nHost: local\r\n"
+            "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: " + std::to_string(size) +
+            "\r\n\r\n" + std::string(size, 'a');
+    };
+    const auto batch_form = form_with_size(stage4_admin_path, 8632);
+    require(parse_request(batch_form, true).request.body.size() == 8632);
+    require(parse_request(form_with_size("/api/v1/accounts", 8632), true).state == ParseState::invalid);
+    require(parse_request(form_with_size(stage4_admin_path, max_stage4_admin_form_bytes + 1), true).state == ParseState::invalid);
     require(parse_request("GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\n\r\nx",true).state==ParseState::invalid);
     require(parse_request("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 01\r\n\r\nx",true).state==ParseState::invalid);
     require(good.state == ParseState::complete && good.request.target == "/api/v1/status");
@@ -100,7 +109,7 @@ void parser() {
         "GET / HTTP/1.1\r\nHost: x\r\n folded\r\n\r\n",
     }) { require(parse_request(value).state == ParseState::invalid); }
     const std::string prefix = "GET / HTTP/1.1\r\nHost: x\r\nX-Pad: ";
-    const auto boundary = prefix + std::string(max_request_bytes - prefix.size() - 4, 'a') + "\r\n\r\n";
+    const auto boundary = prefix + std::string(max_header_bytes - prefix.size() - 4, 'a') + "\r\n\r\n";
     require(parse_request(boundary).state == ParseState::complete);
     require(parse_request(boundary + "x").state == ParseState::too_large);
     {

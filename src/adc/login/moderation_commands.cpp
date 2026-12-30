@@ -41,7 +41,7 @@ KickError LoginHub::warn_verified(admin::VerifiedKickActor actor, Id target, std
         return KickError::invalid_reason;
     }
     auto& peer = *peers_.at(target);
-    if (!reply_to_command(peer, reason)) { return KickError::resources; }
+    if (!reply_to_command(peer, reason, OutputPolicy::best_effort)) { return KickError::resources; }
     peer.warning_at = bans::Directory::now();
     if (logger_) {
         logger_->event_json(logging::JsonCategory::admin, "moderation_warning", {
@@ -84,7 +84,8 @@ void LoginHub::poll_scheduled_kicks() {
         auto& delayed = it->second;
         const auto actor = authenticated_session(id);
         const auto target = users::SessionId::from_value(delayed.target);
-        if (!actor || !target || kick_core_.check(actor->session_id, *target, now) != KickError::none) {
+        if (!actor || !target || kick_core_.check(actor->session_id, *target, now) != KickError::none ||
+            !kick_duty_allows(actor->account_id.value(), "adc")) {
             if (actor) { (void)reply_to_command(*peers_.at(id), "Scheduled kick expired"); }
             it = delayed_kicks_.erase(it);
             continue;
@@ -135,6 +136,10 @@ void LoginHub::route_moderation_command(Id id, const Message& message, HubComman
         if (command == HubCommand::kickcancel) {
             if (!input.empty()) { reply("Use !kickcancel"); return; }
             reply(delayed_kicks_.erase(id) ? "Scheduled kick canceled" : "No scheduled kick");
+            return;
+        }
+        if (!kick_duty_allows(actor->account_id.value(), "adc")) {
+            reply("Moderation duty does not permit this action");
             return;
         }
         const auto subject = take_word(input);

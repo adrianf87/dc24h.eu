@@ -1,21 +1,23 @@
 import { win32 } from "node:path";
 import { isJsonContentType } from "../src/lib/json-content-type.ts";
 import { parseSnapshot } from "../src/lib/status.ts";
-import { decodeJson, InvalidPrivateApiResponse } from "./private-api-json.ts";
+import { decodeJson, InvalidPrivateApiResponse, PublicUpstreamError } from "./private-api-json.ts";
 import { invokePrivateProgram } from "./private-native-program.ts";
 import { windowsMaintenanceRequest } from "./windows-stage4-maintenance.ts";
 import type { WindowsMaintenance } from "./windows-stage4-maintenance.ts";
-import { PublicUpstreamError } from "./public-backend.ts";
 import type { PublicBackendGrant, PublicBackendTransport } from "./public-backend.ts";
 
 const MAX_FORM_BYTES = 7000;
 const MAX_REQUEST_BYTES = 8192;
+const MAX_STAGE4_ADMIN_FORM_BYTES = 12 * 1024;
+const MAX_STAGE4_ADMIN_REQUEST_BYTES = 16 * 1024;
+const stage4AdminPath = "/api/v1/stage4/admin";
 const MAX_RESPONSE_HEADERS = 1024;
 const MAX_RESPONSE_BODY = 65_536;
 const virtualServiceSid = /^S-1-5-80-(?:\d{1,10}-){4}\d{1,10}$/;
 const accountMethods = new Map<string, "GET" | "POST">([
   ["/api/v1/status", "GET"], ["/api/v1/stage4/identity-summary", "GET"],
-  ["/api/v1/admin/access", "POST"], ["/api/v1/stage4/admin", "POST"],
+  ["/api/v1/admin/access", "POST"], [stage4AdminPath, "POST"],
 ]);
 const liveHubPaths = new Set([
   "/api/v1/stage4/hub/name", "/api/v1/stage4/hub/profile", "/api/v1/stage4/hub/language",
@@ -36,12 +38,14 @@ export function encodeWindowsStage4Request(path: string, method: "GET" | "POST",
   grant?: PublicBackendGrant): Buffer {
   const allowedMethod = liveHubPaths.has(path) ? "POST" : accountMethods.get(path);
   if (allowedMethod !== method || grant) throw new PublicUpstreamError(501, "not_implemented");
-  if (method === "GET" ? body !== "" : !body || body.length > MAX_FORM_BYTES || /[^\x20-\x7e]/.test(body))
+  const formLimit = path === stage4AdminPath ? MAX_STAGE4_ADMIN_FORM_BYTES : MAX_FORM_BYTES;
+  const requestLimit = path === stage4AdminPath ? MAX_STAGE4_ADMIN_REQUEST_BYTES : MAX_REQUEST_BYTES;
+  if (method === "GET" ? body !== "" : !body || body.length > formLimit || /[^\x20-\x7e]/.test(body))
     throw new PublicUpstreamError(400, "bad_request");
   const headers = ["Host: localhost", "Accept: application/json", "Connection: close"];
   if (method === "POST") headers.push("Content-Type: application/x-www-form-urlencoded", "Content-Length: " + body.length);
   const wire = `${method} ${path} HTTP/1.1\r\n${headers.join("\r\n")}\r\n\r\n${body}`;
-  if (wire.length > MAX_REQUEST_BYTES) throw new PublicUpstreamError(400, "bad_request");
+  if (wire.length > requestLimit) throw new PublicUpstreamError(400, "bad_request");
   return Buffer.from(wire, "ascii");
 }
 

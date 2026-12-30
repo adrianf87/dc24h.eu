@@ -613,7 +613,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         const auditReader = admin && ["operator", "moderator", "vip"].includes(active.identity.role);
         if (!staff && !admin) return reply(res, 403, { error: "forbidden" });
         if (admin && !db.isCsrf("session", token, supplied)) return reply(res, 403, { error: "csrf_required" });
-        const input = admin ? readAdminInput(await body(req, 4096).catch(() => ({}))) : null;
+        const input = admin ? readAdminInput(await body(req, staff ? 8192 : 4096).catch(() => ({}))) : null;
         if (admin && !input) return reply(res, 400, { error: "bad_request" });
         if (input?.operation === "appeals.public") return reply(res, 403, { error: "forbidden" });
         if (!staff && !input?.operation.startsWith("my.") &&

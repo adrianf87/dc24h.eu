@@ -25,7 +25,7 @@ AccountHandler stage4_account_handler(database::Options options, security::RoleP
             catch (...) { return response(503, "{\"error\":\"tls_unavailable\"}"); }
         }
 #endif
-        if (request.target == "/api/v1/stage4/admin") {
+        if (request.target == stage4_admin_path) {
             bool written = false;
             try { return stage4_admin(request, options, engine, written); }
             catch (const HttpError& error) { return response(error.status,"{\"error\":"+json_string(error.key)+"}"); }

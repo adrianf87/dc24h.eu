@@ -101,6 +101,7 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     await db.check();
     await assert.rejects(mariadb.createConnection({ ...settings, password: "incorrect fixture password" }));
     await assert.rejects(app.query("SELECT verifier FROM dc24h_account_credentials"));
+    await assert.rejects(app.query("SELECT cid FROM dc24h_account_identities"));
     await assert.rejects(app.query("UPDATE dc24h_accounts SET role='owner'"));
     await assert.rejects(app.query("CREATE TABLE forbidden (id INT)"));
     const owner = browser("192.0.2.10");
@@ -187,11 +188,28 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
       password: "Reset fixture password 37!" })).status, 200);
 
     assert.equal((await administrative("bans.list", { after: "0", state: "all" })).status, 200);
-    const ban = await administrative("bans.create", { kind: "ip",
-      subject: "192.0.2.100", reason: "A disposable fixture ban", expiry: "permanent" });
+    const ban = await administrative("bans.create", { kind: "cid",
+      subject: "K" + "A".repeat(38), reason: "A disposable fixture ban", expiry: "permanent" });
     assert.equal(ban.status, 200);
     const banTarget = (ban.json.data as { ban: { id: string; revision: string } }).ban;
     assert.equal((await administrative("bans.revoke", { id: banTarget.id, revision: banTarget.revision })).status, 200);
+
+    const reason = '"'.repeat(256);
+    const entries = JSON.stringify(Array.from({ length: 5 }, (_, i) => ({
+      kind: "cid", subject: String.fromCharCode(75 + i) + "A".repeat(38), reason, expiry: "duration:3600",
+    })));
+    const preview = await administrative("bans.batch.preview", { entries });
+    assert.equal(preview.status, 200);
+    assert.deepEqual((preview.json.data as { rows: { state: string }[] }).rows.map(row => row.state), Array(5).fill("ready"));
+    const operation_id = "956adaf2-d9a0-4a46-8062-9da7f5e725f7";
+    const batch = await administrative("bans.batch", { entries, operation_id });
+    assert.equal(batch.status, 200);
+    const bans = (batch.json.data as { bans: { reason: string }[] }).bans;
+    assert.deepEqual(bans.map(row => row.reason), Array(5).fill(reason));
+    const receipt = await administrative("bans.batch.result", { operation_id });
+    assert.equal(receipt.status, 200);
+    assert.deepEqual((receipt.json.data as { bans: unknown[] }).bans, bans);
+
     const audit = await administrative("audit.list", { after: "0" });
     assert.equal(audit.status, 200);
     const events = (audit.json.data as { events: { action: string }[] }).events;

@@ -30,8 +30,8 @@ int hex(char c) {
 }
 } // namespace
 
-void form(std::string_view body, Fields& fields, std::size_t maximum_fields) {
-    if(body.empty()||body.size()>7000){bad();}
+void form(std::string_view body, Fields& fields, std::size_t maximum_fields, std::size_t maximum_bytes) {
+    if (body.empty() || body.size() > maximum_bytes) { bad(); }
     while(!body.empty()) {
         auto end=body.find('&');auto part=body.substr(0,end);auto equal=part.find('=');
         if(equal==std::string_view::npos||equal==0||fields.values.size()>=maximum_fields){bad();}

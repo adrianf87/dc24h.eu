@@ -1,9 +1,8 @@
 import { spawn } from "node:child_process";
 import type { IncomingMessage } from "node:http";
 import { MAXMINDDB_LENGTH_BYTES, MAXMINDDB_UPLOAD_BYTES, MAXMINDDB_UPLOAD_TIMEOUT } from "../src/lib/maxminddb.ts";
-import { decodeJson } from "./private-api-json.ts";
+import { decodeJson, PublicUpstreamError } from "./private-api-json.ts";
 import { invokePrivateProgram } from "./private-native-program.ts";
-import { PublicUpstreamError } from "./public-backend.ts";
 import type { PublicBackendTransport } from "./public-backend.ts";
 
 const outputLimit = 64 * 1024;

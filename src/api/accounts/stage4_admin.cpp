@@ -7,7 +7,7 @@ using namespace accounts;
 std::string stage4_admin(const Request& request, const database::Options& options, admin::Engine& engine, bool& written) {
     if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
     Fields fields;
-    form(request.body, fields, 12);
+    form(request.body, fields, 12, max_stage4_admin_form_bytes);
     const auto operation = fields.get("operation");
     database::Connection connection(options);
     if (operation == "appeals.public") { return public_appeal(fields,connection,written); }

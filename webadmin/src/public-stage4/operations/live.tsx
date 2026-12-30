@@ -16,7 +16,7 @@ import { downloadSnapshot } from "../../lib/export-snapshot.ts";
 import { parseSnapshot, UnsupportedStatusContract } from "../../lib/status.ts";
 import type { HubSnapshot } from "../../lib/status.ts";
 import { useHub } from "../../lib/useHub.ts";
-import { moderationCategories, type parseBanTarget } from "../../lib/moderation-records.ts";
+import { moderationCategories, newModerationOperationId, type parseBanTarget } from "../../lib/moderation-records.ts";
 import { categoryLabels, kickOutcome, type KickEvent } from "./kick-history.tsx";
 import {
   ApiError, Confirm, Notice, RecordStatus, api, formatter, labels, local, locale, number, roleRank, t,
@@ -168,7 +168,7 @@ export function OnlineUsersPanel({ csrf, role, canKick, prepareBan }: {
     const data = new FormData(event.currentTarget);
     const target_session = selected?.session ?? "";
     const instance = presence.moderation_instance;
-    const operation_id = crypto.randomUUID();
+    const operation_id = newModerationOperationId();
     const staff_note = String(data.get("staff_note"));
     const message = reason.normalize("NFC");
     const metadata = { instance, reason: message, confirm: "KICK", operation_id, category, staff_note: staff_note.normalize("NFC") };

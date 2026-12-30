@@ -17,6 +17,7 @@ using namespace accounts_detail;
 namespace {
 using Json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
+constexpr auto delayed_kick_wait = std::chrono::seconds(20);
 
 struct KickSpec {
     std::uint64_t target{};
@@ -27,6 +28,7 @@ struct KickSpec {
     if (result == "forbidden") { throw HttpError{403,"forbidden"}; }
     if (result == "session_ended") { throw HttpError{404,"stale_session"}; }
     if (result == "already_closing") { throw HttpError{409,"already_closing"}; }
+    if (result == "rate_limited") { throw HttpError{429,"rate_limited"}; }
     if (result == "invalid_reason") { bad(); }
     if (result == "stale" || result == "canceled") { throw HttpError{409,"stale"}; }
     if (result == "condition" || result == "redirect_stale") { throw HttpError{409,"stale_session"}; }
@@ -154,8 +156,10 @@ class DelayedKicks {
         audit::KickEvent event;
         std::string session;
         Clock::time_point due;
+        bans::Timestamp due_at;
         Job(audit::KickEvent item, std::string_view digest) :
-            event(std::move(item)), session(digest), due(Clock::now()+std::chrono::seconds(20)) {}
+            event(std::move(item)), session(digest), due(Clock::now() + delayed_kick_wait),
+            due_at(bans::Directory::now() + delayed_kick_wait.count()) {}
         Job(Job&&) noexcept = default;
         Job& operator=(Job&&) = delete;
         ~Job() { OPENSSL_cleanse(session.data(),session.size()); }
@@ -176,7 +180,7 @@ public:
                         if (actor.account.id != job->event.actor) { throw HttpError{403,"forbidden"}; }
                         (void)authorized(connection,actor);
                     } catch (const HttpError&) {
-                        audit::Repository(connection).finish_kick(job->event.id,job->event.actor,"stale",bans::Directory::now());
+                        record_result(connection, job->event.id, job->event.actor, "stale");
                         continue;
                     }
                     const auto [event,saved] = execute(connection,actor,live,std::move(job->event));
@@ -185,20 +189,26 @@ public:
             }
         }) {}
     void remember(const audit::KickEvent& event) {
-        std::lock_guard lock(mutex_);
-        if (settlements_.size() < 64) {
-            settlements_.push_back({event.id,event.actor,event.result,bans::Directory::now()});
+        remember(event.id, event.actor, event.result, bans::Directory::now());
+    }
+    void record_result(database::Connection& connection, std::uint64_t id, std::uint64_t actor, std::string_view result) {
+        const auto at = bans::Directory::now();
+        try {
+            audit::Repository(connection).finish_kick(id, actor, result, at);
+        } catch (...) {
+            remember(id, actor, result, at);
+            throw HttpError{503,"outcome_unknown"};
         }
     }
-    bool put(audit::KickEvent event, std::string_view digest) {
+    std::optional<bans::Timestamp> put(audit::KickEvent event, std::string_view digest) {
         std::lock_guard lock(mutex_);
         if (queue_.size() == 16 || std::ranges::any_of(queue_,[&](const auto& job) {
             return job.second.event.actor == event.actor;
-        })) { return false; }
+        })) { return {}; }
         const auto id = event.id;
-        queue_.try_emplace(id,std::move(event),digest);
+        const auto queued = queue_.try_emplace(id, std::move(event), digest).first;
         changed_.notify_all();
-        return true;
+        return queued->second.due_at;
     }
     bool cancel(std::uint64_t id, std::uint64_t actor) {
         std::lock_guard lock(mutex_);
@@ -208,7 +218,18 @@ public:
         changed_.notify_all();
         return true;
     }
+    [[nodiscard]] std::optional<bans::Timestamp> due_at(std::uint64_t id) {
+        std::lock_guard lock(mutex_);
+        const auto queued = queue_.find(id);
+        return queued == queue_.end() ? std::nullopt : std::optional{queued->second.due_at};
+    }
 private:
+    void remember(std::uint64_t id, std::uint64_t actor, std::string_view result, bans::Timestamp at) {
+        std::lock_guard lock(mutex_);
+        if (settlements_.size() < 64) {
+            settlements_.push_back({id, actor, std::string(result), at});
+        }
+    }
     void settle_one(const database::Options& options) {
         std::optional<Settlement> pending;
         {
@@ -279,9 +300,14 @@ std::string do_moderation(const Fields& fields, database::Connection& connection
     const auto verifier = authorized(connection,actor);
     if (operation == "kicks.cancel") {
         fields.exact({"operation","session_digest","id"});
-        const auto event = number(fields.get("id"));
-        if (!delays.cancel(event,actor.account.id)) { throw HttpError{409,"stale"}; }
-        audit::Repository(connection).finish_kick(event,actor.account.id,"canceled",bans::Directory::now());
+        const auto id = number(fields.get("id"));
+        if (delays.cancel(id, actor.account.id)) {
+            delays.record_result(connection, id, actor.account.id, "canceled");
+        } else {
+            const auto prior = audit::Repository(connection).kick(id);
+            if (!prior || prior->actor != actor.account.id || prior->details.operation_kind != "delayed" ||
+                prior->result != "canceled") { throw HttpError{409,"stale"}; }
+        }
         return response(200,R"({"changed":true})");
     }
     if (operation == "kicks.reconnect") {
@@ -370,11 +396,15 @@ std::string do_moderation(const Fields& fields, database::Connection& connection
     auto spec = specification(fields,target,std::string(fields.get("operation_id")),true,mode,reference);
     auto [event,created] = prepare(connection,actor,std::move(spec),instance,live);
     if (operation == "kicks.delay") {
-        if (created && !delays.put(event,fields.get("session_digest"))) {
-            audit::Repository(connection).finish_kick(event.id,actor.account.id,"unavailable",bans::Directory::now());
-            throw HttpError{429,"rate_limited"};
+        if (event.result == "closing") { reject_kick("already_closing"); }
+        if (!event.result.empty()) { reject_kick(event.result); }
+        const auto due_at = created ? delays.put(event, fields.get("session_digest")) : delays.due_at(event.id);
+        if (created && !due_at) {
+            delays.record_result(connection, event.id, actor.account.id, "rate_limited");
+            reject_kick("rate_limited");
         }
-        return response(200,Json{{"id",std::to_string(event.id)},{"due_at",event.occurred_at+20}}.dump());
+        if (!due_at) { throw HttpError{503,"outcome_unknown"}; }
+        return response(200, Json{{"id", std::to_string(event.id)}, {"due_at", *due_at}}.dump());
     }
     if (!created) { return kick_result(event,true); }
     auto [result,saved] = execute(connection,actor,live,std::move(event));

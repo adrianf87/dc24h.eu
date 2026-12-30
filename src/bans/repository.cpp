@@ -254,16 +254,17 @@ std::vector<Record> Service::change_authenticated(const accounts::StoredAccount&
 std::vector<Record> Service::request_results(std::uint64_t actor, RequestKey key) {
     if (key.operation_id.empty()) { return {}; }
     if (!admin::moderation_operation_id(key.operation_id) || key.intent.size() > 1024) { fail(ErrorKind::invalid_input); }
-    const auto request = connection_.query(
-        "SELECT intent,ban_id FROM dc24h_ban_requests WHERE actor_id=? AND operation_id=? ORDER BY position",
-        params(actor, std::string(key.operation_id)), {max_ban_batch,2,1024,8192});
+    // Read every record in the receipt in the same InnoDB read view.
+    auto request = connection_.query(
+        "SELECT " + std::string(columns) + ",r.intent FROM dc24h_ban_requests r "
+        "LEFT JOIN dc24h_bans b ON b.id=r.ban_id WHERE r.actor_id=? AND r.operation_id=? ORDER BY r.position",
+        params(actor, std::string(key.operation_id)), {max_ban_batch,11,1024,8192});
     std::vector<Record> records;
-    for (const auto& row : request.rows) {
-        if (!key.intent.empty() && row[0] != key.intent) { fail(ErrorKind::conflict); }
-        const auto result = connection_.query("SELECT " + std::string(columns) + " FROM dc24h_bans WHERE id=?",
-            params(number(row[1])), {1,10,256,2048});
-        if (result.rows.size() != 1) { fail(ErrorKind::invalid_record); }
-        records.push_back(decode(result.rows.front()));
+    records.reserve(request.rows.size());
+    for (auto& row : request.rows) {
+        if (!key.intent.empty() && row.back() != key.intent) { fail(ErrorKind::conflict); }
+        row.pop_back();
+        records.push_back(decode(row));
     }
     return records;
 }

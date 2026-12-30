@@ -77,21 +77,15 @@ void integration(const Options& options) {
     c.execute("ALTER TABLE dc24h_accounts DROP INDEX dc24h_accounts_name");
     rejects(RepositoryErrorKind::schema,[&] { (void)repository.insert({"Unsafe"}); });
     c.execute("ALTER TABLE dc24h_accounts ADD UNIQUE KEY dc24h_accounts_name(name)");
-    c.execute("ALTER TABLE dc24h_account_credentials DROP FOREIGN KEY dc24h_credentials_account");
-    c.execute("ALTER TABLE dc24h_account_adc_credentials DROP FOREIGN KEY dc24h_adc_credentials_account");
-    c.execute("ALTER TABLE dc24h_account_identities DROP FOREIGN KEY dc24h_identities_account");
-    c.execute("ALTER TABLE dc24h_bans DROP FOREIGN KEY dc24h_bans_creator, DROP FOREIGN KEY dc24h_bans_revoker");
-    c.execute("ALTER TABLE dc24h_audit_events DROP FOREIGN KEY dc24h_audit_events_actor");
-    c.execute("ALTER TABLE dc24h_live_kick_audit DROP FOREIGN KEY dc24h_live_kick_audit_actor");
-    c.execute("ALTER TABLE dc24h_accounts ENGINE=MyISAM");
+    // Keep inbound foreign keys attached to the original table while testing the engine guard.
+    c.execute("CREATE TABLE dc24h_accounts_wrong_engine LIKE dc24h_accounts");
+    c.execute("ALTER TABLE dc24h_accounts_wrong_engine ENGINE=MyISAM");
+    c.execute("RENAME TABLE dc24h_accounts TO dc24h_accounts_innodb, "
+              "dc24h_accounts_wrong_engine TO dc24h_accounts");
     rejects(RepositoryErrorKind::schema,[&] { (void)repository.find_by_id(first.account.id()); });
-    c.execute("ALTER TABLE dc24h_accounts ENGINE=InnoDB");
-    c.execute("ALTER TABLE dc24h_bans ADD CONSTRAINT dc24h_bans_creator FOREIGN KEY(created_by) REFERENCES dc24h_accounts(id) ON DELETE RESTRICT ON UPDATE RESTRICT, ADD CONSTRAINT dc24h_bans_revoker FOREIGN KEY(revoked_by) REFERENCES dc24h_accounts(id) ON DELETE RESTRICT ON UPDATE RESTRICT");
-    c.execute("ALTER TABLE dc24h_audit_events ADD CONSTRAINT dc24h_audit_events_actor FOREIGN KEY(actor_id) REFERENCES dc24h_accounts(id) ON DELETE RESTRICT ON UPDATE RESTRICT");
-    c.execute("ALTER TABLE dc24h_live_kick_audit ADD CONSTRAINT dc24h_live_kick_audit_actor FOREIGN KEY(actor_id) REFERENCES dc24h_accounts(id) ON DELETE RESTRICT ON UPDATE RESTRICT");
-    c.execute("ALTER TABLE dc24h_account_adc_credentials ADD CONSTRAINT dc24h_adc_credentials_account FOREIGN KEY(account_id) REFERENCES dc24h_accounts(id) ON UPDATE RESTRICT ON DELETE RESTRICT");
-    c.execute("ALTER TABLE dc24h_account_identities ADD CONSTRAINT dc24h_identities_account FOREIGN KEY(account_id) REFERENCES dc24h_accounts(id) ON DELETE RESTRICT ON UPDATE RESTRICT");
-    c.execute("ALTER TABLE dc24h_account_credentials ADD CONSTRAINT dc24h_credentials_account FOREIGN KEY(account_id) REFERENCES dc24h_accounts(id) ON DELETE RESTRICT ON UPDATE RESTRICT");
+    c.execute("RENAME TABLE dc24h_accounts TO dc24h_accounts_wrong_engine, "
+              "dc24h_accounts_innodb TO dc24h_accounts");
+    c.execute("DROP TABLE dc24h_accounts_wrong_engine");
     require(repository.find_by_name(name) == first);
     // Owning rows survive connection destruction and are visible to new connections.
     { Connection other(options); AccountRepository reader(other);

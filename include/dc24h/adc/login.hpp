@@ -247,7 +247,8 @@ private:
         OutputPolicy policy = OutputPolicy::ordinary);
     bool enqueue_prepared(Peer& peer, Message message, std::string wire, Completion completion,
         OutputPolicy policy = OutputPolicy::ordinary);
-    template<class Packet> bool enqueue_shared(Peer& peer, std::shared_ptr<const Packet> frame);
+    template<class Packet> bool enqueue_shared(Peer& peer, std::shared_ptr<const Packet> frame,
+        OutputPolicy policy = OutputPolicy::ordinary);
     bool enqueue_frame(Peer& peer, OutputFrame frame, OutputPolicy policy, bool front = false);
     void discard_output(Peer& peer, bool keep_front) noexcept;
     void force_close_for_output(Peer& peer, users::CloseCause cause);
@@ -269,6 +270,7 @@ private:
     void route_status(Id id, const Message& message, std::string_view command);
     void route_ban(Id id,const Message& message,users::TimePoint now);
     void route_mute(Id id,const Message& message,users::TimePoint now);
+    [[nodiscard]] bool kick_duty_allows(std::uint64_t account, std::string_view channel) const noexcept;
     admin::KickError kick_impl(std::optional<Id> actor,std::optional<admin::VerifiedKickActor> verified,
         Id target,std::string_view reason,users::TimePoint now, std::string_view redirect = {});
     void route_kick(Id id,const Message& message,users::TimePoint now);
@@ -279,7 +281,8 @@ private:
     void route_hub_command(Id id, const Message& message, admin::HubCommand command, users::TimePoint now,
                            bool plain_bot_message);
     [[nodiscard]] bool addressed_to_bot(const Message& message) const noexcept;
-    bool reply_to_command(Peer& peer, std::string_view text);
+    bool reply_to_command(Peer& peer, std::string_view text, OutputPolicy policy = OutputPolicy::ordinary);
+    std::size_t reply_to_command_chunk(Peer& peer, std::string_view text);
     admin::MuteError mute(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now, Peer* reply_to);
     admin::MuteError mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now, Peer* reply_to);
     [[nodiscard]] bool bot_nickname_reserved(std::string_view nickname) const noexcept;

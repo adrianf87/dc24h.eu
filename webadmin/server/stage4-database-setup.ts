@@ -45,16 +45,26 @@ const routine = (name: string): Grant => ({ target: "PROCEDURE " + name, privile
 export const accountSQL = (user: string, host = "localhost") => "'" + user + "'@'" + host + "'";
 export const escaped = (name: string) => "`" + name + "`";
 
+function grantPrivileges(value: string): string[] {
+  // SHOW GRANTS can return the columns in a different order than GRANT.
+  return value.split(/,(?![^()]*\))/).map(part => {
+    const privilege = part.trim();
+    const columns = /^([A-Z]+) \((`[a-z0-9_]+`(?:,\s*`[a-z0-9_]+`)*)\)$/.exec(privilege);
+    if (!columns) return privilege;
+    return columns[1] + " (" + columns[2]!.split(",").map(column => column.trim()).sort().join(", ") + ")";
+  });
+}
+
 async function account(db: Connection, database: string, user: string, password: string, grants: Grant[],
   endpoint: DbEndpoint, allowExistingDbGrants = false, updatePasswordIfExists = false) {
   const allowed = new Map(grants.map(({ target, privileges }) => {
     const isRoutine = target.startsWith("PROCEDURE ");
     const qualified = escaped(database) + "." + escaped(target.replace(/^PROCEDURE /, ""));
-    return [(isRoutine ? "PROCEDURE " : "") + qualified, privileges.split(", ")];
+    return [(isRoutine ? "PROCEDURE " : "") + qualified, grantPrivileges(privileges)];
   }));
   const legacy = new Map(grants.flatMap(({ target, privileges }) => {
     const old = legacyTable(target);
-    return old ? [[escaped(database) + "." + escaped(old), privileges.split(", ") ] as const] : [];
+    return old ? [[escaped(database) + "." + escaped(old), grantPrivileges(privileges)] as const] : [];
   }));
   const expectedHost = sqlAccountHost(endpoint);
   const users = await db.query("SELECT Host FROM mysql.user WHERE User=?", [user]) as { Host: string }[];
@@ -80,7 +90,7 @@ async function account(db: Connection, database: string, user: string, password:
     if (allowExistingDbGrants && match && match[2] === dbWildcard) continue;
     const expected = match && allowed.get(match[2]!);
     const legacyRights = match && legacy.get(match[2]!);
-    const rights = match?.[1]!.split(", ") ?? [];
+    const rights = match ? grantPrivileges(match[1]!) : [];
     if (!match || !(expected ?? legacyRights) ||
         !rights.every(right => (expected ?? legacyRights)!.includes(right)))
       throw Error("Unexpected existing Stage IV SQL grant");
@@ -112,6 +122,7 @@ const gatewayGrants = [
 const authorityGrants = [
   ...readOnlyTables.map(tableName => table(tableName, "SELECT")),
   table("dc24h_accounts", "SELECT, INSERT, UPDATE"), table("dc24h_account_credentials", "SELECT, INSERT, UPDATE"),
+  table("dc24h_account_identities", "SELECT"),
   table("dc24h_account_adc_credentials", "SELECT, DELETE"),
   table("dc24h_audit_events", "SELECT, INSERT, UPDATE (`outcome`)"),
   table("dc24h_live_kick_audit", "SELECT, INSERT, UPDATE (`outcome`)"),

@@ -159,6 +159,9 @@ Access blocked	Dostęp zablokowany
 Ban list requires the users.ban permission	Lista blokad wymaga uprawnienia users.ban
 Ban list unavailable	Lista blokad jest niedostępna
 Ban denied	Odmowa blokady
+Ban requires a second approval	Ban wymaga drugiej akceptacji
+Active ban catalog is full	Katalog aktywnych blokad jest pełny
+Moderation duty does not permit this action	Bieżący dyżur nie pozwala na tę operację
 Moderation busy	Trwa inna operacja moderacji
 Moderation storage unavailable	Baza danych moderacji jest niedostępna
 Moderation queued; awaiting database confirmation	Operacja moderacji oczekuje na potwierdzenie bazy danych

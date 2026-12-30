@@ -71,6 +71,31 @@ void unit(){
     require(exceptions.restricted(7,Feature::public_chat,20) && !exceptions.restricted(7,Feature::search,20));
     require(!exceptions.restricted(7,Feature::public_chat,31));
     require(exceptions.policy_revision()==42 && exceptions.contains(19,1,100) && !exceptions.contains(20,1,20));
+
+    const auto mapped = *security::AuthenticationAddress::parse("::ffff:192.0.2.90");
+    const auto ipv6 = *security::AuthenticationAddress::parse("2001:db8:1::4");
+    const auto permanent = *security::AuthenticationAddress::parse("2001:db8:1::5");
+    Directory indexed({
+        {Kind::ip, "192.0.2.0/24", {}, 30, 1},
+        {Kind::ip, "192.0.2.90", 50},
+        {Kind::ip, "192.0.2.90", 40, 31, 1},
+        {Kind::ip, "2001:db8::/32", 80, 32, 1},
+        {Kind::ip, "2001:db8:1::/48", {}, 33, 1},
+        {Kind::ip, "2001:db8:1::4", 90, 34, 1},
+        {Kind::ip, "2001:db8:1::5", 75, 35, 1},
+        {Kind::ip, "2001:db8:1::5", {}, 36, 1},
+        {Kind::ip, "2001:db8:1::5", 95, 37, 1},
+    }, 43, {}, {{30, 7, 100}, {33, 7, 85}, {33, 7, 65}});
+    fail_allocation = true;
+    const auto exact = indexed.ip_for_account(mapped, 7, 25);
+    const auto nested = indexed.ip_for_account(ipv6, 7, 70);
+    fail_allocation = false;
+    require(exact && exact->expires_at == 50 && !indexed.ip_for_account(mapped, 7, 50));
+    require(nested && nested->expires_at == 90);
+    const auto unexcepted = indexed.ip_for_account(permanent, 7, 70);
+    require(unexcepted && !unexcepted->expires_at);
+    const auto expired_exception = indexed.ip_for_account(ipv6, 7, 85);
+    require(expired_exception && !expired_exception->expires_at);
 }
 accounts::StoredAccount create(database::Connection& db,std::string name,accounts::Role role){auto r=accounts::RegistrationService(db).create_account(name,password,10);return accounts::AccountRepository(db).update(r,std::get<accounts::Account>(r.account.with_access(role,accounts::Status::active,10)));}
 void integration(const database::Options& options){
@@ -152,6 +177,8 @@ void integration(const database::Options& options){
     require(saved && saved->ban==corrected && saved->revision==observed->policy_revision());
     require(observed->policy_revision()>policy->policy_revision() && !observed->contains(created[0].id,1,51) &&
         observed->contains(corrected.id,1,51) && corrected.expires_at==80 && repository.find(created[0].id)->revoked_at==51);
+    require(service.request_results(op.account.id().value(), batch) ==
+        (std::vector<Record>{*repository.find(created[0].id), created[1]}));
     (void)service.revoke_authenticated(op,corrected,52,Service::Session::webadmin);
     (void)service.revoke_authenticated(op,created[1],52,Service::Session::webadmin);
 

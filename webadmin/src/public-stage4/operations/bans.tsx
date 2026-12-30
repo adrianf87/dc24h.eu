@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { PublicAdminResult } from "../../../server/public-admin.ts";
 import { BAN_FILTERS, banState, durationSeconds, remainingSeconds, type Ban, type BanFilter } from "../../lib/bans.ts";
+import { newModerationOperationId } from "../../lib/moderation-records.ts";
 import { useBanClock } from "../../lib/useBanClock.ts";
 import type { SelectedBan } from "./live.tsx";
 import { BanRecordActions } from "./ban-advanced.tsx";
@@ -26,6 +27,7 @@ const utcDate = (time: number) => new Date(time * 1000).toISOString().replace("T
 
 type Preview = PublicAdminResult<"bans.preview">;
 type Policy = PublicAdminResult<"bans.status">;
+type AddressWatch = PublicAdminResult<"bans.observe"> & { subject: string };
 type Draft = { kind: Ban["kind"]; subject: string; reason: string };
 
 export function BansPanel({ csrf, live, prepared }: { csrf: string; live: boolean; prepared: SelectedBan | null }) {
@@ -43,7 +45,7 @@ export function BansPanel({ csrf, live, prepared }: { csrf: string; live: boolea
   const [expiry, setExpiry] = useState("");
   const [utcChoice, setUtcChoice] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [watch, setWatch] = useState<PublicAdminResult<"bans.observe"> | null>(null);
+  const [watch, setWatch] = useState<AddressWatch | null>(null);
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [modelError, setModelError] = useState("");
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -120,7 +122,7 @@ export function BansPanel({ csrf, live, prepared }: { csrf: string; live: boolea
       return;
     }
     if (!selected && (reasonBytes > 256 || (live && draft.kind === "ip" && !preview))) return;
-    const operation_id = crypto.randomUUID();
+    const operation_id = newModerationOperationId();
     setModelError("");
     setRefreshFailed(false);
     void activity.run(async signal => {
@@ -292,7 +294,8 @@ export function BansPanel({ csrf, live, prepared }: { csrf: string; live: boolea
               {preview.kind === "ip" && <p>{local("For one person, select an account, CID or exact address.",
                 "Dla jednej osoby można wybrać konto, CID lub pojedynczy adres.")}</p>}
               {preview.kind === "ip" && <button type="button" disabled={observation.busy}
-                onClick={() => void observation.run(signal => request("bans.observe", { subject: preview.subject }, signal), setWatch)}>
+                onClick={() => void observation.run(signal => request("bans.observe", { subject: preview.subject }, signal),
+                  report => setWatch({ ...report, subject: preview.subject }))}>
                 {local("Observe matches for 10 minutes", "Obserwuj dopasowania przez 10 minut")}</button>}
             </div>}
           </>}
@@ -302,14 +305,15 @@ export function BansPanel({ csrf, live, prepared }: { csrf: string; live: boolea
         </fieldset>
       </form>}
       {modelError && <p className="operation-notice" role="status">{modelError}</p>}
-      {watch && <div className="selection-note">
-        <p>{local("Observation", "Obserwacja")} · {localDate(watch.started_at)} — {localDate(watch.ends_at)}</p>
+      {watch && <div className="selection-note ban-observation">
+        <p>{local("Observation", "Obserwacja")} · {watch.subject} · {localDate(watch.started_at)} — {localDate(watch.ends_at)}</p>
         <p>{watch.attempts} {local("connection attempts", "prób połączenia")} · {watch.ready} {local("ready", "gotowe")} ·
           {" "}{watch.refused} {local("refused by IP policy", "odmów według polityki IP")}</p>
         <p>{local("Policy revisions", "Rewizje polityki")} {watch.start_revision} — {watch.latest_revision}
           {watch.partial && <> · {local("Sampling budget reached", "Wyczerpano budżet próbki")}</>}</p>
         <button type="button" disabled={observation.busy} onClick={() =>
-          void observation.run(signal => request("bans.observe.status", { token: watch.token }, signal), setWatch)}>{local("Read observation", "Odczytaj obserwację")}</button>
+          void observation.run(signal => request("bans.observe.status", { token: watch.token }, signal),
+            report => setWatch({ ...report, subject: watch.subject }))}>{local("Read observation", "Odczytaj obserwację")}</button>
         <Notice {...observation}/>
       </div>}
     </section>

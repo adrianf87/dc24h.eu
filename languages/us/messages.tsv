@@ -159,6 +159,9 @@ Access blocked	Access blocked
 Ban list requires the users.ban permission	Ban list requires the users.ban permission
 Ban list unavailable	Ban list unavailable
 Ban denied	Ban denied
+Ban requires a second approval	Ban requires a second approval
+Active ban catalog is full	Active ban catalog is full
+Moderation duty does not permit this action	Moderation duty does not permit this action
 Moderation busy	Moderation busy
 Moderation storage unavailable	Moderation storage unavailable
 Moderation queued; awaiting database confirmation	Moderation queued; awaiting database confirmation
