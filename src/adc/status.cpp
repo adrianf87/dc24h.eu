@@ -6,6 +6,7 @@
 
 #include "dc24h/platform/inet.hpp"
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 
 namespace dc24h::adc {
@@ -14,10 +15,12 @@ bool known_status_field(std::string_view name) noexcept {
     constexpr std::string_view names[]{"FC", "FM", "FB", "TL", "TO", "PR", "I4", "I6"};
     return std::find(std::begin(names), std::end(names), name) != std::end(names);
 }
-bool ip(std::string_view value, bool v6) {
+bool ip(std::string_view value, bool v6) noexcept {
     if (value.empty() || value.size() >= INET6_ADDRSTRLEN) { return false; }
+    std::array<char, INET6_ADDRSTRLEN> address{};
+    std::copy(value.begin(), value.end(), address.begin());
     std::array<unsigned char,16> bytes{};
-    return ::inet_pton(v6 ? AF_INET6 : AF_INET, std::string(value).c_str(), bytes.data()) == 1;
+    return ::inet_pton(v6 ? AF_INET6 : AF_INET, address.data(), bytes.data()) == 1;
 }
 bool field_name(std::string_view name) noexcept {
     const auto parsed = parse_named_parameter(name);

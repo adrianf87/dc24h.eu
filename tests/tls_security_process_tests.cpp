@@ -37,6 +37,7 @@ void negotiate(const AdcHub& hub, const TlsContext& context, int version) {
 void chain(const char* binary, const char* openssl) {
     const TestDirectory directory("dc24h-ca-chain");
     const TlsTestCredentials certs(openssl, directory.path);
+    const auto verification_time = std::time(nullptr) - 60;
     const auto trusted = certs.authority("trusted", "Disposable Stage I CA");
     const auto stale = certs.authority("untrusted", "Disposable Stage I CA");
     const auto leaf = certs.issue("leaf", trusted, "localhost",
@@ -46,7 +47,7 @@ void chain(const char* binary, const char* openssl) {
         .reload_tls = AdcHubOptions::ReloadTls{leaf, trusted.cert, "localhost"}});
     for (const auto version : versions) {
         const auto trust = versioned_tls_context(trusted.cert, version);
-        X509_VERIFY_PARAM_set_time(SSL_CTX_get0_param(trust.get()), std::time(nullptr) - 60);
+        X509_VERIFY_PARAM_set_time(SSL_CTX_get0_param(trust.get()), verification_time);
         negotiate(hub, trust, version);
         for (const auto* hostname : {"untrusted.invalid", "127.0.0.1"}) {
             expect_certificate_refused(trust, hub.connect_socket(true), hostname);

@@ -72,6 +72,7 @@ int main(int argc, char** argv) {
         const process_test::TestDirectory fixture("dc24h-adcs-unit");
         const auto cert = fixture.path / "cert.pem";
         const auto key = fixture.path / "key.pem";
+        const auto verification_time = std::time(nullptr) - 60;
         process_test::create_loopback_certificate(argv[1], cert, key, fixture.path / "openssl.log");
         rejects_in_place_key_update(cert, key);
         dc24h::adcs::Context context(cert, key);
@@ -83,7 +84,7 @@ int main(int argc, char** argv) {
         std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> client_context(SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
         require(client_context != nullptr, "client TLS context failed");
         SSL_CTX_set_verify(client_context.get(), SSL_VERIFY_PEER, nullptr);
-        X509_VERIFY_PARAM_set_time(SSL_CTX_get0_param(client_context.get()), std::time(nullptr) - 60);
+        X509_VERIFY_PARAM_set_time(SSL_CTX_get0_param(client_context.get()), verification_time);
         require(SSL_CTX_load_verify_locations(client_context.get(), cert.c_str(), nullptr) == 1,
                 "could not load the test certificate");
         std::unique_ptr<SSL, decltype(&SSL_free)> client(SSL_new(client_context.get()), SSL_free);

@@ -166,6 +166,15 @@ void preflight_allocation_isolation(){
     require(faults==before+1 && write_buffer.empty() && hub.must_close(2) && hub.ready(1) && hub.output(2)==queued,
         "Failed preflight exposed bytes or affected the sender");
 }
+void status_addresses_without_allocation() {
+    const auto status = parse("ISTA 246 Address I4127.0.0.1 I62001:0db8:0000:0000:0000:0000:192.168.100.255");
+    const auto before = faults;
+    fail_after = 0;
+    const auto checked = validate_status(status);
+    fail_after = -1;
+    require(faults == before && std::holds_alternative<StatusView>(checked),
+            "ASCII status addresses must validate without heap allocation");
+}
 void unsupported_command_allocation_isolation() {
     LoginHub hub;
     (void)join(hub, 1);
@@ -194,4 +203,18 @@ void queue_refusal_isolation(){
     for(unsigned n=1;n<=3;++n){hub.disconnect(n,false);}require(hub.queued_bytes()==0,"Queue refusal leaked charges");
 }
 }
-int main(){try{error_policy();audiences_and_ownership();stale_and_reentrant();live_allocation_isolation();preflight_allocation_isolation();unsupported_command_allocation_isolation();queue_refusal_isolation();std::cout<<"Transfer error handling checks passed\n";}catch(const std::exception& e){fail_after=-1;std::cerr<<e.what()<<'\n';return 1;}}
+int main() try {
+    error_policy();
+    audiences_and_ownership();
+    stale_and_reentrant();
+    live_allocation_isolation();
+    preflight_allocation_isolation();
+    status_addresses_without_allocation();
+    unsupported_command_allocation_isolation();
+    queue_refusal_isolation();
+    std::cout << "Transfer error handling checks passed\n";
+} catch (const std::exception& error) {
+    fail_after = -1;
+    std::cerr << error.what() << '\n';
+    return 1;
+}

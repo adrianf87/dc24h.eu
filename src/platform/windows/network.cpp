@@ -28,6 +28,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <map>
+#include <new>
 #include <utility>
 
 namespace dc24h::windows {
@@ -141,6 +142,8 @@ struct Peer {
           frames(limits.max_frames_per_second, limits.frame_burst) {
         if (context) { tls.emplace(*context); }
     }
+    ~Peer() { OPENSSL_cleanse(input.data(), input.size()); }
+
     bool alive() const { return socket.value != INVALID_SOCKET; }
     bool fail(Cause cause, int error = 0) noexcept {
         failure = cause;
@@ -457,10 +460,8 @@ private:
             if (peer.alive() && (!check_deadline(id, peer, Clock::now()) || !advance(id, peer))) {
                 disconnect(id, peer);
             }
-            if (!peer.alive() && !peer.reading && !peer.writing) {
-                OPENSSL_cleanse(peer.input.data(), peer.input.size());
-                it = peers.erase(it);
-            } else { ++it; }
+            if (!peer.alive() && !peer.reading && !peer.writing) { it = peers.erase(it); }
+            else { ++it; }
         }
     }
 
@@ -926,7 +927,7 @@ private:
         return true;
     }
 
-    bool advance(Id id, Peer& peer) {
+    bool advance(Id id, Peer& peer) try {
         if (peer.writing) { return true; }
         if (!peer.wire.empty()) { return peer.send(); } // Partial completion.
         if (peer.notify_sent_at) {
@@ -977,6 +978,9 @@ private:
         }
         if (peer.eof) { return peer.writing; }
         return hub.closing(id) || peer.reading || peer.receive();
+    } catch (const std::bad_alloc&) {
+        // Copying ADC output or draining TLS records can allocate.
+        return peer.fail(Cause::internal_error);
     }
 
     void sample_process(api::Snapshot& snapshot, Clock::time_point now) {
