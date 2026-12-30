@@ -1,6 +1,6 @@
 # WebAdmin — 0.9.20-rc.2+build.96
 
-[Windows Server 2022 i 2025 x64 — instalacja i aktualizacja](WINDOWS.md)
+[Windows Server 2019, 2022 i 2025 x64 — instalacja i aktualizacja](WINDOWS.md)
 
 Przełącznik języka otwiera odpowiednią instrukcję z rewizji Git, z której
 zbudowano interfejs. [Historia WebAdmina](WEBADMIN_HISTORY.md) opisuje zakres

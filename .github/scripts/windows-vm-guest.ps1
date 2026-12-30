@@ -1,0 +1,221 @@
+#requires -Version 7.4
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$SourceSha,
+    [Parameter(Mandatory)][string]$EvidenceDirectory,
+    [ValidatePattern('^[0-9]+$')][string]$RunId = '1',
+    [ValidatePattern('^[0-9]+$')][string]$RunAttempt = '1'
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+function Invoke-Checked([string]$Command, [string[]]$Arguments) {
+    & $Command @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "$(Split-Path -Leaf $Command) failed with exit code $LASTEXITCODE"
+    }
+}
+
+function Get-VerifiedDownload([string]$Uri, [string]$Destination, [string]$Sha256) {
+    Invoke-WebRequest -Uri $Uri -OutFile $Destination -TimeoutSec 300 -MaximumRetryCount 3 -RetryIntervalSec 5
+    if ((Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -ine $Sha256) {
+        throw "Unexpected SHA-256 for $(Split-Path -Leaf $Destination)"
+    }
+}
+
+function Assert-CTestReport([string]$Path, [string[]]$Expected) {
+    [xml]$report = Get-Content -Raw -LiteralPath $Path
+    $cases = @($report.SelectNodes('/testsuite/testcase'))
+    $passed = @($cases | Where-Object {
+        $_.GetAttribute('status') -ceq 'run' -and !$_.SelectSingleNode('failure|error|skipped')
+    } | ForEach-Object { $_.GetAttribute('name') })
+    if ($cases.Count -ne $Expected.Count -or $passed.Count -ne $Expected.Count -or
+        (Compare-Object -ReferenceObject $Expected -DifferenceObject $passed -CaseSensitive)) {
+        throw "Incomplete or failed CTest report at $Path"
+    }
+}
+
+$baselineSha = 'd3321c731d1e1ae204a3b117bd0c3b41ac806b15'
+$source = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path
+$baseline = Join-Path $source 'windows-build95'
+$os = Get-CimInstance Win32_OperatingSystem
+$architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if (!$IsWindows -or $os.BuildNumber -ne '17763' -or $os.ProductType -ne 3 -or
+    $os.Caption -notmatch '^Microsoft Windows Server 2019\b' -or $architecture -cne 'X64' -or
+    !$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Qualification requires an elevated Windows Server 2019 x64 guest'
+}
+
+if ((Invoke-Checked git.exe @('-C', $source, 'rev-parse', '--verify', 'HEAD')) -cne $SourceSha -or
+    (Invoke-Checked git.exe @('-C', $baseline, 'rev-parse', '--verify', 'HEAD')) -cne $baselineSha) {
+    throw 'Unexpected candidate or Build 95 source'
+}
+Invoke-Checked git.exe @('-C', $source, 'diff', 'HEAD', '--quiet', '--')
+Invoke-Checked git.exe @('-C', $baseline, 'diff', 'HEAD', '--quiet', '--')
+Write-Host "$($os.Caption) build $($os.BuildNumber), $architecture, source $SourceSha"
+
+Set-Location -LiteralPath $source
+$evidence = (New-Item -ItemType Directory -Path $EvidenceDirectory -Force).FullName
+$env:RUNNER_TEMP = Join-Path "$env:SystemDrive\" 'dc24h-vm-temp'
+$env:MSYS_ROOT = Join-Path "$env:SystemDrive\" 'msys64'
+$nodeDirectory = Join-Path $env:ProgramFiles 'nodejs'
+foreach ($directory in $env:RUNNER_TEMP, $env:MSYS_ROOT, $nodeDirectory) {
+    if (Test-Path -LiteralPath $directory) { throw "Expected an empty guest toolchain directory at $directory" }
+}
+$downloads = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'downloads') -Force).FullName
+$packages = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'packages')).FullName
+$jobs = [Math]::Clamp([Environment]::ProcessorCount, 1, 4).ToString()
+$checks = [ordered]@{}
+$env:CI = 'true'
+$env:PATH = "$PSHOME;$env:PATH"
+
+Write-Host 'Install Visual Studio 2022 Build Tools'
+$vsInstaller = Join-Path $downloads 'vs_buildtools.exe'
+$vsDirectory = Join-Path "$env:SystemDrive\" 'BuildTools'
+Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vs_buildtools.exe' -OutFile $vsInstaller -TimeoutSec 300 -MaximumRetryCount 3
+$signature = Get-AuthenticodeSignature -LiteralPath $vsInstaller
+if ($signature.Status -ne 'Valid' -or
+    $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne 'Microsoft Corporation') {
+    throw 'Microsoft Visual Studio Build Tools signature verification failed'
+}
+$vs = Start-Process -FilePath $vsInstaller -Wait -PassThru -ArgumentList @(
+    '--wait', '--quiet', '--norestart', '--nocache', '--installPath', $vsDirectory,
+    '--add', 'Microsoft.VisualStudio.Workload.VCTools',
+    '--add', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+    '--add', 'Microsoft.VisualStudio.Component.Windows11SDK.26100',
+    '--add', 'Microsoft.VisualStudio.Component.VC.CMake.Project'
+)
+if ($vs.ExitCode -notin 0, 3010) { throw "Visual Studio Build Tools installation exited with $($vs.ExitCode)" }
+$vsCmake = Join-Path $vsDirectory 'Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe'
+$vsCtest = Join-Path (Split-Path -Parent $vsCmake) 'ctest.exe'
+Invoke-Checked $vsCmake @('--version')
+Invoke-Checked $vsCmake @('-S', 'cmake/portable', '-B', 'build-msvc', '-G', 'Visual Studio 17 2022', '-A', 'x64', "-DCMAKE_GENERATOR_INSTANCE=$vsDirectory")
+Invoke-Checked $vsCmake @('--build', 'build-msvc', '--config', 'Release', '--parallel', $jobs)
+$msvcReport = Join-Path $evidence 'msvc.xml'
+Invoke-Checked $vsCtest @('--test-dir', 'build-msvc', '-C', 'Release', '--output-on-failure', '--no-tests=error', '--output-junit', $msvcReport)
+Assert-CTestReport $msvcReport @('security.unit', 'security.negotiation')
+$checks.portable_msvc = 'success'
+
+Write-Host 'Install Node.js 24 and qualify WebAdmin'
+$nodeVersion = '24.24.0'
+$nodeInstaller = Join-Path $downloads "node-v$nodeVersion-x64.msi"
+Get-VerifiedDownload "https://nodejs.org/dist/v$nodeVersion/node-v$nodeVersion-x64.msi" $nodeInstaller `
+    '50f26ad6f4edf20c2e85800d344addc9c8173b174c2920cb926d4514282622c6'
+$nodeInstall = Start-Process -FilePath 'msiexec.exe' -Wait -PassThru -ArgumentList @('/i', $nodeInstaller, '/qn', '/norestart')
+if ($nodeInstall.ExitCode -notin 0, 3010) { throw "Node.js installation exited with $($nodeInstall.ExitCode)" }
+Remove-Item -LiteralPath $nodeInstaller
+$env:PATH = "$nodeDirectory;$env:PATH"
+$node = Join-Path $nodeDirectory 'node.exe'
+$npm = Join-Path $nodeDirectory 'npm.cmd'
+$npx = Join-Path $nodeDirectory 'npx.cmd'
+if ((Invoke-Checked $node @('--version')) -cne "v$nodeVersion") { throw 'Unexpected Node.js service runtime' }
+Push-Location webadmin
+try {
+    Invoke-Checked $npm @('ci', '--no-audit', '--no-fund')
+    foreach ($script in 'build', 'build:windows', 'build:windows-stage4', 'build:public:ci', 'build:remote:ci',
+        'build:remote:tools', 'build:windows-remote', 'build:enrollment:ci', 'build:stage4-init') {
+        Invoke-Checked $npm @('run', $script)
+    }
+    $checks.web_build = 'success'
+    Invoke-Checked $node @('--import', 'tsx', '--test', 'tests/status.test.ts', 'tests/users.test.ts',
+        'tests/transfer-status.test.ts', 'tests/windows-status.test.ts', 'tests/windows-stage4-transport.test.ts',
+        'tests/configuration.test.ts', 'tests/roles.test.ts', 'tests/moderation.test.ts')
+    $checks.web_contracts = 'success'
+    Invoke-Checked $npx @('playwright', 'install', 'chromium')
+    Invoke-Checked $npx @('playwright', 'test', 'panel.spec.ts')
+    $checks.web_browser = 'success'
+} finally {
+    Pop-Location
+}
+
+Write-Host 'Install the UCRT64 toolchain and qualify native Windows targets'
+$msys = Join-Path $downloads 'msys2-base-x86_64-20261216.sfx.exe'
+Get-VerifiedDownload 'https://github.com/msys2/msys2-installer/releases/download/2026-12-16/msys2-base-x86_64-20261216.sfx.exe' `
+    $msys 'a05733f07e50a41649316ed7d850f50ecaf1750b2a1bfba3fd31f9d9dfe41024'
+Invoke-Checked $msys @('-y', "-o$env:SystemDrive\")
+Remove-Item -LiteralPath $msys
+$bash = Join-Path $env:MSYS_ROOT 'usr/bin/bash.exe'
+$env:MSYSTEM = 'UCRT64'
+$env:CHERE_INVOKING = '1'
+& $bash -lc 'pacman --noconfirm -Syuu'
+# A core MSYS2 upgrade stops the first shell. A new shell must complete the sync.
+Invoke-Checked $bash @('-lc', 'pacman --noconfirm -Syuu')
+$msysPackages = @(
+    'gcc', 'cmake', 'ninja', 'libgcrypt', 'libutf8proc', 'openssl', 'libmariadbclient',
+    'nlohmann-json', 'curl', 'libmaxminddb', 'libarchive', 'zlib'
+) | ForEach-Object { "mingw-w64-ucrt-x86_64-$_" }
+Invoke-Checked $bash @('-lc', ('pacman --noconfirm -S --needed ' + ($msysPackages -join ' ')))
+Invoke-Checked $bash @('-lc', 'pacman --noconfirm -Scc')
+
+$runtime = Join-Path $env:MSYS_ROOT 'ucrt64/bin'
+$env:PATH = "$runtime;$env:PATH"
+Invoke-Checked cmake.exe @('--version')
+Invoke-Checked g++.exe @('--version')
+Invoke-Checked cmake.exe @('-S', '.', '-B', 'build-win', '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DDC24H_ENABLE_DATABASE=ON')
+Invoke-Checked cmake.exe @('--build', 'build-win', '--parallel', $jobs)
+$nativeReport = Join-Path $evidence 'native.xml'
+Invoke-Checked ctest.exe @('--test-dir', 'build-win', '--output-on-failure', '--no-tests=error', '--output-junit', $nativeReport)
+Assert-CTestReport $nativeReport @('security.unit', 'security.negotiation', 'adc.identity', 'adc.authentication', 'logging.windows', 'maxmind.platform')
+$checks.native_db = 'success'
+Invoke-Checked cmake.exe @('-S', '.', '-B', 'build-no-db', '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DDC24H_ENABLE_DATABASE=OFF')
+Invoke-Checked cmake.exe @('--build', 'build-no-db', '--parallel', $jobs, '--target', 'dc24h', 'dc24h-service-controller', 'dc24h-maxmind')
+$checks.native_no_db = 'success'
+
+Write-Host 'Build and stage the candidate and Build 95 upgrade fixture'
+Push-Location -LiteralPath (Join-Path $baseline 'webadmin')
+try {
+    Invoke-Checked $npm @('ci', '--no-audit', '--no-fund')
+    foreach ($script in 'build', 'build:windows', 'build:windows-stage4', 'build:stage4:ui', 'build:windows-remote') {
+        Invoke-Checked $npm @('run', $script)
+    }
+} finally {
+    Pop-Location
+}
+Invoke-Checked cmake.exe @('-S', $baseline, '-B', 'build-win95', '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+    '-DDC24H_ENABLE_DATABASE=ON', '-DBUILD_TESTING=OFF')
+Invoke-Checked cmake.exe @('--build', 'build-win95', '--parallel', $jobs)
+
+& ./packaging/windows/package.ps1 -Build 'build-win' -Runtime $runtime -Destination (Join-Path $packages 'db-on')
+& ./packaging/windows/package.ps1 -Build 'build-no-db' -Runtime $runtime -Destination (Join-Path $packages 'db-off')
+
+# The published Build 95 profile permits 2022 and 2025. Admit build 17763 in the
+# temporary Build 95 fixture profile so its installer can establish upgrade state.
+$baselineProfilePath = Join-Path $baseline 'packaging/windows/profile.json'
+$originalProfile = [IO.File]::ReadAllBytes($baselineProfilePath)
+$baselineProfile = Get-Content -Raw -LiteralPath $baselineProfilePath | ConvertFrom-Json -AsHashtable
+if ($baselineProfile.version -cne '0.9.20-rc.2+build.95' -or '17763' -in $baselineProfile.builds) {
+    throw 'Unexpected Build 95 installer profile'
+}
+$baselineProfile.builds = @($baselineProfile.builds) + '17763'
+try {
+    $baselineProfile | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $baselineProfilePath -Encoding utf8NoBOM
+    & ./windows-build95/packaging/windows/package.ps1 -Build 'build-win95' -Runtime $runtime -Destination (Join-Path $packages 'build95')
+} finally {
+    [IO.File]::WriteAllBytes($baselineProfilePath, $originalProfile)
+}
+$checks.build95_package = 'success'
+
+Write-Host 'Qualify native SCM, ADC, ADCS, MariaDB and Windows WebAdmin profiles'
+Invoke-Checked (Join-Path $PSHOME 'pwsh.exe') @('-NoProfile', '-NonInteractive', '-File', "$PSScriptRoot/windows-native.ps1",
+    '-StagedPackages', $packages, '-QualifyLocalWebAdmin', '-QualifyStage4Maintenance', '-QualifyRemoteWebAdmin')
+$checks.windows_native = 'success'
+
+$package = Join-Path $evidence 'dc24h-windows-x64.zip'
+Copy-Item -LiteralPath (Join-Path $packages 'db-on.zip') -Destination $package
+[ordered]@{
+    schema = 1
+    source_sha = $SourceSha
+    run_id = $RunId
+    run_attempt = $RunAttempt
+    caption = $os.Caption
+    build = $os.BuildNumber
+    product_type = $os.ProductType
+    architecture = $architecture
+    build95_sha = $baselineSha
+    build95_fixture_guest_build = '17763'
+    package_sha256 = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
+    checks = $checks
+} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $evidence 'guest.json') -Encoding utf8NoBOM
+exit 0

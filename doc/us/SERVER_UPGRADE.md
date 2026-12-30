@@ -1,6 +1,6 @@
 # Offline upgrade — RC.2 Build 96
 
-[Windows Server 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
+[Windows Server 2019, 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
 
 **Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). The hub and WebAdmin each have a separate numeric migration version.
 

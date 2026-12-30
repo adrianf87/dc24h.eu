@@ -1,6 +1,6 @@
 # CI w GitHub Actions
 
-[Windows Server 2022 i 2025 x64 — instalacja i aktualizacja](WINDOWS.md)
+[Windows Server 2019, 2022 i 2025 x64 — instalacja i aktualizacja](WINDOWS.md)
 
 Testy ncdc z konfliktem interfejsów rezerwują porty na obu adresach loopback i zachowują drugi nasłuch do gotowości klienta. Wyłącznie kolizja EADDRINUSE przy przydziale wybiera nową parę w ograniczonej pętli; sam test nie jest ponawiany. `integration.ncdc_ports` sprawdza deterministyczne kolizje TCP/UDP i sprzątanie.
 
@@ -16,10 +16,10 @@ Jedna grupa współbieżności na workflow i ref ma `cancel-in-progress: false`.
 
 ## Windows Server 2022 i 2025 x64
 
-Workflow `Windows Server` uruchamia się po pushu do gałęzi Build 94 i dla PR
-do `main`. Na obu obrazach testuje natywny hub, MariaDB, aktualizację z Build 93
-z wycofaniem oraz Local WebAdmin, Stage IV i Remote WebAdmin. Usługi Windows
-używają Node.js 24 wybranego przez CI. [Workflow Windows](../../.github/workflows/windows.yml)
+Workflow `Windows Server` uruchamia się po pushu i dla PR do `main` lub gałęzi
+wydania Build 92–96. Na obu obrazach testuje natywny hub, MariaDB, aktualizację
+z Build 95 z wycofaniem oraz Local WebAdmin, Stage IV i Remote WebAdmin. Usługi
+Windows używają Node.js 24 wybranego przez CI. [Workflow Windows](../../.github/workflows/windows.yml)
 
 Ruleset `Main Branch Protection` wymaga obu kontroli GitHub Actions dla aktualnego commita PR.
 
@@ -28,6 +28,27 @@ Ruleset `Main Branch Protection` wymaga obu kontroli GitHub Actions dla aktualne
 
 GitHub wymaga udanego przebiegu danej kontroli w repozytorium z ostatnich siedmiu
 dni. [Wymagane kontrole w GitHub](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+
+## Windows Server 2019 — kwalifikacja QEMU/KVM
+
+Workflow `Windows Server 2019 qualification` instaluje gościa x64 z obrazu
+ewaluacyjnego Microsoft ze stałą sumą SHA-256. Używa runnera GitHub-hosted Ubuntu
+24.04 z KVM. Uruchamia się po pushu i dla PR do `main` lub gałęzi wydania Build
+92–96, a także ręcznie. Gość sprawdza kompilację Windows 17763 i SHA źródła.
+Uruchamia przenośne testy MSVC, kompilację WebAdminu, testy kontraktów i Chromium,
+natywny CTest oraz kompilację bez bazy. Uruchamia również wspólne testy
+instalatora Windows, ADC, ADCS, MariaDB, aktualizacji, wycofania, Local WebAdmin,
+Stage IV i Remote WebAdmin. Na potrzeby testu aktualizacji profil instalatora
+Build 95 jest rozszerzany w gościu o kompilację 17763.
+[Workflow](../../.github/workflows/windows-2019-qualification.yml) · [Obraz ewaluacyjny Microsoft](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2019)
+
+W rulesecie `Main Branch Protection` użyj nazwy kontroli
+`Windows Server 2019 QEMU/KVM — Full Qualification`. Kontrola sprawdza SHA źródła,
+ID przebiegu, numer próby, tożsamość hosta i gościa oraz sumy kontrolne obu raportów
+i wyników CTest. Publikuje `qualification.json` i `SHA256SUMS` w artefakcie
+`windows-2019-full-qualification-<run-id>-<attempt>`. Przetestowany ZIP jest dostępny
+w `dc24h-windows-2019-x64-<attempt>`. Aby odtworzyć komplet wyników, ponów wszystkie zadania
+workflow razem.
 
 ## Debian 11, 12 i 13 — kwalifikacja QEMU/KVM
 
