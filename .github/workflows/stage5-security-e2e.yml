@@ -138,18 +138,29 @@ jobs:
         run: |
           npx playwright test tests/public-stage4.spec.ts --reporter=list,junit \
             >"$STAGE5_RAW/browser.log" 2>&1
-      - name: Run disposable MariaDB, C++ authorization and SMTP fixtures
-        id: database
+      - name: Install disposable Stage IV services
+        id: database_install
         if: ${{ !cancelled() && steps.native_build.outcome == 'success' && steps.web_build.outcome == 'success' }}
         run: |
           node_prefix=$(dirname "$(dirname "$(command -v node)")")
           fixture_env=("PATH=$node_prefix/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/bin"
                        "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT")
           sudo -n env "${fixture_env[@]}" "$STAGE5_BUILD/dc24h-install-support" stage4-install --source "$PWD" "$node_prefix" "$STAGE5_BUILD" 7178 \
-            >"$STAGE5_RAW/database.log" 2>&1
-          sudo -n env "${fixture_env[@]}" "$STAGE5_BUILD/stage4_test_database" 7178 >>"$STAGE5_RAW/database.log" 2>&1
+            >"$STAGE5_RAW/database-install.log" 2>&1
+      - name: Qualify MariaDB provisioning and C++ authorization
+        id: database
+        if: ${{ !cancelled() && steps.database_install.outcome == 'success' }}
+        run: |
+          node_bin=$(dirname "$(command -v node)")
+          sudo -n env "PATH=$node_bin:/usr/local/sbin:/usr/sbin:/usr/bin:/bin" \
+            "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" \
+            "$STAGE5_BUILD/stage4_test_database" 7178 >"$STAGE5_RAW/database.log" 2>&1
+      - name: Qualify the isolated SMTP relay
+        id: smtp
+        if: ${{ !cancelled() && steps.database.outcome == 'success' }}
+        run: |
           ctest --test-dir "$STAGE5_BUILD" --no-tests=error --output-on-failure -R '^beta\.04\.stage4\.msmtp$' \
-            >>"$STAGE5_RAW/database.log" 2>&1
+            >"$STAGE5_RAW/smtp.log" 2>&1
       - name: Export redacted JUnit, log and SHA-256 manifest
         if: always()
         env:
@@ -160,7 +171,9 @@ jobs:
           ENDURANCE_OUTCOME: ${{ steps.endurance.outcome }}
           NODE_OUTCOME: ${{ steps.node.outcome }}
           BROWSER_OUTCOME: ${{ steps.browser.outcome }}
+          DATABASE_INSTALL_OUTCOME: ${{ steps.database_install.outcome }}
           DATABASE_OUTCOME: ${{ steps.database.outcome }}
+          SMTP_OUTCOME: ${{ steps.smtp.outcome }}
         run: |
           evidence_tool="$STAGE5_BUILD/stage5_qualification_evidence"
           if [[ ! -x "$evidence_tool" ]]; then
@@ -175,7 +188,9 @@ jobs:
             --junit "browser=$STAGE5_RAW/browser.xml" \
             --check "native-build=${NATIVE_BUILD_OUTCOME:-skipped}" --check "web-build=${WEB_BUILD_OUTCOME:-skipped}" \
             --check "native-run=${NATIVE_OUTCOME:-skipped}" --check "node-run=${NODE_OUTCOME:-skipped}" \
-            --check "browser-run=${BROWSER_OUTCOME:-skipped}" --check "database=${DATABASE_OUTCOME:-skipped}" \
+            --check "browser-run=${BROWSER_OUTCOME:-skipped}" \
+            --check "database-install=${DATABASE_INSTALL_OUTCOME:-skipped}" \
+            --check "database=${DATABASE_OUTCOME:-skipped}" --check "smtp=${SMTP_OUTCOME:-skipped}" \
             --check "ncdc-pin=${NCDC_OUTCOME:-skipped}" --check "endurance=${ENDURANCE_OUTCOME:-skipped}" || result=$?
           cd "$STAGE5_REPORT"
           sha256sum -- *.json *.xml *.log > SHA256SUMS

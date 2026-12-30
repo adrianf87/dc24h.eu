@@ -695,6 +695,7 @@ if(BUILD_TESTING)
 
     add_executable(dependency_audit_tests tests/dependency_audit_tests.cpp)
     target_link_libraries(dependency_audit_tests PRIVATE beta_test_support)
+    target_compile_definitions(dependency_audit_tests PRIVATE DC24H_ENABLE_DATABASE=$<BOOL:${DC24H_ENABLE_DATABASE}>)
     dc24h_beta_fixture(dependency_audit_tests)
     add_dependencies(dependency_audit_tests dc24h dc24h-owner dc24h-account-admin)
     add_test(NAME dependencies.audit COMMAND dependency_audit_tests
@@ -973,6 +974,7 @@ if(BUILD_TESTING)
 
     add_executable(shutdown_process_tests tests/shutdown_process_tests.cpp)
     target_link_libraries(shutdown_process_tests PRIVATE adc_process_test_peer api_test_support Threads::Threads)
+    target_compile_definitions(shutdown_process_tests PRIVATE DC24H_ENABLE_DATABASE=$<BOOL:${DC24H_ENABLE_DATABASE}>)
     dc24h_beta_fixture(shutdown_process_tests)
     add_dependencies(shutdown_process_tests dc24h core_startup_test_hub)
     set(shutdown_test_openssl "")

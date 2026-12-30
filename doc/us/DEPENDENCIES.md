@@ -17,8 +17,9 @@ The current CMake build requires MaxMindDB for native network location lookups. 
 - `libssl.so.3`
 - `libcrypto.so.3`
 - `libgcrypt.so.20`
-- `libmariadb.so.3`
 - `libmaxminddb.so.0` (Build 43)
+
+Builds with `DC24H_ENABLE_DATABASE=ON` also require `libmariadb.so.3`. In builds with MariaDB support disabled, the audit rejects that library.
 
 Each binary must also need exactly one utf8proc library: `libutf8proc.so.2` or `libutf8proc.so.3`. Ubuntu 22.04 provides `libutf8proc.so.2`. Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04 provide `libutf8proc.so.3`.
 

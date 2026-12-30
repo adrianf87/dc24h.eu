@@ -43,6 +43,7 @@ test("the local adapter measures source age with the server clock", () => {
   assert.deepEqual(projected.observation, { ...observation, source_age_ms: 18_000 });
   assert.deepEqual(parseSnapshot(projected), projected);
   assert.equal(parseSnapshot(snapshot, 30_000).observation, undefined);
+  assert.deepEqual(parseSnapshot(candidate, 11_900).observation, { ...observation, source_age_ms: 0 });
   assert.throws(() => parseSnapshot(candidate, 11_899));
   assert.throws(() => parseSnapshot({ ...snapshot, observation: { ...observation, source_age_ms: -1 } }));
   assert.throws(() => parseSnapshot({ ...snapshot, observation: { ...observation, source_age_ms: "1" } }));
@@ -297,9 +298,15 @@ test("C++ observation schema verifies bounded source age and degrades old v1 to 
   assert.deepEqual(parseRemoteSummary({ ...sample, observation: {
     schema: 1, observed_unix_ms: 1_799_200,
   } }, 1_800_000).observation, { schema: 1, source_age_ms: 800 });
+  assert.deepEqual(parseRemoteSummary({ ...sample, observation: {
+    schema: 1, observed_unix_ms: 1_800_100,
+  } }, 1_800_000).observation, { schema: 1, source_age_ms: 0 });
+  assert.deepEqual(parseRemoteSummary({ ...sample, observation: {
+    schema: 1, observed_unix_ms: 1_790_000,
+  } }, 1_800_000).observation, { schema: 1, source_age_ms: 10_000 });
   for (const invalid of [
     null, { schema: 2, observed_unix_ms: 1_799_200 },
-    { schema: 1, observed_unix_ms: 1_800_001 },
+    { schema: 1, observed_unix_ms: 1_800_101 },
     { schema: 1, observed_unix_ms: 1_789_999 },
     { schema: 1, observed_unix_ms: 1_799_200.5 },
     { schema: 1, observed_unix_ms: 1_799_200, secret: "do-not-echo" },

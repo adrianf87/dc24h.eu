@@ -294,7 +294,7 @@ void lifecycle() {
         state.listeners_ready = stage == 1 || stage == 3;
         state.accept_cooldown = stage == 2;
         state.accept_pauses = stage >= 2 ? 1 : 0;
-        state.observed_unix_ms = sample_time;
+        if (stage != 0) { state.observed_unix_ms = sample_time; }
         return state;
     };
     {
@@ -314,6 +314,9 @@ void lifecycle() {
             return read_reply(peer.get());
         };
         require(request("/api/v1/ready").find("{\"error\":\"not_ready\"}") != std::string::npos);
+        const auto starting = request("/api/v1/status");
+        require(starting.starts_with("HTTP/1.1 200 "));
+        require(starting.find("\"observation\":") == std::string::npos);
         readiness = 1;
         require(request("/api/v1/ready").starts_with("HTTP/1.1 200 "));
         readiness = 2;

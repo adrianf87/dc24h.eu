@@ -13,7 +13,7 @@ using namespace process_test;
 using Json = nlohmann::json;
 using Libraries = std::set<std::string>;
 
-const Libraries product{"libcrypto.so.3", "libgcrypt.so.20", "libmariadb.so.3", "libmaxminddb.so.0", "libssl.so.3"};
+const Libraries product{"libcrypto.so.3", "libgcrypt.so.20", "libmaxminddb.so.0", "libssl.so.3"};
 // Ubuntu 22.04 uses SONAME 2. Debian 12/13 and Ubuntu 24.04/26.04 use 3.
 const Libraries utf8proc{"libutf8proc.so.2", "libutf8proc.so.3"};
 const Libraries runtime{"libc.so.6", "libgcc_s.so.1", "libm.so.6", "libstdc++.so.6"};
@@ -43,9 +43,10 @@ Libraries needed_entries(const fs::path& binary, const std::string& readelf, boo
     return libraries;
 }
 
-bool check_libraries(std::string_view name, const Libraries& needed, const std::string& mode, std::ostream& errors,
-                     bool bullseye = false) {
+bool check_libraries(std::string_view name, const Libraries& needed, bool with_database,
+                     const std::string& mode, std::ostream& errors, bool bullseye = false) {
     auto required = product;
+    if (with_database) { required.insert("libmariadb.so.3"); }
     if (name == "dc24h") {
         required.insert("libcurl.so.4");
     }
@@ -126,10 +127,17 @@ void check_policy_regressions() {
                 fixture.erase(remove);
                 fixture.insert(add);
                 std::ostringstream errors;
-                require(check_libraries(name, fixture, mode, errors, bullseye) == expected,
+                require(check_libraries(name, fixture, true, mode, errors, bullseye) == expected,
                         "Dependency policy regression for " + std::string(name) + ": " + std::string(label));
             };
             check("required libraries", true);
+            check("missing MariaDB", false, "", {}, "libmariadb.so.3");
+            auto without_database = normal;
+            without_database.erase("libmariadb.so.3");
+            std::ostringstream errors;
+            require(check_libraries(name, without_database, false, "", errors) &&
+                    !check_libraries(name, normal, false, "", errors),
+                    "MariaDB-free dependency policy regression for " + std::string(name));
             check("missing MaxMindDB", false, "", {}, "libmaxminddb.so.0");
             check("wrong MaxMindDB SONAME", false, "", {"libmaxminddb.so.1"}, "libmaxminddb.so.0");
             check("extra MaxMindDB SONAME", false, "", {"libmaxminddb.so.1"});
@@ -221,7 +229,7 @@ int main(int argc, char** argv) {
             const process_test::fs::path binary = argv[index];
             process_test::require(process_test::fs::is_regular_file(binary), "Missing audited binary: " + binary.filename().string());
             valid = check_libraries(binary.filename().string(), needed_entries(binary, argv[4], bullseye),
-                                    mode, std::cerr, bullseye) && valid;
+                                    DC24H_ENABLE_DATABASE, mode, std::cerr, bullseye) && valid;
             if (bullseye && !mode.empty()) {
                 check_clang_sanitizer(binary, argv[4], mode);
             }

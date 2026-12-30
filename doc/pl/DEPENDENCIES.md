@@ -15,8 +15,9 @@ Bieżąca konfiguracja CMake wymaga MaxMindDB do natywnego odczytu lokalizacji s
 - `libssl.so.3`
 - `libcrypto.so.3`
 - `libgcrypt.so.20`
-- `libmariadb.so.3`
 - `libmaxminddb.so.0` (Build 43)
+
+Buildy z `DC24H_ENABLE_DATABASE=ON` wymagają także `libmariadb.so.3`. W wariancie bez MariaDB obecność tej biblioteki kończy audyt błędem.
 
 Każdy plik musi też potrzebować dokładnie jednej biblioteki utf8proc: `libutf8proc.so.2` albo `libutf8proc.so.3`. Ubuntu 22.04 dostarcza `libutf8proc.so.2`. Debian 12, Debian 13, Ubuntu 24.04 i Ubuntu 26.04 dostarczają `libutf8proc.so.3`.
 

@@ -76,10 +76,10 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
   } | null>(null);
   const previousUptime = useRef(0n);
 
-  const snapshotAge = useCallback(() => {
+  const snapshotAge = useCallback((time = Date.now(), monotonic = performance.now()) => {
     const previous = lastObservation.current;
     return previous
-      ? previous.sourceAge + Math.max(Date.now() - previous.time, performance.now() - previous.monotonic)
+      ? previous.sourceAge + Math.max(time - previous.time, monotonic - previous.monotonic)
       : 0;
   }, []);
 
@@ -119,14 +119,15 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
       const sourceTime = value.observation?.observed_unix_ms;
       const repeated = previous && !restarted && sourceTime !== undefined && sourceTime === previous.sourceTime;
       const sourceAge = Math.max(value.observation?.source_age_ms ?? 0,
-        repeated ? previous.sourceAge + monotonic - previous.monotonic : 0);
+        repeated ? snapshotAge(time, monotonic) : 0);
       previousUptime.current = uptime;
       lastObservation.current = { time, monotonic, sourceAge, sourceTime };
       setSnapshot(value);
       setLastRead("live");
       setChecked(time);
       setStale(sourceAge >= MAX_SAMPLE_AGE);
-      if (repeated || sourceAge >= MAX_SAMPLE_AGE) return;
+      const hasCounters = sourceTime !== undefined || value.server.core_running;
+      if (!hasCounters || repeated || sourceAge >= MAX_SAMPLE_AGE) return;
       setSearchSamples(previous => observeSearch(previous, value, monotonic));
       setTransferSamples(previous => observeTransfers(previous, value, monotonic));
       setSamples(previous => [
@@ -143,7 +144,7 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
         setCompletedChecks(previous => previous + 1);
       }
     }
-  }, [enabled, readStatus]);
+  }, [enabled, readStatus, snapshotAge]);
 
   const refreshAfterServiceChange = useCallback(async () => {
     const previous = active.current;

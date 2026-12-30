@@ -733,6 +733,17 @@ test("successful polls cannot keep a frozen hub sample fresh", async ({ page }) 
   await page.getByRole("button", { name: "Refresh now" }).click();
   await expect(badge).toHaveText("API connected");
   await expect(points).toHaveCount(2);
+
+  // The wall clock can advance while a suspended browser's timers are paused.
+  await page.clock.setSystemTime(time.getTime() + 25_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(badge).toHaveText("Snapshot is stale");
+  const refresh = page.getByRole("button", { name: "Refresh now" });
+  await refresh.click();
+  await expect.poll(() => queries).toBe(4);
+  await expect(refresh).toBeEnabled();
+  await expect(badge).toHaveText("Snapshot is stale");
+  await expect(points).toHaveCount(2);
 });
 
 test("polling waits five seconds, preserves a pending read across toggles and recovers after timeout", async ({ page }) => {
@@ -820,16 +831,22 @@ test("connection history preserves real time gaps, localizes counts and resets a
   await page.clock.install({ time: new Date("2026-12-12T12:00:00Z") });
   await page.clock.pauseAt(new Date("2026-12-12T12:00:01Z"));
   let uptime = 90_061;
-  let active = 1;
+  let running = false;
+  let active = 0;
   await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
-    ...data, server: { ...data.server, uptime_seconds: uptime },
-    network: { ...data.network, active_connections: active, peak_connections: 40 },
+    ...data, server: { ...data.server, uptime_seconds: running ? uptime : 0, core_running: running },
+    network: { ...data.network, active_connections: active, peak_connections: running ? 40 : 0 },
   } }));
   await page.goto("/");
   await expect(page.locator(".connection-status .badge")).toHaveText("API connected");
+  const plot = page.getByTestId("connection-plot");
+  await expect(plot.getByText("No observations yet", { exact: true })).toBeVisible();
+  running = true;
+  active = 1;
+  await page.getByRole("button", { name: "Refresh now" }).click();
+  await expect(plot.locator(":scope > svg > circle")).toHaveCount(1);
   await page.getByRole("switch").click();
   await page.getByRole("combobox").selectOption("pl");
-  const plot = page.getByTestId("connection-plot");
   const card = page.locator(".activity-card");
   await expect(card).toContainText("1 odczyt");
   await expect(page.locator(".details-card")).toContainText(/1 dzień\s+1 godz\./u);

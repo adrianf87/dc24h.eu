@@ -326,7 +326,7 @@ Counters are independently sampled atomics, not one transactional snapshot. `cor
 
 Missing/incorrect authentication gives 401 and `WWW-Authenticate: Bearer realm="dc24h-admin"` before route/method lookup. Error bodies are fixed JSON such as `{"error":"unauthorized"}`, `not_found`, `method_not_allowed`, `bad_request` and `headers_too_large`; no input or exception text is echoed. The token's length/format is not secret, and no remote brute-force resistance is claimed for processes already running as the service UID.
 
-On Linux and Windows, `observation.observed_unix_ms` records when the hub reactor last sampled its counters. The local adapter reports the sample age from the hub host clock. Local WebAdmin marks samples at least 15 seconds old as historical. Remote WebAdmin applies its own source-age limit.
+On Linux and Windows, `observation.observed_unix_ms` records when the hub reactor last sampled its counters. The `observation` field appears after the first reactor sample. The local and remote WebAdmin adapters compute sample age from the hub host clock and treat a sample up to 100 ms ahead as having an age of 0 ms. Local WebAdmin marks samples at least 15 seconds old as historical. Remote WebAdmin accepts samples up to 10 seconds old.
 
 ## HTTP subset and resource limits
 

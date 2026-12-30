@@ -109,9 +109,11 @@ std::string monitoring_json(const Snapshot& value) {
 
 std::string status_json(const Snapshot& value, const ApiCounters* api) {
     // Keep the reactor's observation even when the API worker responds later.
-    const auto observed_unix_ms = value.observed_unix_ms ? *value.observed_unix_ms :
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count();
+    std::string json{"{\"api_version\":\"v1\""};
+    if (value.observed_unix_ms) {
+        json += ",\"observation\":{\"schema\":1,\"observed_unix_ms\":" +
+            std::to_string(*value.observed_unix_ms) + '}';
+    }
     std::string database_json = std::string("{\"enabled\":") + (value.database_enabled ? "true" : "false");
     if (value.database_observation) {
         const auto& database = *value.database_observation;
@@ -145,8 +147,7 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
         ",\"degraded\":"+(ban.degraded?"true":"false")+",\"reads\":\""+std::to_string(ban.reads)+
         "\",\"failures\":\""+std::to_string(ban.failures)+"\",\"applied\":\""+std::to_string(ban.applied)+
         "\",\"sessions_closed\":\""+std::to_string(ban.sessions_closed)+"\",\"last_success_at\":"+std::to_string(ban.last_success_at)+"}";
-    return "{\"api_version\":\"v1\",\"observation\":{\"schema\":1,\"observed_unix_ms\":" +
-        std::to_string(observed_unix_ms) + "},\"server\":{\"product_id\":\"dc24h\",\"name\":\"dc24h.eu\",\"version\":\"" +
+    return json + ",\"server\":{\"product_id\":\"dc24h\",\"name\":\"dc24h.eu\",\"version\":\"" +
         std::string(dc24h::version) + "\"" +
         (value.hub_name.empty() ? std::string{} : ",\"hub_name\":" + json_text(value.hub_name) +
             ",\"hub_name_editable\":" + (value.hub_name_editable ? "true" : "false") +

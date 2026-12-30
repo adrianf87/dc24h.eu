@@ -26,7 +26,7 @@ export function HubUsers({ snapshot, t, enabled, completedChecks, canOpenBans }:
     let alive = true;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
-    let expiry: ReturnType<typeof setTimeout> | undefined;
+    let cleanupExpiry: (() => void) | undefined;
     void (async () => {
       try {
         const response = await fetch("./admin-api/v1/users", { signal: controller.signal, cache: "no-store", credentials: "same-origin", redirect: "error" });
@@ -37,8 +37,29 @@ export function HubUsers({ snapshot, t, enabled, completedChecks, canOpenBans }:
         const directory = parseHubUsers(await readBoundedJson(response, MAX_USERS_RESPONSE_BYTES));
         if (!alive) return;
         controller.signal.throwIfAborted();
+        const received = Date.now();
+        const monotonic = performance.now();
+        let expiry: ReturnType<typeof setTimeout> | undefined;
+        const checkExpiry = () => {
+          clearTimeout(expiry);
+          const age = Math.max(Date.now() - received, performance.now() - monotonic);
+          const remaining = MAX_SAMPLE_AGE - age;
+          if (remaining > 0) {
+            expiry = setTimeout(checkExpiry, remaining);
+            return;
+          }
+          cleanupExpiry?.();
+          setResult({ check: completedChecks, state: "expired" });
+        };
+        document.addEventListener("visibilitychange", checkExpiry);
+        window.addEventListener("pageshow", checkExpiry);
+        cleanupExpiry = () => {
+          clearTimeout(expiry);
+          document.removeEventListener("visibilitychange", checkExpiry);
+          window.removeEventListener("pageshow", checkExpiry);
+        };
         setResult({ check: completedChecks, state: "ready", directory });
-        expiry = setTimeout(() => setResult({ check: completedChecks, state: "expired" }), MAX_SAMPLE_AGE);
+        checkExpiry();
       } catch {
         if (alive) setResult({ check: completedChecks, state: "unavailable" });
       } finally {
@@ -49,7 +70,7 @@ export function HubUsers({ snapshot, t, enabled, completedChecks, canOpenBans }:
       alive = false;
       controller.abort();
       clearTimeout(timer);
-      clearTimeout(expiry);
+      cleanupExpiry?.();
     };
   }, [enabled, completedChecks]);
 

@@ -177,9 +177,8 @@ export function parseRemoteSummary(value: unknown, receiptUnixMs = Date.now()): 
   };
   if (network.security_rejected !== undefined)
     result.network.security_rejected = counter(network.security_rejected);
-  // Old v1 servers predate source observations. Retain their metrics, but do
-  // not invent source freshness. A malformed observation is not an old API:
-  // it is evidence of a broken/forged status response and must be refused.
+  // Source freshness is unknown until the reactor provides a sample. Earlier
+  // v1 servers can also omit it. Reject a malformed sample when present.
   if (root.observation !== undefined) {
     const observed = record(root.observation);
     if (Object.keys(observed).sort().join(",") !== "observed_unix_ms,schema" ||
@@ -187,9 +186,10 @@ export function parseRemoteSummary(value: unknown, receiptUnixMs = Date.now()): 
         receiptUnixMs < 0 || !Number.isSafeInteger(observed.observed_unix_ms) ||
         (observed.observed_unix_ms as number) < 0) throw new Error("Invalid C++ observation");
     const age = receiptUnixMs - (observed.observed_unix_ms as number);
-    if (!Number.isSafeInteger(age) || age < 0 || age > 10_000)
+    // Both processes run on the hub host, where their clock resolutions can differ.
+    if (!Number.isSafeInteger(age) || age < -LOCAL_CLOCK_TOLERANCE_MS || age > 10_000)
       throw new Error("C++ observation outside bounded source age");
-    result.observation = { schema: 1, source_age_ms: age };
+    result.observation = { schema: 1, source_age_ms: Math.max(0, age) };
   }
   if (root.search !== undefined) {
     const statistics = record(record(root.search).statistics);
