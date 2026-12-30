@@ -122,11 +122,13 @@ void live_allocation_isolation(){
         }
     }
     require(source_fault&&target_fault&&success,"Status fault sweep missed preparation/queue/success phases");
-    // Validation during completed output is a recipient-local fault as well.
+    // NFC validation of non-ASCII text can allocate even after a write.
     LoginHub hub;const auto a=join(hub,1),b=join(hub,2);(void)join(hub,3);(void)drain(hub,1);(void)drain(hub,2);
-    hub.receive(1,parse("DSTA "+a+" "+b+" 142 "+std::string(128,'P')+" TOTransferPrivate"));
-    const auto size=hub.output(2).size();fail_after=0;(void)hub.consume(2,size);fail_after=-1;
-    require(hub.must_close(2)&&hub.ready(1)&&hub.ready(3),"Output validation fault escaped recipient isolation");
+    hub.receive(1,parse("DSTA "+a+" "+b+" 142 Żółw TOTransferPrivate"));
+    const auto size=hub.output_for_write(2).size();
+    require(size!=0,"STA not ready for write completion");
+    const auto before=faults;fail_after=0;(void)hub.consume(2,size);fail_after=-1;
+    require(faults==before+1&&hub.must_close(2)&&hub.ready(1)&&hub.ready(3),"Output validation fault escaped recipient isolation");
     hub.receive(1,parse("DSTA "+a+" "+a+" 100 "+std::string(128,'P')));hub.consume(1,1);
     const auto pinned=hub.output(1);const auto* address=pinned.data();
     fail_after=0;hub.close(1,CloseReason::idle_timeout);fail_after=-1;
@@ -154,13 +156,14 @@ void live_allocation_isolation(){
 void preflight_allocation_isolation(){
     LoginHub hub;
     const auto source=join(hub,1),target=join(hub,2);
-    hub.receive(1,parse("DSTA "+source+" "+target+" 142 "+std::string(128,'P')));
+    hub.receive(1,parse("DSTA "+source+" "+target+" 142 Żółw"));
     const auto queued=hub.output(2);
     require(!queued.empty(),"STA not queued for preflight");
+    const auto before=faults;
     fail_after=0;
     const auto write_buffer=hub.output_for_write(2);
     fail_after=-1;
-    require(write_buffer.empty() && hub.must_close(2) && hub.ready(1) && hub.output(2)==queued,
+    require(faults==before+1 && write_buffer.empty() && hub.must_close(2) && hub.ready(1) && hub.output(2)==queued,
         "Failed preflight exposed bytes or affected the sender");
 }
 void queue_refusal_isolation(){
