@@ -5,8 +5,9 @@ using namespace tcp_detail;
 
 ClientDeadlines TcpServer::Reactor::client_deadlines(const users::Session& session, const Connection& connection) {
     ClientDeadlines times;
+    times.terminal = security::terminal_deadline(session.timeline().closing, connection.tcp_eof,
+                                                server.options_.security.close_timeout);
     if (session.closing()) {
-        times.terminal = *session.timeline().closing + server.options_.security.close_timeout;
         if (connection.tls_close_sent_at && drain_deadline) {
             const auto grace_start = std::max(*connection.tls_close_sent_at, *drain_deadline - drain_budget);
             times.terminal = std::min(times.terminal, grace_start + shutdown_alert_grace);
@@ -14,7 +15,6 @@ ClientDeadlines TcpServer::Reactor::client_deadlines(const users::Session& sessi
         return times;
     }
     const auto accepted = session.timeline().accepted;
-    if (connection.tcp_eof) { times.terminal = *connection.tcp_eof + server.options_.security.close_timeout; }
     if (connection.tls && !connection.tls_ready) { times.handshake = accepted + server.options_.security.tls_handshake_timeout; }
     times.partial = connection.frame_deadline.next();
     if (!session.was_ready()) { times.login = accepted + server.options_.security.login_timeout; }

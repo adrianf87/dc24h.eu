@@ -95,6 +95,14 @@ void identity_windows() {
     require(deferred.identity_check("4:B",start+119s),"Charged IP window did not expire");
     deferred.release("4:A");deferred.release("4:B");
 }
+void terminal_close_deadline() {
+    const Clock::time_point start{};
+    require(terminal_deadline({}, {}, 2s) == Clock::time_point::max(), "Open connection has a close deadline");
+    require(terminal_deadline({}, start, 2s) == start + 2s, "TCP half-close did not start a deadline");
+    require(terminal_deadline(start, {}, 2s) == start + 2s, "Protocol close did not start a deadline");
+    require(terminal_deadline(start + 1s, start, 2s) == start + 2s, "Protocol close extended the TCP half-close deadline");
+    require(terminal_deadline(start, start + 1s, 2s) == start + 2s, "TCP half-close extended the protocol close deadline");
+}
 void windows_completion_deadlines() {
     using dc24h::windows::Deadline;
     const Limits limits;
@@ -135,6 +143,6 @@ void windows_completion_deadlines() {
 }
 }
 int main() {
-    try { budgets();pending();tls_handshakes();identity_windows();windows_completion_deadlines();std::cout<<"PASS: negotiation budgets, TLS reservations, completion deadlines and shared identity windows\n"; }
+    try { budgets();pending();tls_handshakes();identity_windows();terminal_close_deadline();windows_completion_deadlines();std::cout<<"PASS: negotiation budgets, TLS reservations, completion deadlines and shared identity windows\n"; }
     catch (const std::exception& error) { std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

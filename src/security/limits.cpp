@@ -64,6 +64,12 @@ void validate(const Limits& limits) {
     }
 }
 
+Clock::time_point terminal_deadline(std::optional<Clock::time_point> closing,
+                                   std::optional<Clock::time_point> tcp_eof, std::chrono::seconds timeout) noexcept {
+    const auto unset = Clock::time_point::max();
+    return after(std::min(closing.value_or(unset), tcp_eof.value_or(unset)), timeout);
+}
+
 TokenBucket::TokenBucket(RateLimit limits, std::chrono::seconds period) noexcept
     : rate_(limits.rate), scale_(static_cast<std::uint64_t>(std::chrono::nanoseconds(period).count())),
       capacity_(limits.burst * scale_), credit_(capacity_) {}

@@ -23,7 +23,11 @@ void LoginHub::update_hub_profile(const hub::Profile& profile) {
     if (!changed_info && !changed_topic) { return; }
     for (const auto& [id, peer] : peers_) {
         (void)id;
-        if (!public_member(peer->lifecycle)) { continue; }
+        if (!public_member(peer->lifecycle)) {
+            // A negotiating peer may already have received the early ADPING information.
+            if (changed_info) { peer->hub_info_sent = false; }
+            continue;
+        }
         try {
             if (info && !enqueue(*peer, *info, Completion::observe, OutputPolicy::presence)) { continue; }
             if (changed_topic) { (void)enqueue_shared(*peer, announcement); }

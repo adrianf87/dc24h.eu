@@ -36,16 +36,15 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
     };
     try { receive_impl(id, message, chat_now, to_bot, attempts); }
     catch (const std::bad_alloc&) {
-        if (message.kind != Command::sup && message.kind != Command::inf &&
-            message.kind != Command::sta && message.kind != Command::qui &&
-            message.kind != Command::msg && !search_message && !connection_request) { throw; }
-        // Include negotiation, validation and terminal diagnostics in source fault isolation.
+        // Even a response to an unsupported command can require an allocation.
         if (message.kind == Command::msg) { attempts.chat.outcome(chat::Event::internal_error); }
         if (search_message) { attempts.search.outcome(search::Outcome::error); }
         attempts.transfer.outcome(transfers::Outcome::error);
         attempts.outcome = "error";
         if (found != peers_.end()) {
-            check_model(sessions_.force_close(found->second->lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
+            auto& peer = *found->second;
+            peer.authentication.cancel();
+            check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
         }
     }
 
@@ -162,17 +161,8 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
         } else { outcome = "unchanged"; }
         return;
     }
-    ClientSessionResult observation;
     InfFieldFailure failure;
-    try { observation=peer.session.observe(Direction::from_client,message,&failure); }
-    catch (const std::bad_alloc&) {
-        if (message.kind==Command::ctm || message.kind==Command::rcm) {
-            transfer_attempt.outcome(transfers::Outcome::error);
-            check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));return;
-        }
-        throw;
-    }
-    if (const auto error = observation) {
+    if (const auto error = peer.session.observe(Direction::from_client, message, &failure)) {
         const auto* state_error = std::get_if<StateError>(&*error);
         if (before == ConnectionState::normal && state_error && *state_error == StateError::unsupported_command) {
             outcome = "unsupported";

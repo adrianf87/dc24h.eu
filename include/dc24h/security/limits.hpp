@@ -73,6 +73,11 @@ struct Limits {
 // global limits such as Network::max_connections.
 void validate(const Limits& limits);
 
+// The first close signal starts the deadline, whether it came from the peer's
+// TCP FIN or from the hub. The deadline is unarmed until either signal occurs.
+[[nodiscard]] Clock::time_point terminal_deadline(std::optional<Clock::time_point> closing,
+    std::optional<Clock::time_point> tcp_eof, std::chrono::seconds timeout) noexcept;
+
 // Fixed-point token credit. The period is one second or one minute, and the
 // caller supplies validated positive settings.
 class TokenBucket final {

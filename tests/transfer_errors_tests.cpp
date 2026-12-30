@@ -166,6 +166,22 @@ void preflight_allocation_isolation(){
     require(faults==before+1 && write_buffer.empty() && hub.must_close(2) && hub.ready(1) && hub.output(2)==queued,
         "Failed preflight exposed bytes or affected the sender");
 }
+void unsupported_command_allocation_isolation() {
+    LoginHub hub;
+    (void)join(hub, 1);
+    (void)join(hub, 2);
+    (void)drain(hub, 1);
+    const auto extension = parse("HXYZ");
+    hub.receive(2, extension);
+    require(hub.ready(2) && drain(hub, 2).starts_with("ISTA 125 "), "Unsupported extension lost its recoverable status");
+
+    const auto before = faults;
+    fail_after = 0;
+    hub.receive(1, extension);
+    fail_after = -1;
+    require(faults == before + 1 && hub.must_close(1) && hub.ready(2),
+        "Diagnostic allocation failure escaped source isolation");
+}
 void queue_refusal_isolation(){
     LoginLimits limits;limits.output_per_client=2048;limits.output_total=8192;
     LoginHub hub(limits);const auto a=join(hub,1),b=join(hub,2);(void)join(hub,3);(void)drain(hub,1);(void)drain(hub,2);
@@ -178,4 +194,4 @@ void queue_refusal_isolation(){
     for(unsigned n=1;n<=3;++n){hub.disconnect(n,false);}require(hub.queued_bytes()==0,"Queue refusal leaked charges");
 }
 }
-int main(){try{error_policy();audiences_and_ownership();stale_and_reentrant();live_allocation_isolation();preflight_allocation_isolation();queue_refusal_isolation();std::cout<<"Transfer error handling checks passed\n";}catch(const std::exception& e){fail_after=-1;std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{error_policy();audiences_and_ownership();stale_and_reentrant();live_allocation_isolation();preflight_allocation_isolation();unsupported_command_allocation_isolation();queue_refusal_isolation();std::cout<<"Transfer error handling checks passed\n";}catch(const std::exception& e){fail_after=-1;std::cerr<<e.what()<<'\n';return 1;}}

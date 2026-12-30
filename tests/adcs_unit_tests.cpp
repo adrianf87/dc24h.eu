@@ -11,6 +11,7 @@
 #include <memory>
 
 #include <cstdlib>
+#include <ctime>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -82,6 +83,7 @@ int main(int argc, char** argv) {
         std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> client_context(SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
         require(client_context != nullptr, "client TLS context failed");
         SSL_CTX_set_verify(client_context.get(), SSL_VERIFY_PEER, nullptr);
+        X509_VERIFY_PARAM_set_time(SSL_CTX_get0_param(client_context.get()), std::time(nullptr) - 60);
         require(SSL_CTX_load_verify_locations(client_context.get(), cert.c_str(), nullptr) == 1,
                 "could not load the test certificate");
         std::unique_ptr<SSL, decltype(&SSL_free)> client(SSL_new(client_context.get()), SSL_free);

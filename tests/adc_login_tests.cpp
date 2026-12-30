@@ -593,6 +593,33 @@ void command_bot_roster() {
             "Aggregate queue pressure left an online client with a stale bot nickname");
 }
 
+void pending_login_uses_current_hub_profile() {
+    LoginLimits limits;
+    dc24h::hublist::Settings listing;
+    listing.enabled = true;
+    limits.hublist = std::make_shared<const dc24h::hublist::Settings>(listing);
+    limits.hub_profile.name = "OriginalHub";
+    limits.welcome_text.reset();
+    LoginHub hub(limits);
+
+    hub.connect(1, "127.0.0.1");
+    hub.receive(1, parse("HSUP ADBASE ADTIGR ADPING"));
+    const auto intro = drain(hub, 1);
+    require(intro.size() == 3 && intro[0] == "ISUP ADBASE ADTIGR ADPING\n" &&
+            intro[1].starts_with("ISID ") && intro[2].starts_with("IINF CT32 NIOriginalHub "),
+            "Expected early hub information for ADPING");
+    const auto sid = intro[1].substr(5, 4);
+
+    auto profile = limits.hub_profile;
+    profile.name = "RenamedHub";
+    profile.description = "Updated";
+    hub.update_hub_profile(profile);
+    hub.receive(1, identity(sid, 1, "Guest"));
+    const auto welcome = drain(hub, 1);
+    require(hub.ready(1) && welcome.size() == 2 && welcome[0] == "IINF CT32 NIRenamedHub DEUpdated\n" &&
+            welcome[1].starts_with("BINF " + sid + ' '), "Guest kept stale hub information after login");
+}
+
 void localized_greeting_boundary() {
     LoginLimits limits;
     limits.hub_profile.name = "Café";
@@ -652,6 +679,7 @@ int main() {
         updated_roster_limits(); nickname_update_policy();
         snapshot_roster(); nickname_reuse_during_welcome(); late_nickname_reuse_during_welcome(); closing_member(); global_output_pressure();
         presence_reclaims_multiple_backlogs(); localized_greeting_boundary(); command_bot_roster(); inf_diagnostics();
+        pending_login_uses_current_hub_profile();
         std::cout << "PASS: streamed guest login, queue bounds, registry and INF diagnostics\n";
     }
     catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }

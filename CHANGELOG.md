@@ -13,6 +13,9 @@
 - Report effective user and session capacity in the API and WebAdmin. Restore configured user limits from WebAdmin or the hub command.
 - Report connection, session, global user and role capacity denials along with time spent at or above the session and user occupancy thresholds. Show when the running hub has applied a saved limit.
 - Preview the effects of user limit edits in WebAdmin and detect edits based on a stale override. Report welcome queue denials and expose the per-connection output budget as a startup setting.
+- Keep ADC command-handling allocation failures local to the affected session, including failures while preparing status replies.
+- Preserve the original close deadline when the hub starts closing a TCP connection after the peer sends FIN.
+- Send the current hub name and description at login if the profile changed after the client's early ADPING reply.
 - Add Build 96 upgrade metadata for Linux and Windows. The Linux installer supports upgrades from Build 94 and Build 95. The Windows package supports Build 95 with matching migration levels. Build 96 uses hub schema 15 and WebAdmin schema 11.
 
 ## dc24h.eu RC.2 Build 95
