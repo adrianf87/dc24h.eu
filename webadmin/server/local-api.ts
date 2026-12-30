@@ -276,7 +276,7 @@ export function middleware(source: Credentials | WindowsBridge | null, administr
       }
       if (!finish()) return;
       try {
-        if (path === "/admin-api/v1/status") reply(res, 200, parseSnapshot(data));
+        if (path === "/admin-api/v1/status") reply(res, 200, parseSnapshot(data, Date.now()));
         else if (path === "/admin-api/v1/users") {
           const { schema, truncated, users } = parseHubUsers(data);
           reply(res, 200, { schema, truncated, users });

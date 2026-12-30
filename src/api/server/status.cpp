@@ -112,6 +112,14 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
     const auto observed_unix_ms = value.observed_unix_ms ? *value.observed_unix_ms :
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
+    std::string database_json = std::string("{\"enabled\":") + (value.database_enabled ? "true" : "false");
+    if (value.database_observation) {
+        const auto& database = *value.database_observation;
+        database_json += database.reachable ? ",\"reachable\":true" : ",\"reachable\":false";
+        database_json += ",\"checked_unix_ms\":" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+            database.checked_at.time_since_epoch()).count());
+    }
+    database_json += '}';
     std::string chat_json{"{"};
     // Names are a fixed allowlist; values contain aggregate counters only.
     for (std::size_t i = 0; i < chat::statistic_names.size(); ++i) {
@@ -167,10 +175,8 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
         ",\"connection_capacity_available\":" + (value.connection_capacity_available ? "true" : "false") +
         ",\"accept_pauses\":" + std::to_string(value.accept_pauses) + "},\"users\":{\"online\":" +
         std::to_string(value.online_users) + ",\"peak_online\":" + std::to_string(value.peak_online_users) +
-        ",\"successful_logins\":" + std::to_string(value.successful_logins) + "},\"chat\":" + chat_json + ",\"kick\":"+kick_json+",\"mute\":"+mute_json+(ban.enabled?",\"ban_refresh\":"+ban_json:std::string{})+",\"search\":" + search_json(value) + ",\"transfers\":" + transfers_json(value.transfers, value.transfer_settings) + ",\"database\":{\"enabled\":" +
-        (value.database_enabled ? "true" : "false") +
-        (value.database_reachable ? std::string(",\"reachable\":") + (*value.database_reachable ? "true" : "false") : "") +
-        "},\"dashboard\":" + dashboard_json(value) +
+        ",\"successful_logins\":" + std::to_string(value.successful_logins) + "},\"chat\":" + chat_json + ",\"kick\":"+kick_json+",\"mute\":"+mute_json+(ban.enabled?",\"ban_refresh\":"+ban_json:std::string{})+",\"search\":" + search_json(value) + ",\"transfers\":" + transfers_json(value.transfers, value.transfer_settings) + ",\"database\":" +
+        database_json + ",\"dashboard\":" + dashboard_json(value) +
         (value.configuration ? ",\"configuration\":" + configuration_json(*value.configuration) : "") +
         ",\"monitoring\":" + monitoring_json(value) +
         (value.user_capacity_status ? ",\"user_capacity\":" + user_capacity_status_json(*value.user_capacity_status) : std::string{}) +

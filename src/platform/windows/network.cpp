@@ -243,7 +243,7 @@ class Reactor {
     users::SessionIds session_ids;
     Totals counts;
     bans::RefreshStatistics ban_refresh;
-    bool database_reachable{true};
+    std::optional<api::DatabaseObservation> database_observation;
     bool draining{};
     bool accept_rate_paused{};
     std::optional<Clock::time_point> shutdown_started;
@@ -440,7 +440,7 @@ private:
     void apply_policy_updates(PolicyUpdates& changes) {
         const auto snapshot = changes.apply(hub);
         ban_refresh = snapshot.bans;
-        database_reachable = snapshot.database_reachable;
+        database_observation = snapshot.database_observation;
     }
 #endif
 
@@ -1099,7 +1099,7 @@ private:
         view.transport_security.tracked_ipv6_48 = limiter.tracked_ipv6_48();
         view.database_enabled = settings.database.enabled;
         view.ban_refresh = ban_refresh;
-        if (settings.database.enabled) { view.database_reachable = database_reachable; }
+        view.database_observation = database_observation;
         view.configuration = settings.configuration;
         view.hub_name = profile.name;
         view.hub_name_editable = !settings.live_token.empty() && settings.editable_profile && settings.editable_profile->editable();

@@ -27,6 +27,7 @@ struct Settings {
     bool implicit_listener{true};
     std::filesystem::path maxmind_directory;
     database::Options database;
+    std::optional<std::chrono::system_clock::time_point> database_checked_at;
     adc::LoginLimits login;
     std::shared_ptr<const configuration::Settings> protocol_configuration;
     std::shared_ptr<configuration::HubProfile> editable_profile;

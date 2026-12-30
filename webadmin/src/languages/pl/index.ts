@@ -783,6 +783,7 @@ export const pl = {
   dbReachable: "Hub połączył się z MariaDB przy ostatnim sprawdzeniu.",
   dbUnreachable: "Hub nie połączył się z MariaDB przy ostatnim sprawdzeniu.",
   dbNoObservation: "Hub nie podał wyniku sprawdzenia dostępności MariaDB.",
+  dbCheckedAt: "Ostatnie sprawdzenie MariaDB",
   dbTitle: "Połączenie MariaDB",
   dbLabel: "Ustawienie startowe",
   openMenu: "Otwórz nawigację",

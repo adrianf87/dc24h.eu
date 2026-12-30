@@ -782,6 +782,12 @@ export default function App({ mode }: { mode: WebAdminMode }) {
                 snapshot.database.reachable === undefined ? t.dbNoObservation :
                   snapshot.database.reachable ? t.dbReachable : t.dbUnreachable
               }</p>}
+              {snapshot?.database.checked_unix_ms !== undefined && <p>
+                {t.dbCheckedAt}{" "}
+                <time dateTime={new Date(snapshot.database.checked_unix_ms).toISOString()}>
+                  {new Date(snapshot.database.checked_unix_ms).toLocaleString(locale)}
+                </time>
+              </p>}
               <span className="database-footnote">
                 <Clock3 size={14} />
                 {t.dbLabel}

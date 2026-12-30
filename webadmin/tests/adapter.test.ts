@@ -104,6 +104,19 @@ test("adapter reads status, health and users and always supplies its own credent
   ));
 });
 
+test("adapter reports the age of an old reactor sample even when the API answers", async t => {
+  const observed_unix_ms = Date.now() - 20_000;
+  const { get } = await fixture(t, (_req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ ...snapshot, observation: { schema: 1, observed_unix_ms } }));
+  });
+  const response = await get();
+  assert.equal(response.status, 200);
+  assert.equal(response.body.observation.observed_unix_ms, observed_unix_ms);
+  assert.ok(response.body.observation.source_age_ms >= 20_000);
+  assert.ok(response.body.observation.source_age_ms <= Date.now() - observed_unix_ms);
+});
+
 test("the users adapter carries all 64 heavily escaped rows and projects the read-only response", async t => {
   const symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   const users = Array.from({ length: 64 }, (_, index) => {

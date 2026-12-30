@@ -230,7 +230,7 @@ export function publicBackend(config: PublicBackendCredentials | PublicBackendTr
     async hubRead(endpoint: HubRead) {
       const data = await call(`/api/v1/stage4/hub/${endpoint}`, "GET");
       if (endpoint === "status") {
-        const status = parseSnapshot(data);
+        const status = parseSnapshot(data, Date.now());
         if (status.configuration && status.configuration.mode !== "hub") throw Error("invalid_hub_status");
         return status;
       }

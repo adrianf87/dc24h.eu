@@ -5,8 +5,8 @@
 - Preserve the UTF-8 BOM, existing translations and line endings when the Linux installer adds missing language entries during an upgrade.
 - Include the static HTTP and HTTPS Apache preview templates in the Stage IV installation and upgrade inventory.
 - Reset WebAdmin connection, search and transfer histories when a hub service action triggers a fresh status read.
-- Preserve the reactor sample time in Linux and Windows status responses so Remote WebAdmin can reject stale data.
-- Display the hub's latest MariaDB reachability result in the local WebAdmin database view.
+- Preserve the reactor sample time in Linux and Windows status responses. Remote WebAdmin bounds the age of replies, and local WebAdmin marks stale samples as historical even while the API answers.
+- Show the hub's latest MariaDB reachability result and check time in the local WebAdmin database view.
 - Check the hub instance before reserving a Stage IV kick slot so a stale request leaves the valid request able to run within the same second.
 - Carry forward the Build 95 moderation workflows, including replayable Stage IV ban receipts and consistent reads of ban records and policy revisions.
 - Report effective user and session capacity in the API and WebAdmin. Restore configured user limits from WebAdmin or the hub command.

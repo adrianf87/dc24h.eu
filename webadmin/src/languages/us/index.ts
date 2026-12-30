@@ -783,6 +783,7 @@ export const us = {
   dbReachable: "The hub reached MariaDB on its last check.",
   dbUnreachable: "The hub could not reach MariaDB on its last check.",
   dbNoObservation: "The hub has reported no MariaDB reachability result.",
+  dbCheckedAt: "Last MariaDB check",
   dbTitle: "MariaDB connection",
   dbLabel: "Startup setting",
   openMenu: "Open navigation",

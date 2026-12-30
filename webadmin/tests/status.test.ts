@@ -25,12 +25,26 @@ test("accepts the C++ status contract and strips unrecognized fields", () => {
 test("the local panel can read MariaDB reachability from new hub versions", () => {
   assert.deepEqual(parseSnapshot({ ...snapshot, database: { enabled: true } }).database, { enabled: true });
   for (const reachable of [true, false]) {
-    const database = { enabled: true, reachable };
+    const database = { enabled: true, reachable, checked_unix_ms: 1780000000000 };
     const candidate = { ...snapshot, database: { ...database, private_path: "never-forward" } };
     assert.deepEqual(parseSnapshot(candidate).database, database);
     assert.deepEqual(parseRemoteSummary(candidate), parseRemoteSummary(snapshot));
   }
   assert.throws(() => parseSnapshot({ ...snapshot, database: { enabled: true, reachable: "false" } }));
+  assert.throws(() => parseSnapshot({ ...snapshot, database: { enabled: true, checked_unix_ms: 1 } }));
+  assert.throws(() => parseSnapshot({ ...snapshot, database: {
+    enabled: true, reachable: true, checked_unix_ms: Number.MAX_SAFE_INTEGER,
+  } }));
+});
+test("the local adapter measures source age with the server clock", () => {
+  const observation = { schema: 1, observed_unix_ms: 12_000 };
+  const candidate = { ...snapshot, observation: { ...observation, source_age_ms: 0, private_path: "never-forward" } };
+  const projected = parseSnapshot(candidate, 30_000);
+  assert.deepEqual(projected.observation, { ...observation, source_age_ms: 18_000 });
+  assert.deepEqual(parseSnapshot(projected), projected);
+  assert.equal(parseSnapshot(snapshot, 30_000).observation, undefined);
+  assert.throws(() => parseSnapshot(candidate, 11_999));
+  assert.throws(() => parseSnapshot({ ...snapshot, observation: { ...observation, source_age_ms: "1" } }));
 });
 test("status requires the dc24h product ID, brand and API version on both paths", () => {
   assert.throws(() => parseSnapshot({ ...snapshot, api_version: "v2" }), UnsupportedStatusContract);

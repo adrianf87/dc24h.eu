@@ -12,7 +12,7 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
     const std::unique_ptr<dc24h::hublist::Registrar>& registrar,
     const dc24h::transfers::SecuritySettings& transfer_settings,
     const dc24h::api::ConfigurationSnapshot& public_settings,
-    const std::atomic<bool>& database_reachable, dc24h::api::TlsReload& tls_reload) {
+    const DatabaseReachability& database_reachability, dc24h::api::TlsReload& tls_reload) {
     std::string moderation_instance;
     dc24h::api::AccountHandler live_kick;
     if(database_enabled){
@@ -24,7 +24,7 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
     }
     return std::make_unique<dc24h::api::Server>(logger, settings.api,
         [&network, &hub_profile, &stopping, &server, &started, database_enabled, &settings,
-             &transfer_settings, &public_settings, &database_reachable] {
+             &transfer_settings, &public_settings, &database_reachability] {
         const auto process = dc24h::monitoring::read_process();
         const auto stats = network.statistics();
         const auto profile = hub_profile->get();
@@ -47,7 +47,7 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
             profile->bot_nickname,profile->bot_description,profile->share_limits,profile->user_capacity,
             profile->send_user_info(), stats.listeners_started, stats.accept_cooldown,
             stats.connection_capacity_available, stats.accept_pauses, stats.transport_security,
-            database_enabled ? std::optional(database_reachable.load()) : std::nullopt, stats.user_capacity_status,
+            database_reachability.read(), stats.user_capacity_status,
             profile->user_limit_revision, stats.observed_unix_ms};
     }, dc24h::api::FailureHandler{},
     database_enabled && stage4_private_auth

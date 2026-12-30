@@ -221,8 +221,9 @@ test("renders real API-shaped values, exports a safe snapshot and clears unavail
 });
 test("MariaDB panel reports reachability with the startup setting enabled", async ({ page }) => {
   let reachable: boolean | undefined;
+  let checked_unix_ms: number | undefined;
   await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
-    ...data, database: { enabled: true, reachable },
+    ...data, database: { enabled: true, reachable, checked_unix_ms },
   } }));
   await page.goto("/#database");
   const card = page.locator(".database-card");
@@ -232,10 +233,15 @@ test("MariaDB panel reports reachability with the startup setting enabled", asyn
   await page.getByRole("button", { name: "Refresh now", exact: true }).click();
   await expect(card.getByRole("status")).toHaveText("The hub could not reach MariaDB on its last check.");
   await expect(card.getByText("Enabled", { exact: true })).toBeVisible();
+  await expect(card.locator("time")).toHaveCount(0);
   reachable = true;
+  checked_unix_ms = Date.parse("2026-12-29T19:00:00.000Z");
   await page.getByRole("button", { name: "Refresh now", exact: true }).click();
+  await expect(card.getByText("Last MariaDB check", { exact: false })).toBeVisible();
   await page.getByRole("combobox").selectOption("pl");
   await expect(card.getByRole("status")).toHaveText("Hub połączył się z MariaDB przy ostatnim sprawdzeniu.");
+  await expect(card.getByText("Ostatnie sprawdzenie MariaDB", { exact: false })).toBeVisible();
+  await expect(card.locator("time")).toHaveAttribute("datetime", "2026-12-29T19:00:00.000Z");
 });
 
 test("rejects malformed snapshots and supports mobile navigation without overflow", async ({
@@ -689,6 +695,44 @@ test("paused and stale snapshots stay historical across locale changes and a hub
   await page.getByRole("button", { name: "Refresh now" }).click();
   await expect(badge).toHaveText("Connection lost");
   await expect(page.getByRole("button", { name: "Export snapshot" })).toBeDisabled();
+});
+
+test("successful polls cannot keep a frozen hub sample fresh", async ({ page }) => {
+  const time = new Date("2026-12-12T12:00:00Z");
+  await page.clock.install({ time: new Date(time.getTime() - 1000) });
+  await page.clock.pauseAt(time);
+  let observed = 12_000;
+  let queries = 0;
+  await page.route("**/admin-api/v1/status", route => {
+    queries++;
+    return route.fulfill({ json: {
+      ...data,
+      observation: { schema: 1, observed_unix_ms: observed, source_age_ms: 12_000 },
+    } });
+  });
+  await page.goto("/#connections");
+  const badge = page.locator(".connection-status .badge");
+  const points = page.getByTestId("connection-plot").locator("circle");
+  await expect(badge).toHaveText("API connected");
+  await expect(points).toHaveCount(1);
+  await page.clock.runFor(3_000);
+  await expect(badge).toHaveText("Snapshot is stale");
+  await page.clock.runFor(2_000);
+  await expect.poll(() => queries).toBe(2);
+  await expect(page.getByRole("button", { name: "Refresh now" })).toBeEnabled();
+  await expect(badge).toHaveText("Snapshot is stale");
+  await expect(points).toHaveCount(1);
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export snapshot" }).click();
+  const file = await download;
+  expect(JSON.parse(await readFile((await file.path())!, "utf8"))).toMatchObject({
+    historical: true, observation: { observed_unix_ms: observed },
+  });
+  observed++;
+  await page.getByRole("button", { name: "Refresh now" }).click();
+  await expect(badge).toHaveText("API connected");
+  await expect(points).toHaveCount(2);
 });
 
 test("polling waits five seconds, preserves a pending read across toggles and recovers after timeout", async ({ page }) => {

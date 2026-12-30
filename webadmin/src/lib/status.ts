@@ -20,6 +20,7 @@ export const WEBADMIN_VERSION = "0.9.20-rc.2+build.96";
 export const WEBADMIN_RELEASE_NAME = "RC.2 Build 96";
 export interface HubSnapshot {
   api_version: typeof STATUS_API_VERSION;
+  observation?: { schema: 1; observed_unix_ms: number; source_age_ms?: number };
   server: {
     product_id: typeof PRODUCT_ID;
     name: typeof PRODUCT_NAME;
@@ -72,7 +73,7 @@ export interface HubSnapshot {
   dashboard?: DashboardSnapshot;
   search?: SearchSnapshot;
   transfers?: TransferSnapshot;
-  database: { enabled: boolean; reachable?: boolean };
+  database: { enabled: boolean; reachable?: boolean; checked_unix_ms?: number };
   configuration?: StartupConfiguration;
   monitoring?: MonitoringSample;
 }
@@ -233,7 +234,7 @@ function parseMonitoring(value: unknown): MonitoringSample {
   }
   return parsed;
 }
-export function parseSnapshot(value: unknown): HubSnapshot {
+export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapshot {
   const root = record(value);
   const server = record(root.server);
   if (hasProductIdentity(server) &&
@@ -259,7 +260,11 @@ export function parseSnapshot(value: unknown): HubSnapshot {
     (server.hub_send_user_info !== undefined && !isSendUserInfo(server.hub_send_user_info)) ||
     (server.user_limit_revision !== undefined && !isUint64Decimal(server.user_limit_revision)) ||
     typeof database.enabled !== "boolean" ||
-    (database.reachable !== undefined && typeof database.reachable !== "boolean")
+    (database.reachable !== undefined && typeof database.reachable !== "boolean") ||
+    (database.checked_unix_ms !== undefined &&
+      (!database.enabled || typeof database.reachable !== "boolean" ||
+        typeof database.checked_unix_ms !== "number" || !Number.isSafeInteger(database.checked_unix_ms) ||
+        database.checked_unix_ms < 0 || database.checked_unix_ms > 253402300799999))
   ) {
     throw new Error("Invalid API schema");
   }
@@ -272,6 +277,7 @@ export function parseSnapshot(value: unknown): HubSnapshot {
   const search = root.search === undefined ? undefined : parseSearch(root.search, dashboard);
   const transfers = root.transfers === undefined ? undefined : parseTransfers(root.transfers, dashboard);
   const monitoring = root.monitoring === undefined ? undefined : parseMonitoring(root.monitoring);
+  const observation = root.observation === undefined ? undefined : parseLocalObservation(root.observation, receiptUnixMs);
   const uptime = readCounter(server.uptime_seconds, dashboard?.uptime_seconds);
   const networkValues = {
     active_connections: counter(network.active_connections),
@@ -328,6 +334,7 @@ export function parseSnapshot(value: unknown): HubSnapshot {
   // Normalize the allowlisted fields; never forward unknown data or credentials.
   return {
     api_version: STATUS_API_VERSION,
+    ...(observation === undefined ? {} : { observation }),
     ...(kick === undefined ? {} : { kick }),
     ...(ban_refresh === undefined ? {} : { ban_refresh }),
     ...(mute === undefined ? {} : { mute }),
@@ -357,13 +364,31 @@ export function parseSnapshot(value: unknown): HubSnapshot {
     ...(root.user_capacity === undefined ? {} : { user_capacity: parseUserCapacityUsage(root.user_capacity) }),
     chat: chatValues,
     database: { enabled: database.enabled,
-      ...(database.enabled && database.reachable !== undefined ? { reachable: database.reachable } : {}) },
+      ...(database.enabled && database.reachable !== undefined ? { reachable: database.reachable } : {}),
+      ...(database.checked_unix_ms === undefined ? {} : { checked_unix_ms: database.checked_unix_ms }) },
     ...(configuration === undefined ? {} : {configuration}),
     ...(search === undefined ? {} : { search }),
     ...(transfers === undefined ? {} : { transfers }),
     ...(monitoring === undefined ? {} : { monitoring }),
   };
 }
+
+function parseLocalObservation(value: unknown, receiptUnixMs?: number): NonNullable<HubSnapshot["observation"]> {
+  const { schema, observed_unix_ms, source_age_ms } = record(value);
+  if (schema !== 1 || typeof observed_unix_ms !== "number" ||
+      !Number.isSafeInteger(observed_unix_ms) || observed_unix_ms < 0) {
+    throw new Error("Invalid C++ observation");
+  }
+  // The adapter and hub share a clock. Preserve the age when the browser
+  // validates the adapter's response, since its own wall clock may differ.
+  const age = receiptUnixMs === undefined ? source_age_ms : receiptUnixMs - observed_unix_ms;
+  if (age === undefined) return { schema, observed_unix_ms };
+  if (typeof age !== "number" || !Number.isSafeInteger(age) || age < 0) {
+    throw new Error("Invalid C++ observation age");
+  }
+  return { schema, observed_unix_ms, source_age_ms: age };
+}
+
 export function duration(seconds: StatusCounter, locale = "en-US"): string {
   const format = (value: bigint, unit: string) =>
     new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: locale.startsWith("pl") ? "short" : "narrow" }).format(value);

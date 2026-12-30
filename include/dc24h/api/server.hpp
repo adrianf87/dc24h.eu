@@ -12,6 +12,7 @@
 #include "dc24h/security/limits.hpp"
 #include "dc24h/users/limits.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -34,6 +35,11 @@ struct Options {
     int webadmin_hub_pid{};
 };
 void validate(const Options& options);
+
+struct DatabaseObservation {
+    bool reachable;
+    std::chrono::system_clock::time_point checked_at;
+};
 
 struct Snapshot {
     bool core_running{};
@@ -78,7 +84,7 @@ struct Snapshot {
     bool listeners_started{}, accept_cooldown{}, connection_capacity_available{};
     std::uint64_t accept_pauses{};
     security::TransportStatistics transport_security{};
-    std::optional<bool> database_reachable{};
+    std::optional<DatabaseObservation> database_observation{};
     std::optional<users::CapacityStatus> user_capacity_status{};
     std::uint64_t user_limit_revision{};
     std::optional<std::int64_t> observed_unix_ms{};

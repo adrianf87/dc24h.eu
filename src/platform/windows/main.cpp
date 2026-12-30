@@ -65,6 +65,7 @@ void prepare_runtime_settings(Settings& settings) {
             throw std::runtime_error("MariaDB requires the current, clean schema");
         }
         settings.login.bans = bans::Repository(db).load(bans::Directory::now());
+        settings.database_checked_at = std::chrono::system_clock::now();
         if (!settings.account_key.empty()) {
             settings.login.authentication = accounts::AdcAuthenticationDirectory::load(
                 db, accounts::AdcSecretKey::load(settings.account_key), settings.configuration.max_accounts,

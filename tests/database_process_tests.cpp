@@ -484,13 +484,16 @@ private:
         config();
     }
 
-    void wait_reachable(const ApiCredentials& api, bool expected) const {
+    std::int64_t wait_reachable(const ApiCredentials& api, bool expected) const {
         const auto deadline = std::chrono::steady_clock::now() + 8s;
         for (;;) {
             const auto state = fetch_status(api.endpoint, api.token).at("database");
             if (state.contains("reachable") && state.at("reachable") == expected) {
                 require(state.at("enabled") == true, "API database configuration changed");
-                return;
+                const auto& checked = state.at("checked_unix_ms");
+                require(checked.is_number_integer() && checked.get<std::int64_t>() > 0,
+                    "API did not timestamp the database check");
+                return checked.get<std::int64_t>();
             }
             require(std::chrono::steady_clock::now() < deadline, "API did not report database reachability");
             std::this_thread::sleep_for(50ms);
@@ -500,10 +503,12 @@ private:
     void outage(const std::string& resilience, const ApiCredentials& api, unsigned port) {
         InteractiveCommand recovery({resilience, db.socket.string(), password.string(), "restart"});
         recovery.expect("ready", 15s);
+        const auto initial_check = wait_reachable(api, true);
         db.stop();
         recovery.send("down\n");
         recovery.expect("down", 15s);
-        wait_reachable(api, false);
+        const auto failed_check = wait_reachable(api, false);
+        require(failed_check > initial_check, "Database outage reused the previous check time");
         require(fetch_status(api.endpoint, api.token).at("server").at("core_running") == true,
                 "Database outage stopped hub API");
         {
@@ -520,7 +525,7 @@ private:
         require(recovery.child().wait(5s, "Database recovery") == 0, "Database recovery failed");
         no_secrets({0, {}, recovery.errors()});
         cli({"--check-database"}).expect(0);
-        wait_reachable(api, true);
+        require(wait_reachable(api, true) > failed_check, "Database recovery reused the failed check time");
         const auto tcp = folder / "tcp.ini";
         for (const std::string host : {"127.0.0.1", "localhost"}) {
             write_private_file(tcp, "[database]\nenabled=on\nsocket=\nhost=" + host +
@@ -531,7 +536,7 @@ private:
         }
     }
 
-    void stop_with_locked_bans(Child& hub) const {
+    void stop_with_locked_bans(Child& hub, const ApiCredentials& api) const {
         InteractiveCommand locker({opts.tools.client, "--no-defaults", "--skip-ssl", "--protocol=socket",
             "--socket=" + db.socket.string(), "--user=root", "--batch", "--skip-column-names", "--unbuffered"});
         locker.send("LOCK TABLES dc24h.dc24h_bans WRITE; SELECT 'locked';\n");
@@ -541,6 +546,14 @@ private:
                    "AND STATE LIKE 'Waiting%' AND INFO LIKE '%FROM dc24h_bans%'") == "0") {
             require(std::chrono::steady_clock::now() < deadline, "Ban refresh did not wait for the table lock");
             std::this_thread::sleep_for(50ms);
+        }
+        const auto initial = fetch_status(api.endpoint, api.token);
+        for (;;) {
+            std::this_thread::sleep_for(50ms);
+            const auto next = fetch_status(api.endpoint, api.token);
+            require(next.at("database") == initial.at("database"), "API refreshed a pending SQL observation");
+            if (next.at("observation") != initial.at("observation")) { break; }
+            require(std::chrono::steady_clock::now() < deadline, "Hub reactor did not publish during blocked SQL");
         }
         hub.signal(SIGTERM, "Hub with blocked ban refresh");
         require(hub.wait(4s, "Hub with blocked ban refresh") == 0, "Blocked database prevented clean hub shutdown");
@@ -564,7 +577,7 @@ private:
             outage(resilience, api, port);
         }
         if (core) {
-            stop_with_locked_bans(hub);
+            stop_with_locked_bans(hub, api);
         } else {
             hub.signal(SIGTERM, "Database-enabled hub");
         }
