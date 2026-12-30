@@ -20,6 +20,16 @@ test("Windows status rejects malformed UTF-8 rather than substituting replacemen
   assert.throws(() => parseWindowsStatus(Buffer.from(JSON.stringify({ ...snapshot, api_version: "v2" }) + "\n")), UnsupportedStatusContract);
 });
 
+test("Windows adapter accepts a fresh native sample ahead of the coarser Node clock", t => {
+  const received = 1_798_000_000_000;
+  t.mock.method(Date, "now", () => received);
+  const status = (ahead: number) => parseWindowsStatus(Buffer.from(JSON.stringify({
+    ...snapshot, observation: { schema: 1, observed_unix_ms: received + ahead },
+  }) + "\r\n"));
+  assert.deepEqual(status(15).observation, { schema: 1, observed_unix_ms: received + 15, source_age_ms: 0 });
+  assert.throws(() => status(101), /Invalid C\+\+ observation age/);
+});
+
 test("Windows users applies its own wire limit and returns only the read-only directory fields", () => {
   const user = { session: "12", sid: "ABCD", nickname: "Łukasz", transport: "adcs", role: "guest",
     public_muted: false, private_muted: true };

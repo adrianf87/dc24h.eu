@@ -4,6 +4,7 @@
 
 - Preserve the UTF-8 BOM, existing translations and line endings when the Linux installer adds missing language entries during an upgrade.
 - Include the static HTTP and HTTPS Apache preview templates in the Stage IV installation and upgrade inventory.
+- Report changed or untracked destinations and npm inventory problems in the offline upgrade plan.
 - Reset WebAdmin connection, search and transfer histories when a hub service action triggers a fresh status read.
 - Preserve the reactor sample time in Linux and Windows status responses. Remote WebAdmin bounds the age of replies, and local WebAdmin marks stale samples as historical even while the API answers.
 - Show the hub's latest MariaDB reachability result and check time in the local WebAdmin database view.

@@ -43,7 +43,8 @@ test("the local adapter measures source age with the server clock", () => {
   assert.deepEqual(projected.observation, { ...observation, source_age_ms: 18_000 });
   assert.deepEqual(parseSnapshot(projected), projected);
   assert.equal(parseSnapshot(snapshot, 30_000).observation, undefined);
-  assert.throws(() => parseSnapshot(candidate, 11_999));
+  assert.throws(() => parseSnapshot(candidate, 11_899));
+  assert.throws(() => parseSnapshot({ ...snapshot, observation: { ...observation, source_age_ms: -1 } }));
   assert.throws(() => parseSnapshot({ ...snapshot, observation: { ...observation, source_age_ms: "1" } }));
 });
 test("status requires the dc24h product ID, brand and API version on both paths", () => {

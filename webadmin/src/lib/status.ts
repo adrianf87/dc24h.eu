@@ -16,6 +16,7 @@ import { parseShareLimits, parseUserCapacityUsage, parseUserLimitConfiguration, 
 import type { ShareLimits, UserCapacityUsage, UserLimitConfiguration, UserLimitOverrides, UserLimits } from "./user-limits.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
+const LOCAL_CLOCK_TOLERANCE_MS = 100;
 export const WEBADMIN_VERSION = "0.9.20-rc.2+build.96";
 export const WEBADMIN_RELEASE_NAME = "RC.2 Build 96";
 export interface HubSnapshot {
@@ -383,10 +384,12 @@ function parseLocalObservation(value: unknown, receiptUnixMs?: number): NonNulla
   // validates the adapter's response, since its own wall clock may differ.
   const age = receiptUnixMs === undefined ? source_age_ms : receiptUnixMs - observed_unix_ms;
   if (age === undefined) return { schema, observed_unix_ms };
-  if (typeof age !== "number" || !Number.isSafeInteger(age) || age < 0) {
+  // C++ and Node can read the same host clock at different resolutions.
+  const minimumAge = receiptUnixMs === undefined ? 0 : -LOCAL_CLOCK_TOLERANCE_MS;
+  if (typeof age !== "number" || !Number.isSafeInteger(age) || age < minimumAge) {
     throw new Error("Invalid C++ observation age");
   }
-  return { schema, observed_unix_ms, source_age_ms: age };
+  return { schema, observed_unix_ms, source_age_ms: Math.max(0, age) };
 }
 
 export function duration(seconds: StatusCounter, locale = "en-US"): string {

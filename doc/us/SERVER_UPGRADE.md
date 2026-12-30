@@ -126,7 +126,7 @@ sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --upgrade
   --allow-legacy-inventory --confirm-upgrade
 ```
 
-Plan reads the version and paths. The config reader may tighten mode to 0600. Prepare builds the hub and all inventoried Stage IV WebAdmin bundles, backs up and rehearses restoration without changing production SQL or installed service files. Apply refuses a destructive reinstall of an already-installed SHA, repeats qualification and checks that the original has not changed. The legacy Build 5 inventory recorded only `node_modules/.package-lock.json`. Use `--allow-legacy-inventory` to replace the npm tree after backing up that older installation.
+Plan reads the installed version and verifies the files the upgrade will replace or retire. In the JSON, `file_checks.destination_issues` lists affected paths and reasons, and `file_checks.npm_issue` reports any npm inventory problem. Plan accepts the same `--allow-legacy-inventory` flag as prepare and apply. Those modes verify the files again. The config reader may tighten mode to 0600. Prepare builds the hub and all inventoried Stage IV WebAdmin bundles, backs up and rehearses restoration without changing production SQL or installed service files. Apply refuses a destructive reinstall of an already-installed SHA, repeats qualification and checks that the original has not changed. The legacy Build 5 inventory recorded only `node_modules/.package-lock.json`. Use `--allow-legacy-inventory` to replace the npm tree after backing up that older installation.
 
 ## Upgrade stages
 
