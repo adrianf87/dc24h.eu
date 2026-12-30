@@ -219,6 +219,9 @@ FROM dc24h_audit_events e JOIN dc24h_accounts a ON e.actor_id=a.id WHERE e.id>$a
     finally { $rootStore.Dispose(); $smtpTrust.Dispose() }
     Invoke-FixtureSql "DELETE FROM dc24h_sessions WHERE token IN (UNHEX('$ownerDigest'),UNHEX('$adminDigest'));"
 }
+if (Get-ChildItem -LiteralPath $privateMaintenance -Directory -Filter 'tls-check-*' -Force) {
+    throw 'Gateway TLS validation left a private working directory after shutdown'
+}
 $backup = Join-Path $program 'maintenance/backup.ps1'
 $archive = & $backup -Action Create -Name qualification-maintenance -MariaDbBin $MariaDbBin `
     -SqlUser root -SqlPasswordFile (Join-Path $Root 'db.password')
