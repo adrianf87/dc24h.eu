@@ -138,14 +138,20 @@ try {
         assert.equal((await dispatch(fixture.ownerSession, "session")).peer, owner.peer);
       }
     }
-    phase = "loopback TLS context switch";
+    phase = "loopback TLS certificate deployment";
     const replacement = new X509Certificate(readFileSync(fixture.webadminCertificate));
     const expected = replacement.fingerprint256;
     assert.notEqual(owner.peer, expected);
-    successful(await ownerPost("certificates.set", { target: "webadmin", mode: "custom", directory: "" }));
+    const deployment = await ownerPost("certificates.set", { target: "webadmin", mode: "custom", directory: "" });
+    phase += " (HTTP " + deployment.status + ")";
+    successful(deployment);
     gatewayCa = replacement.toString();
+    phase = "loopback TLS certificate observation";
+    // The gateway polls every five seconds and may already be reading the
+    // previous settings when deployment finishes.
+    const observationDeadline = performance.now() + 25_000;
     let changed = false;
-    for (let attempt = 0; attempt < 20; attempt++) {
+    while (performance.now() < observationDeadline) {
       await sleep(500);
       try {
         if ((await dispatch(fixture.ownerSession, "session")).peer === expected) { changed = true; break; }
