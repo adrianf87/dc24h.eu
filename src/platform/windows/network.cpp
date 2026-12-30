@@ -150,6 +150,11 @@ struct Peer {
         socket_error = error;
         return false;
     }
+    bool drain_tls_output() {
+        if (tls->drain(wire)) { return true; }
+        tls_error = {Io::error, 0, 0, 0, adcs::IoError::internal};
+        return false;
+    }
     bool receive() {
         rx = {};
         DWORD flags{};
@@ -940,7 +945,7 @@ private:
         }
         if ((peer.received || peer.eof_pending) && !hub.closing(id)) {
             if (!input(id, peer) || !check_deadline(id, peer, Clock::now())) { return false; }
-            if (peer.tls) { peer.wire = peer.tls->drain(); }
+            if (peer.tls && !peer.drain_tls_output()) { return peer.fail(Cause::write_error); }
         }
         if (peer.wire.empty() && !peer.handshake) {
             const auto frame = hub.output_for_write(id);
@@ -953,8 +958,7 @@ private:
                         peer.tls_error = result;
                         return peer.fail(Cause::write_error, result.system_error);
                     }
-                    peer.wire = peer.tls->drain();
-                    if (peer.wire.empty()) { return peer.fail(Cause::write_error); }
+                    if (!peer.drain_tls_output() || peer.wire.empty()) { return peer.fail(Cause::write_error); }
                 } else { peer.wire.assign(frame); }
             }
         }
@@ -966,8 +970,7 @@ private:
                 return false;
             }
             peer.notify_received = peer.notify_received || result.status == Io::closed;
-            peer.wire = peer.tls->drain();
-            if (peer.wire.empty()) { return false; }
+            if (!peer.drain_tls_output() || peer.wire.empty()) { return false; }
             peer.notify_queued = true;
         }
         if (!peer.wire.empty()) {

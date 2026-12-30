@@ -12,6 +12,7 @@
 namespace {
 bool random_failure = false, hash_failure = false, deterministic = true, scrubbed = true;
 int fail_after = -1; unsigned comparisons = 0;
+std::size_t cleansed_bytes = 0;
 }
 [[gnu::noinline]] void* operator new(std::size_t size) {
     if (fail_after == 0) { fail_after = -1; throw std::bad_alloc(); }
@@ -39,7 +40,10 @@ extern "C" int __wrap_CRYPTO_memcmp(const void* a,const void* b,std::size_t size
 }
 extern "C" void __real_OPENSSL_cleanse(void*,std::size_t);
 extern "C" void __wrap_OPENSSL_cleanse(void* p,std::size_t size) {
-    __real_OPENSSL_cleanse(p,size); const auto* bytes = static_cast<const unsigned char*>(p);
+    __real_OPENSSL_cleanse(p,size);
+    if (size == 0) { return; }
+    cleansed_bytes += size;
+    const auto* bytes = static_cast<const unsigned char*>(p);
     scrubbed = scrubbed && std::all_of(bytes,bytes+size,[](auto b) { return b == 0; });
 }
 namespace {
@@ -92,6 +96,41 @@ void codec() {
     const auto second = std::get<Message>(b.issue(password,SessionHash::tiger192));
     require(first.parameters[0] != second.parameters[0]); deterministic = true; require(scrubbed);
 }
+
+void unfinished_input_is_cleansed() {
+    constexpr std::string_view partial = "HPAS fixture-proof";
+    const std::string full_frame(max_frame_bytes, 'x');
+    const auto before = cleansed_bytes;
+    StreamDecoder decoder;
+
+    require(!decoder.feed_part(partial, false) && decoder.buffered_bytes() == partial.size());
+    require(decoder.finish() == ParseError::truncated_frame);
+    require(cleansed_bytes == before + partial.size() && decoder.buffered_bytes() == 0);
+
+    require(!decoder.feed_part(partial, false));
+    const auto rejected = decoder.feed_part(full_frame, true);
+    require(rejected == ParseResult{ParseError::frame_too_long});
+    require(cleansed_bytes == before + 2 * partial.size() && decoder.buffered_bytes() == 0);
+
+    require(!decoder.feed_part(partial, false));
+    bool allocation_failed = false;
+    try {
+        fail_after = 0;
+        (void)decoder.feed_part(std::string_view(full_frame).substr(0, 512), true);
+    } catch (const std::bad_alloc&) {
+        allocation_failed = true;
+    }
+    fail_after = -1;
+    require(allocation_failed && !decoder.in_progress());
+    require(cleansed_bytes == before + 3 * partial.size());
+
+    {
+        StreamDecoder unfinished;
+        require(!unfinished.feed_part(partial, false));
+    }
+    require(cleansed_bytes == before + 4 * partial.size() && scrubbed);
+}
+
 struct Source final : AuthenticationSource {
     std::string cid;
     bool bind_cid{true};
@@ -297,9 +336,9 @@ int main(int argc, char** argv) {
             if (!dc24h::adc::decode_tiger_base32(argv[2], nonce)) { return 2; }
             std::array<std::uint8_t, 1049> input{};
             struct Erase { decltype(input)& bytes; ~Erase() { OPENSSL_cleanse(bytes.data(), bytes.size()); } } erase{input};
-            auto* password = reinterpret_cast<char*>(input.data());
-            if (!std::cin.getline(password, 1025) || !*password) { return 2; }
-            const auto length = std::strlen(password);
+            auto* supplied_password = reinterpret_cast<char*>(input.data());
+            if (!std::cin.getline(supplied_password, 1025) || !*supplied_password) { return 2; }
+            const auto length = std::strlen(supplied_password);
             std::copy(nonce.begin(), nonce.end(), input.begin() + static_cast<std::ptrdiff_t>(length));
             const auto digest = dc24h::adc::tiger192(std::span(input).first(length + nonce.size()));
             if (!digest) { return 1; }
@@ -307,7 +346,9 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc != 1) { return 2; }
-        codec(); login();
+        codec();
+        unfinished_input_is_cleansed();
+        login();
         duplicate_pending_login(7,"ISTA 224 ");
         duplicate_pending_login(8,"ISTA 222 ");
         auth_sessions();

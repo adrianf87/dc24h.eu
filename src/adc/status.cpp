@@ -16,11 +16,8 @@ bool known_status_field(std::string_view name) noexcept {
     return std::find(std::begin(names), std::end(names), name) != std::end(names);
 }
 bool ip(std::string_view value, bool v6) noexcept {
-    if (value.empty() || value.size() >= INET6_ADDRSTRLEN) { return false; }
-    std::array<char, INET6_ADDRSTRLEN> address{};
-    std::copy(value.begin(), value.end(), address.begin());
-    std::array<unsigned char,16> bytes{};
-    return ::inet_pton(v6 ? AF_INET6 : AF_INET, address.data(), bytes.data()) == 1;
+    std::array<unsigned char, 16> bytes{};
+    return platform::parse_ip_literal(v6 ? AF_INET6 : AF_INET, value, bytes);
 }
 bool field_name(std::string_view name) noexcept {
     const auto parsed = parse_named_parameter(name);

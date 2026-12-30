@@ -131,9 +131,36 @@ void allocation_failures() {
     require(success && client.info()->field("NI")==nickname && fixture.sessions.user_by_sid(client.sid())->identity().nickname()==nickname &&
         !fixture.sessions.by_nickname("User1"),"Update allocation retry never committed consistently");
 }
+
+void invalid_fields_without_allocation() {
+    const adc::InfValidator validator("127.0.0.1");
+    const auto sid = *adc::Sid::parse("AAAB");
+    const auto duplicate = parse("BINF AAAB SUQ000,Q001,Q000");
+    const auto wrong_address = parse("BINF AAAB I62001:db8:0:1:0:2:0:4");
+    adc::InfFieldFailure failure;
+
+    allocation_budget = 0;
+    const auto result = validator.validate(duplicate, sid, adc::SessionHash::tiger192, nullptr, &failure);
+    const adc::InfValidator v6("2001:db8:0:1:0:2:0:3");
+    const auto address_result = v6.validate(wrong_address, sid, adc::SessionHash::tiger192);
+    allocation_budget = -1;
+
+    const auto* error = std::get_if<adc::InfError>(&result);
+    require(error && *error == adc::InfError::invalid_features && failure.field() == "SU",
+            "Duplicate INF features must be rejected without heap allocation");
+    const auto* address_error = std::get_if<adc::InfError>(&address_result);
+    require(address_error && *address_error == adc::InfError::invalid_ip,
+            "An INF address different from the peer address must be rejected without heap allocation");
 }
-int main() {
-    try { applied_fields();rejection_is_atomic();allocation_failures();
-        std::cout<<"PASS: transactional INF delta/cancellation, identity gates, model consistency and allocation rollback\n";
-    } catch (const std::exception& error) { allocation_budget=-1;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
+}
+int main() try {
+    applied_fields();
+    rejection_is_atomic();
+    allocation_failures();
+    invalid_fields_without_allocation();
+    std::cout << "PASS: transactional INF updates, validation and allocation rollback\n";
+} catch (const std::exception& error) {
+    allocation_budget = -1;
+    std::cerr << "FAIL: " << error.what() << '\n';
+    return 1;
 }

@@ -7,8 +7,7 @@
 #include "wire_syntax.hpp"
 
 #include <algorithm>
-#include <cstring>
-#include <set>
+#include <array>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -41,17 +40,19 @@ std::size_t text_limit(std::string_view name) noexcept {
     if (name == "LO") { return 64; }
     return 0;
 }
-bool valid_features(std::string_view text) {
-    std::set<std::string_view> seen;
-    while (!text.empty()) {
+bool valid_features(std::string_view text) noexcept {
+    std::array<std::string_view, max_support_features> features{};
+    auto end = features.begin();
+    for (;;) {
         const auto comma = text.find(',');
         const auto name = text.substr(0, comma);
-        if (!valid_feature_code(name) || !seen.insert(name).second || seen.size() > max_support_features) { return false; }
-        if (comma == std::string_view::npos) { return true; }
-        text.remove_prefix(comma+1);
-        if (text.empty()) { return false; }
+        if (end == features.end() || !valid_feature_code(name)) { return false; }
+        *end++ = name;
+        if (comma == std::string_view::npos) { break; }
+        text.remove_prefix(comma + 1);
     }
-    return false;
+    std::sort(features.begin(), end);
+    return std::adjacent_find(features.begin(), end) == end;
 }
 InfError inf_identity_error(IdentityError error) noexcept {
     switch (error) {
@@ -151,13 +152,9 @@ Message ClientInfo::public_message(Sid source) const {
     return result;
 }
 InfValidator::InfValidator(std::string_view peer_address) : family_(AF_INET) {
-    if (peer_address.size() > INET6_ADDRSTRLEN || peer_address.find('\0') != std::string_view::npos) {
-        throw std::invalid_argument("Invalid numeric INF peer address");
-    }
-    const std::string text(peer_address);
-    if (inet_pton(AF_INET, text.c_str(), address_.data()) == 1) { return; }
+    if (platform::parse_ip_literal(AF_INET, peer_address, address_)) { return; }
     family_ = AF_INET6;
-    if (inet_pton(AF_INET6, text.c_str(), address_.data()) != 1) {
+    if (!platform::parse_ip_literal(AF_INET6, peer_address, address_)) {
         throw std::invalid_argument("Invalid numeric INF peer address");
     }
     const std::array<unsigned char, 12> mapped{0,0,0,0,0,0,0,0,0,0,255,255};
@@ -210,8 +207,7 @@ std::variant<ClientInfo, InfError> InfValidator::validate(const Message& message
             if (!value.empty()) {
                 const int family = name == "I4" ? AF_INET : AF_INET6;
                 std::array<unsigned char, 16> supplied{};
-                if (family != family_ || value.size() >= INET6_ADDRSTRLEN || value.find('\0') != std::string_view::npos ||
-                    inet_pton(family, std::string(value).c_str(), supplied.data()) != 1) { return InfError::invalid_ip; }
+                if (family != family_ || !platform::parse_ip_literal(family, value, supplied)) { return InfError::invalid_ip; }
                 const auto length = family == AF_INET ? 4U : 16U;
                 const bool unspecified = std::all_of(supplied.begin(), supplied.begin()+length,
                                                     [](auto byte) { return byte == 0; });

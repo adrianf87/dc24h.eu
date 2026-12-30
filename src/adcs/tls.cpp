@@ -20,6 +20,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 namespace dc24h::adcs {
 namespace {
@@ -296,15 +297,16 @@ void Connection::end_input() noexcept {
     BIO_set_mem_eof_return(SSL_get_rbio(ssl_), 0);
 }
 
-std::string Connection::drain() {
+bool Connection::drain(std::string& encrypted) {
     auto* output = SSL_get_wbio(ssl_);
     const auto size = BIO_ctrl_pending(output);
-    if (size > 2 * 1024 * 1024) { throw std::runtime_error("TLS output limit exceeded"); }
+    if (size > 2 * 1024 * 1024) { return false; }
     std::string result(size, 0);
     if (size && BIO_read(output, result.data(), static_cast<int>(size)) != static_cast<int>(size)) {
-        throw std::runtime_error("Cannot read TLS output");
+        return false;
     }
-    return result;
+    encrypted = std::move(result);
+    return true;
 }
 #else
 Connection::Connection(const Context& context, int fd) {

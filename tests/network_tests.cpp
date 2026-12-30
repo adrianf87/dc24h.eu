@@ -49,6 +49,8 @@ struct FaultFixture {
 
 // Set only on the reactor thread for this executable's loopback fixtures.
 thread_local FaultFixture* faults = nullptr;
+// Set around a direct PeerLimiter admission on the test thread.
+thread_local int peer_allocations_before_failure = -1;
 } // namespace
 
 extern "C" int __real_epoll_ctl(int, int, int, epoll_event*);
@@ -131,6 +133,11 @@ extern "C" ssize_t __wrap_recv(int fd, void* buffer, std::size_t size, int flags
 // first matching allocation. libstdc++ and ASan keep their real allocators.
 extern "C" void* __real__Znwm(std::size_t);
 extern "C" void* __wrap__Znwm(std::size_t size) {
+    if (peer_allocations_before_failure == 0) {
+        peer_allocations_before_failure = -1;
+        throw std::bad_alloc();
+    }
+    if (peer_allocations_before_failure > 0) { --peer_allocations_before_failure; }
     auto* test = faults;
     if (test && test->fail_allocation) {
         // After the model, admission allocates the registry node and then the
@@ -158,6 +165,46 @@ extern "C" void* __wrap__Znwm(std::size_t size) {
 namespace {
 void require(bool condition, const char* message) {
     if (!condition) { throw std::runtime_error(message); }
+}
+
+void peer_reservation_allocation_rollback() {
+    using namespace dc24h::security;
+    constexpr std::string_view prefix("\x20\x01\x0d\xb8\0\x01\0\0", 8);
+    const std::string address = "6:2001:db8:1::1";
+    const Clock::time_point now{};
+    Limits limits;
+    limits.limit_ipv6_48 = true;
+    limits.max_accepts_per_minute = 1;
+    limits.ipv6_64.admissions = {60, 1};
+    limits.ipv6_48.admissions = {60, 1};
+
+    int failures = 0;
+    bool completed = false;
+    for (int budget = 0; budget < 32 && !completed; ++budget) {
+        PeerLimiter limiter(limits, 3);
+        const auto empty = [&] {
+            return limiter.tracked_peers() == 0 && limiter.tracked_ipv6_64() == 0 &&
+                   limiter.tracked_ipv6_48() == 0 && limiter.pending_logins() == 0 && limiter.tls_handshakes() == 0;
+        };
+        auto outcome = PeerLimiter::Admission::quota;
+        try {
+            peer_allocations_before_failure = budget;
+            outcome = limiter.admit(address, now, true, prefix);
+            peer_allocations_before_failure = -1;
+            completed = true;
+        } catch (const std::bad_alloc&) {
+            ++failures;
+            require(empty(), "Partial admission retained address or prefix state");
+            outcome = limiter.admit(address, now, true, prefix);
+        }
+        require(outcome == PeerLimiter::Admission::accepted && limiter.pending_logins() == 1 &&
+                limiter.tls_handshakes() == 1 && limiter.tracked_peers() == 1 &&
+                limiter.tracked_ipv6_64() == 1 && limiter.tracked_ipv6_48() == 1,
+                "Admission could not recover its address, prefix and handshake reservations");
+        limiter.cancel_admission(address, true);
+        require(empty(), "Canceling the retry retained a reservation or its history");
+    }
+    require(failures >= 3 && completed, "Allocation checks missed the address and prefix reservation stages");
 }
 
 template<class Action> void invalid(Action action) {
@@ -673,6 +720,7 @@ int main() {
         dc24h::logging::Logger logger;
         parser();
         limits(logger);
+        peer_reservation_allocation_rollback();
         tcp_protection();
         half_close_interest();
         lifecycle_and_rollback(logger);
@@ -691,6 +739,7 @@ int main() {
         std::cout << "PASS: network lifecycle, admission recovery, pre-parser quotas, deadlines and HUP drain\n";
         return 0;
     } catch (const std::exception& error) {
+        peer_allocations_before_failure = -1;
         std::cerr << "FAIL: " << error.what() << '\n';
         return 1;
     }

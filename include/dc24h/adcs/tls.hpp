@@ -45,7 +45,8 @@ public:
     explicit Connection(const Context& context);
     [[nodiscard]] bool feed(std::string_view encrypted) noexcept;
     void end_input() noexcept;
-    [[nodiscard]] std::string drain();
+    // Replace encrypted with a complete batch. On a BIO error, close this connection.
+    [[nodiscard]] bool drain(std::string& encrypted);
 #else
     // The fd must outlive this Connection. SSL_new retains the native context.
     Connection(const Context& context, int fd);
