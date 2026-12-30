@@ -6,8 +6,12 @@
 #include <string_view>
 
 namespace dc24h::api {
-inline constexpr std::size_t max_request_bytes = 8192;
+inline constexpr std::size_t max_header_bytes = 8192;
+inline constexpr std::size_t max_request_bytes = 16 * 1024;
 inline constexpr std::size_t max_header_count = 32;
+inline constexpr std::size_t max_form_bytes = 7000;
+inline constexpr std::size_t max_stage4_admin_form_bytes = 12 * 1024;
+inline constexpr std::string_view stage4_admin_path = "/api/v1/stage4/admin";
 
 struct Request {
     std::string method;

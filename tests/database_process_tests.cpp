@@ -182,7 +182,7 @@ public:
         const auto no_op = cli({"--migrate-database"});
         no_op.expect(0);
         contains(no_op.out, "applied=0");
-        contains(cli({"--database-status"}).out, "version=14 latest=14 pending=0 dirty=no");
+        contains(cli({"--database-status"}).out, "version=15 latest=15 pending=0 dirty=no");
         backup_restore();
         specialized_suites();
         readonly_and_legacy();
@@ -234,6 +234,8 @@ private:
     void check_timeouts(const std::string& resilience) const {
         sql("GRANT CREATE TEMPORARY TABLES ON dc24h.* TO 'dc24h'@'localhost';");
         no_secrets(database_fault_case(resilience, folder, db.socket, password, DatabaseFault::handshake));
+        no_secrets(database_fault_case(resilience, folder, db.socket, password, DatabaseFault::handshake,
+            {"without-socket"}));
         for (const std::string key : {"connect_timeout", "read_timeout", "write_timeout"}) {
             for (const auto* value : {"1", "60"}) {
                 config(key + '=' + value + '\n');
@@ -255,7 +257,7 @@ private:
             checked.expect(0);
             no_secrets(checked);
         }
-        contains(cli({"--database-status"}).out, "version=0 latest=14 pending=14 dirty=no");
+        contains(cli({"--database-status"}).out, "version=0 latest=15 pending=15 dirty=no");
         const auto early = folder / "early.bk";
         const auto refused = cli({"--backup-database", early.string()});
         refused.expect(1);
@@ -323,7 +325,7 @@ private:
         if (!report.empty() && opts.suites.empty()) {
             save(fs::path(report) / "disposable-db-cli-restore.json",
                  {{"schema", 1}, {"evidence", "ubuntu-ci-disposable-cli-backup-restore-only"},
-                  {"backup_elapsed_ms", backup_ms}, {"restore_elapsed_ms", restore_ms}, {"verified_schema_version", 14},
+                  {"backup_elapsed_ms", backup_ms}, {"restore_elapsed_ms", restore_ms}, {"verified_schema_version", 15},
                   {"credential_bytes_revalidated", true}, {"matched_gateway_restored", false},
                   {"rpo_rto_measured", false}, {"capacity_claim", false}});
         }
@@ -457,7 +459,8 @@ private:
                 run_fixture(executable, {"--readonly"});
             }
         }
-        sql("DROP TABLE dc24h.dc24h_live_kick_audit;"
+        sql("DROP TABLE dc24h.dc24h_moderation_mail,dc24h.dc24h_moderation_mail_preferences,dc24h.dc24h_moderation_case_events,dc24h.dc24h_moderation_cases,dc24h.dc24h_moderation_redirects,dc24h.dc24h_moderation_duties,dc24h.dc24h_moderation_settings,dc24h.dc24h_ban_ip_exceptions,dc24h.dc24h_account_restrictions,dc24h.dc24h_ban_reviews,dc24h.dc24h_ban_plans,dc24h.dc24h_ban_replacements,dc24h.dc24h_ban_requests,dc24h.dc24h_live_kick_details;"
+            "DROP TABLE dc24h.dc24h_live_kick_audit;"
             "DROP TABLE dc24h.dc24h_audit_events;"
             "DROP TABLE dc24h.dc24h_bans;"
             "DROP TABLE dc24h.dc24h_account_adc_credentials;"
@@ -469,27 +472,30 @@ private:
         const auto refused = cli({"--migrate-database"});
         refused.expect(1);
         no_secrets(refused);
-        contains(cli({"--database-status"}).out, "version=1 latest=14 pending=13 dirty=no");
-        // All 13 durable migrations share one deadline, including DDL and
+        contains(cli({"--database-status"}).out, "version=1 latest=15 pending=14 dirty=no");
+        // All 14 durable migrations share one deadline, including DDL and
         // migration journal writes on runners with busy disks.
         config({}, "dc24h", {}, 20);
         const auto upgraded = cli({"--migrate-database"});
         no_secrets(upgraded);
         upgraded.expect(0);
-        contains(upgraded.out, "applied=13");
+        contains(upgraded.out, "applied=14");
         const auto status = cli({"--database-status"});
         status.expect(0);
-        contains(status.out, "version=14 latest=14 pending=0 dirty=no");
+        contains(status.out, "version=15 latest=15 pending=0 dirty=no");
         config();
     }
 
-    void wait_reachable(const ApiCredentials& api, bool expected) const {
+    std::int64_t wait_reachable(const ApiCredentials& api, bool expected) const {
         const auto deadline = std::chrono::steady_clock::now() + 8s;
         for (;;) {
             const auto state = fetch_status(api.endpoint, api.token).at("database");
             if (state.contains("reachable") && state.at("reachable") == expected) {
                 require(state.at("enabled") == true, "API database configuration changed");
-                return;
+                const auto& checked = state.at("checked_unix_ms");
+                require(checked.is_number_integer() && checked.get<std::int64_t>() > 0,
+                    "API did not timestamp the database check");
+                return checked.get<std::int64_t>();
             }
             require(std::chrono::steady_clock::now() < deadline, "API did not report database reachability");
             std::this_thread::sleep_for(50ms);
@@ -499,10 +505,12 @@ private:
     void outage(const std::string& resilience, const ApiCredentials& api, unsigned port) {
         InteractiveCommand recovery({resilience, db.socket.string(), password.string(), "restart"});
         recovery.expect("ready", 15s);
+        const auto initial_check = wait_reachable(api, true);
         db.stop();
         recovery.send("down\n");
         recovery.expect("down", 15s);
-        wait_reachable(api, false);
+        const auto failed_check = wait_reachable(api, false);
+        require(failed_check > initial_check, "Database outage reused the previous check time");
         require(fetch_status(api.endpoint, api.token).at("server").at("core_running") == true,
                 "Database outage stopped hub API");
         {
@@ -519,7 +527,7 @@ private:
         require(recovery.child().wait(5s, "Database recovery") == 0, "Database recovery failed");
         no_secrets({0, {}, recovery.errors()});
         cli({"--check-database"}).expect(0);
-        wait_reachable(api, true);
+        require(wait_reachable(api, true) > failed_check, "Database recovery reused the failed check time");
         const auto tcp = folder / "tcp.ini";
         for (const std::string host : {"127.0.0.1", "localhost"}) {
             write_private_file(tcp, "[database]\nenabled=on\nsocket=\nhost=" + host +
@@ -530,7 +538,7 @@ private:
         }
     }
 
-    void stop_with_locked_bans(Child& hub) const {
+    void stop_with_locked_bans(Child& hub, const ApiCredentials& api) const {
         InteractiveCommand locker({opts.tools.client, "--no-defaults", "--skip-ssl", "--protocol=socket",
             "--socket=" + db.socket.string(), "--user=root", "--batch", "--skip-column-names", "--unbuffered"});
         locker.send("LOCK TABLES dc24h.dc24h_bans WRITE; SELECT 'locked';\n");
@@ -540,6 +548,14 @@ private:
                    "AND STATE LIKE 'Waiting%' AND INFO LIKE '%FROM dc24h_bans%'") == "0") {
             require(std::chrono::steady_clock::now() < deadline, "Ban refresh did not wait for the table lock");
             std::this_thread::sleep_for(50ms);
+        }
+        const auto initial = fetch_status(api.endpoint, api.token);
+        for (;;) {
+            std::this_thread::sleep_for(50ms);
+            const auto next = fetch_status(api.endpoint, api.token);
+            require(next.at("database") == initial.at("database"), "API refreshed a pending SQL observation");
+            if (next.at("observation") != initial.at("observation")) { break; }
+            require(std::chrono::steady_clock::now() < deadline, "Hub reactor did not publish during blocked SQL");
         }
         hub.signal(SIGTERM, "Hub with blocked ban refresh");
         require(hub.wait(4s, "Hub with blocked ban refresh") == 0, "Blocked database prevented clean hub shutdown");
@@ -563,7 +579,7 @@ private:
             outage(resilience, api, port);
         }
         if (core) {
-            stop_with_locked_bans(hub);
+            stop_with_locked_bans(hub, api);
         } else {
             hub.signal(SIGTERM, "Database-enabled hub");
         }
@@ -588,7 +604,7 @@ private:
         contains(polish.out, "Połączenie z bazą");
         const auto status = cli({"--language", "pl", "--database-status"});
         status.expect(0);
-        contains(status.out, "Wersja schematu bazy danych=14");
+        contains(status.out, "Wersja schematu bazy danych=15");
 
         const auto connection_refused = [&] {
             const auto result = cli({"--check-database"});

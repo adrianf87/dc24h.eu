@@ -1,6 +1,7 @@
 #include "policy.hpp"
 #include "dc24h/accounts/adc_authentication.hpp"
 #include "dc24h/bans/repository.hpp"
+#include "dc24h/bans/plans.hpp"
 
 #include <utility>
 
@@ -15,6 +16,9 @@ void wait_for_refresh(std::stop_token stop) {
 
 PolicyUpdates::PolicyUpdates(const Settings& settings, logging::Logger& logger) {
     if (!settings.database.enabled) { return; }
+    if (settings.database_checked_at) {
+        database_observation = api::DatabaseObservation{true, *settings.database_checked_at};
+    }
     telemetry.enabled = true;
     telemetry.last_success_at = bans::Directory::now();
     ban_worker = std::jthread([this, &logger, options = settings.database, previous = settings.login.bans]
@@ -27,6 +31,7 @@ PolicyUpdates::PolicyUpdates(const Settings& settings, logging::Logger& logger) 
             try {
                 database::Connection db(options);
                 reachable = true;
+                try { bans::Plans(db).activate_due(now); } catch (...) {}
                 next = bans::Repository(db).load(now);
             } catch (const database::Error& error) {
                 if (error.kind() == database::ErrorKind::connection) { reachable = false; }
@@ -37,7 +42,8 @@ PolicyUpdates::PolicyUpdates(const Settings& settings, logging::Logger& logger) 
             bool reachability_changed{}, ban_state_changed{};
             {
                 std::lock_guard lock(mutex);
-                reachability_changed = std::exchange(database_reachable, reachable) != reachable;
+                reachability_changed = database_observation && database_observation->reachable != reachable;
+                database_observation = api::DatabaseObservation{reachable, std::chrono::system_clock::now()};
                 ban_state_changed = std::exchange(telemetry.degraded, degraded) != degraded;
                 if (next) {
                     chat::add_saturating(telemetry.reads, 1);
@@ -111,6 +117,6 @@ PolicyUpdates::Snapshot PolicyUpdates::apply(adc::LoginHub& hub) {
     }
     if (policy) { hub.replace_authentication(std::move(*policy)); }
     std::lock_guard read(mutex);
-    return {telemetry, database_reachable};
+    return {telemetry, database_observation};
 }
 } // namespace dc24h::windows

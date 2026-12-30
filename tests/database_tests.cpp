@@ -1,6 +1,7 @@
 #include "dc24h/database/database.hpp"
 
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <cstdio>
 #include <filesystem>
@@ -64,6 +65,10 @@ void unit() {
     rejects([&] { validate(options); });
     options.host.clear();
     options.port = 3306;
+    options.socket = "/" + std::string(sizeof(sockaddr_un::sun_path) - 2, 'x');
+    validate(options);
+    options.socket.push_back('x');
+    rejects([&] { validate(options); });
     options.socket = "/tmp/db.sock";
     for (const auto value : {"", "db-name", "db`name", "db;DROP", "db/name"}) {
         options.name = value; rejects([&] { validate(options); });
@@ -98,7 +103,7 @@ void unit() {
     require(::chmod(password.c_str(), 0600) == 0);
 
     const auto parent = dir / "private";
-    std::filesystem::create_directory(parent);
+    require(::mkdir(parent.c_str(), 0700) == 0);
     std::filesystem::copy_file(password, parent / "password");
     const auto alias = dir / "alias";
     std::filesystem::create_directory_symlink(parent, alias);

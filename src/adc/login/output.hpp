@@ -5,8 +5,8 @@
 namespace dc24h::adc {
 
 template<class Packet>
-bool LoginHub::enqueue_shared(Peer& peer, std::shared_ptr<const Packet> frame) {
-    return enqueue_frame(peer, {std::move(frame), Completion::observe}, OutputPolicy::ordinary);
+bool LoginHub::enqueue_shared(Peer& peer, std::shared_ptr<const Packet> frame, OutputPolicy policy) {
+    return enqueue_frame(peer, {std::move(frame), Completion::observe}, policy);
 }
 
 } // namespace dc24h::adc

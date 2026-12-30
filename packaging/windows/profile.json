@@ -1,14 +1,24 @@
 {
   "schema": 1,
   "platform": "windows-x64",
-  "builds": ["20348", "26100"],
-  "version": "0.9.20-rc.2+build.94",
-  "from": ["0.9.20-rc.2+build.92", "0.9.20-rc.2+build.93", "0.9.20-rc.2+build.94"],
-  "hub_migration": 14,
+  "builds": [
+    "20348",
+    "26100"
+  ],
+  "version": "0.9.20-rc.2+build.96",
+  "from": [
+    "0.9.20-rc.2+build.95",
+    "0.9.20-rc.2+build.96"
+  ],
+  "hub_migration": 15,
   "webadmin_migration": 11,
   "program": "ProgramFiles/dc24h",
   "state": "ProgramData/dc24h",
   "service": "dc24h",
   "account": "NT SERVICE\\dc24h",
-  "private_acl": ["SYSTEM", "BUILTIN\\Administrators", "NT SERVICE\\dc24h"]
+  "private_acl": [
+    "SYSTEM",
+    "BUILTIN\\Administrators",
+    "NT SERVICE\\dc24h"
+  ]
 }

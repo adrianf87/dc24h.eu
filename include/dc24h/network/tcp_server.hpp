@@ -5,6 +5,7 @@
 #include "dc24h/admin/kick.hpp"
 #include "dc24h/admin/live_moderation.hpp"
 #include "dc24h/admin/mute.hpp"
+#include "dc24h/adc/output_limits.hpp"
 
 #include "dc24h/security/limits.hpp"
 #include "dc24h/security/authentication_limits.hpp"
@@ -25,6 +26,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -32,7 +34,7 @@
 
 namespace dc24h::logging { class Logger; }
 namespace dc24h::admin { class LiveHubCommands; }
-namespace dc24h::adc { class AuthenticationSource; }
+namespace dc24h::adc { class AuthenticationSource; class LoginHub; }
 namespace dc24h::adcs { class Context; }
 
 namespace dc24h::network {
@@ -96,6 +98,7 @@ struct Options {
     std::function<std::shared_ptr<const LiveSettings>()> current_live_settings;
     std::shared_ptr<admin::LiveHubCommands> hub_commands;
     std::string maxmind_directory;
+    std::size_t output_per_client_bytes{adc::default_client_output_bytes};
 };
 
 struct Statistics {
@@ -133,6 +136,9 @@ struct Statistics {
     bool listeners_started{}, accepting{}, accept_cooldown{}, connection_capacity_available{};
     std::uint64_t accept_pauses{};
     security::TransportStatistics transport_security{};
+    std::optional<users::CapacityStatus> user_capacity_status{};
+    std::optional<std::int64_t> observed_unix_ms{};
+    std::optional<std::chrono::steady_clock::time_point> observed_at{};
 };
 
 class TcpServer final {
@@ -168,8 +174,7 @@ public:
     void publish_authentication(std::shared_ptr<const adc::AuthenticationSource> policy) noexcept;
     void note_ban_refresh(bool success) noexcept;
     // Bounded single-slot handoff; the reactor alone changes live sessions.
-    [[nodiscard]] std::optional<admin::KickError> request_kick(admin::VerifiedKickActor actor,
-        std::uint64_t target,std::string_view reason);
+    [[nodiscard]] bool run_moderation(std::function<void(adc::LoginHub&)> action);
     // Plain copy of ready sessions. The mutex guards this copy only.
     // Session models stay on the reactor thread.
     [[nodiscard]] users::PresenceDirectory presence() const;
@@ -178,11 +183,11 @@ public:
 
 private:
     bool restart_requested_{};
-    struct KickJob;
+    struct ModerationJob;
     struct Reactor;
     void wake_reactor() noexcept;
-    std::mutex kick_mu_;
-    std::shared_ptr<KickJob> kick_job_;
+    std::mutex moderation_mu_;
+    std::shared_ptr<ModerationJob> moderation_job_;
     logging::Logger& logger_;
     Options options_;
     int wake_fd_{-1};
@@ -224,14 +229,17 @@ private:
     std::atomic<std::uint64_t> sessions_created_{0}, sessions_completed_{0};
     std::atomic<std::uint64_t> login_samples_{0}, login_last_ms_{0}, login_max_ms_{0};
     std::atomic<std::uint64_t> reactor_samples_{0}, reactor_last_ms_{0}, reactor_max_ms_{0};
+    std::atomic<std::int64_t> observed_unix_ms_{0};
+    std::atomic<std::chrono::steady_clock::time_point> observed_at_{};
     std::array<std::atomic<std::uint64_t>, chat::statistic_names.size()> chat_statistics_{};
     std::array<std::atomic<std::uint64_t>, search::statistic_names.size()> search_statistics_{};
     std::atomic<std::uint64_t> tracked_searches_{};
     std::array<std::atomic<std::uint64_t>, transfers::statistic_names.size()> transfer_statistics_{};
     std::array<std::atomic<std::uint64_t>, admin::kick_statistic_names.size()> kick_statistics_{};
     std::array<std::atomic<std::uint64_t>, admin::mute_statistic_names.size()> mute_statistics_{};
-    mutable std::mutex presence_mu_;
+    mutable std::mutex user_snapshot_mu_;
     users::PresenceDirectory presence_{};
+    std::optional<users::CapacityStatus> user_capacity_status_{};
 };
 
 } // namespace dc24h::network

@@ -100,6 +100,8 @@ if(DC24H_ENABLE_DATABASE)
         src/platform/windows/stage4_pipe.cpp
         src/api/http.cpp
         src/api/accounts/kick.cpp
+        src/api/accounts/ban_projection.cpp
+        src/api/accounts/live_bans.cpp
         src/api/accounts/hub_profile.cpp
         src/api/accounts/hublist.cpp
         src/api/accounts/live_language.cpp
@@ -128,9 +130,14 @@ if(DC24H_ENABLE_DATABASE)
         src/api/http.cpp
         src/api/accounts/stage4_account.cpp
         src/api/accounts/stage4_admin.cpp
+        src/api/accounts/ban_decisions.cpp
+        src/api/accounts/moderation_cases.cpp
+        src/api/accounts/moderation_controls.cpp
+        src/api/accounts/kick_history.cpp
         src/api/accounts/session.cpp
         src/api/accounts/maintenance.cpp
         src/api/accounts/bans.cpp
+        src/api/accounts/ban_projection.cpp
         src/api/accounts/form.cpp
         src/api/accounts/management.cpp
         src/api/accounts/private_access.cpp
@@ -140,7 +147,7 @@ if(DC24H_ENABLE_DATABASE)
     )
     target_include_directories(dc24h-account-admin PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_link_libraries(dc24h-account-admin PRIVATE dc24h_configuration dc24h_security dc24h_admin
-        dc24h_account_management dc24h_password_security dc24h_registration dc24h_bans
+        dc24h_account_management dc24h_password_security dc24h_registration dc24h_bans dc24h_moderation
         nlohmann_json::nlohmann_json OpenSSL::Crypto ws2_32 advapi32)
     target_link_options(dc24h-account-admin PRIVATE -municode)
     target_compile_options(dc24h-account-admin PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)

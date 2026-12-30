@@ -467,7 +467,7 @@ int main(int argc, char** argv) {
         ::signal(SIGPIPE, SIG_IGN);
         const Executables binaries{argv[1], argv[2], argv[3]};
         ini_directory_replacement(binaries);
-        database_handshake(binaries);
+        if constexpr (DC24H_ENABLE_DATABASE) { database_handshake(binaries); }
         api_bind(binaries);
         api_resource_errors(binaries);
         replacement_socket(binaries);

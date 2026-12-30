@@ -87,7 +87,7 @@ The BOM is allowed at the start of the file. The reader rejects subsequent U+FEF
 | `logging` | `connections` | `off` | `on` or `off`; per-peer INFO events |
 | `logging` | `file` | `stderr` | `stderr` or append-file path |
 
-The first explicit listener removes implicit plaintext. Thus an INI containing only `adcs_listen` enables TLS only. Repeated addresses build that transport's list; `none` must be its only entry. At least one total listener is required, at most 16 across both transports. Equivalent numeric IPv6 duplicates are rejected; repeated port 0 requests independent ephemeral sockets. Wildcards must be explicit. Wildcard/specific-address bind conflicts are detected at actual startup, not by the syntax check.
+The first explicit listener removes implicit plaintext. Thus an INI containing only `adcs_listen` enables TLS only. Repeated addresses build that transport's list. Use `none` on its own. Configure between 1 and 16 listeners across both transports. Validation rejects duplicate addresses and a wildcard paired with another address on the same fixed port in the same address family. IPv4 and IPv6-only sockets can share a port. Use port 0 for independent ephemeral sockets.
 
 Configure IPv4 addresses with IPv4 syntax because IPv6 listeners use IPv6-only sockets.
 

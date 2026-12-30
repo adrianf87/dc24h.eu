@@ -60,7 +60,7 @@ bool allowed(const api::Request& request, Scope scope) {
     switch (scope) {
     case Scope::account:
         return access || (read && request.target == "/api/v1/stage4/identity-summary") ||
-            (write && (request.target == "/api/v1/stage4/admin" || stage4_live_route(request.target)));
+            (write && (request.target == api::stage4_admin_path || stage4_live_route(request.target)));
     case Scope::live:
         return write && stage4_live_route(request.target);
     case Scope::remote:
@@ -139,7 +139,8 @@ std::jthread start(const Protocol& protocol, const std::string& path, PipeTokenP
                 if (!token || !matches(token->mac(protocol.client_proof, session), std::string_view(greeting).substr(digest_size))) { fail(); }
                 channel.write(token->mac(protocol.server_proof, session));
 
-                auto signed_request = channel.read(digest_size + static_cast<DWORD>(api::max_request_bytes));
+                const auto request_limit = protocol.scope == Scope::account ? api::max_request_bytes : api::max_header_bytes;
+                auto signed_request = channel.read(digest_size + static_cast<DWORD>(request_limit));
                 Erase erase_request{signed_request};
                 if (signed_request.size() <= digest_size) { fail(); }
                 const auto wire = std::string_view(signed_request).substr(digest_size);
@@ -168,7 +169,13 @@ std::jthread start(const Protocol& protocol, const std::string& path, PipeTokenP
 
 std::string call(const Protocol& protocol, const std::string& path,
                  const PipeTokenPrincipals& principals, std::string_view request) {
-    if (request.empty() || request.size() > api::max_request_bytes) { fail(); }
+    const auto request_limit = protocol.scope == Scope::account ? api::max_request_bytes : api::max_header_bytes;
+    if (request.empty() || request.size() > request_limit) { fail(); }
+    if (request.size() > api::max_header_bytes) {
+        const auto parsed = api::parse_request(request, true);
+        if (parsed.state != api::ParseState::complete || parsed.request.method != "POST" ||
+            parsed.request.target != api::stage4_admin_path) { fail(); }
+    }
     const Token token(path, &principals);
     const auto pipe = private_pipe::open(protocol.endpoint);
     Channel channel(pipe.get(), max_message);

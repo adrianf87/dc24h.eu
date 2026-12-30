@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -23,6 +24,88 @@ struct Limits {
     friend bool operator==(const Limits&, const Limits&) = default;
 };
 void validate(const Limits& limits);
+
+// Owner-thread sample. Reservations can exceed a newly lowered limit.
+struct CapacityUsage {
+    struct Slots {
+        std::size_t maximum{}, reserved{};
+        [[nodiscard]] std::size_t available() const noexcept { return maximum - std::min(maximum, reserved); }
+        friend bool operator==(const Slots&, const Slots&) = default;
+    };
+    Slots sessions, global;
+    std::array<Slots, accounts::role_catalog.size()> by_rank{};
+    std::size_t adc_sessions{}, adcs_sessions{};
+    friend bool operator==(const CapacityUsage&, const CapacityUsage&) = default;
+};
+
+struct CapacityDenials {
+    struct Counter {
+        std::uint64_t total{}, last_minute{};
+        friend bool operator==(const Counter&, const Counter&) = default;
+    };
+    Counter connections, sessions, global, role_changes, welcome_output, pending_logins, tls_handshakes;
+    std::array<Counter, accounts::role_catalog.size()> by_rank{};
+    friend bool operator==(const CapacityDenials&, const CapacityDenials&) = default;
+};
+
+struct CapacityPressure {
+    static constexpr std::size_t threshold_percent = 90;
+    std::uint64_t sessions_seconds{}, global_seconds{};
+    friend bool operator==(const CapacityPressure&, const CapacityPressure&) = default;
+};
+
+struct CapacityOutput {
+    std::size_t per_client_bytes{}, total_bytes{}, queued_bytes{};
+    friend bool operator==(const CapacityOutput&, const CapacityOutput&) = default;
+};
+
+struct CapacityNegotiation {
+    CapacityUsage::Slots pending_logins;
+    std::optional<CapacityUsage::Slots> tls_handshakes;
+    friend bool operator==(const CapacityNegotiation&, const CapacityNegotiation&) = default;
+};
+
+enum class AdmissionPause { rate, descriptors, resources };
+
+struct CapacityAdmission {
+    std::optional<AdmissionPause> paused;
+    std::uint64_t descriptor_pauses{}, resource_pauses{};
+    std::optional<std::uint64_t> descriptor_limit;
+    void pause(AdmissionPause reason) noexcept;
+    friend bool operator==(const CapacityAdmission&, const CapacityAdmission&) = default;
+};
+
+struct CapacityStatus {
+    CapacityUsage usage;
+    CapacityDenials denials;
+    CapacityPressure pressure;
+    CapacityOutput output;
+    std::uint64_t applied_revision{};
+    CapacityNegotiation negotiation;
+    CapacityAdmission admission{};
+    friend bool operator==(const CapacityStatus&, const CapacityStatus&) = default;
+};
+
+// Used on the reactor thread. Keep one bounded window for all admission gates.
+class CapacityDenialTracker {
+public:
+    using TimePoint = std::chrono::steady_clock::time_point;
+    enum class Gate { connection, session, global, role_change, welcome_output, pending_login, tls_handshake };
+    void record(Gate gate, TimePoint now) noexcept;
+    void record_role(accounts::Role role, TimePoint now) noexcept;
+    [[nodiscard]] CapacityDenials sample(TimePoint now) noexcept;
+private:
+    static constexpr std::size_t gate_count = static_cast<std::size_t>(Gate::tls_handshake) + 1;
+    static constexpr std::size_t window_seconds = 60;
+    using Counts = std::array<std::uint64_t, gate_count + accounts::role_catalog.size()>;
+    using Second = std::chrono::time_point<std::chrono::steady_clock, std::chrono::seconds>;
+    void record(std::size_t index, TimePoint now) noexcept;
+    void advance(TimePoint now) noexcept;
+    Counts total_{}, recent_{};
+    std::array<Counts, window_seconds> buckets_{};
+    std::optional<Second> last_tick_;
+    std::size_t current_bucket_{};
+};
 
 struct UserCapacityLimit {
     std::size_t configured{};
@@ -47,8 +130,9 @@ struct UserCapacityKey {
     std::optional<std::size_t> rank;
     [[nodiscard]] std::string name() const;
     [[nodiscard]] const UserCapacityLimit& limit(const UserCapacity& capacity) const noexcept;
-    void set(UserCapacity& capacity, std::size_t value) const noexcept;
+    void set(UserCapacity& capacity, std::optional<std::size_t> value) const noexcept;
     [[nodiscard]] std::size_t parse(std::string_view value) const;
+    [[nodiscard]] std::optional<std::size_t> parse_override(std::string_view value) const;
 };
 [[nodiscard]] std::optional<UserCapacityKey> user_capacity_key(std::string_view name) noexcept;
 [[nodiscard]] std::array<UserCapacityKey, 1 + accounts::role_catalog.size()> user_capacity_keys() noexcept;

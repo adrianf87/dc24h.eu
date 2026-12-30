@@ -1,6 +1,8 @@
 #include "output.hpp"
 #include "diagnostics.hpp"
 
+#include <tuple>
+
 namespace dc24h::adc {
 using namespace login_detail;
 using admin::HubCommand;
@@ -51,14 +53,32 @@ void LoginHub::force_close_for_output(Peer& peer, users::CloseCause cause) {
 }
 
 bool LoginHub::make_room_for_presence(Peer& peer, std::size_t bytes) {
+    if (bytes <= limits_.output_total - queued_) { return true; }
+
+    // Collect the nonempty queues once. A publication may need to reclaim
+    // several small queues before it fits into the aggregate budget.
+    struct Backlog {
+        Peer* owner;
+        std::size_t priority;
+    };
+    std::vector<Backlog> backlogs;
+    backlogs.reserve(peers_.size());
+    for (const auto& entry : peers_) {
+        if (entry.second->queued != 0) {
+            backlogs.push_back({entry.second.get(), peers_.size() - backlogs.size()});
+        }
+    }
+    const auto priority = [](const Backlog& backlog) {
+        // Prefer immediate closes, then the largest backlog, then the
+        // first peer in traversal order when both priorities match.
+        return std::tuple{backlog.owner->lifecycle.immediate(), backlog.owner->queued, backlog.priority};
+    };
+    const auto smaller = [&](const Backlog& a, const Backlog& b) { return priority(a) < priority(b); };
+    std::make_heap(backlogs.begin(), backlogs.end(), smaller);
     while (bytes > limits_.output_total - queued_) {
-        // Reclaim aborted output first, then make room for presence updates
-        // using the largest actual backlog, including the destination's.
-        const auto largest = std::ranges::max_element(peers_, {}, [](const auto& entry) {
-            const auto& candidate = *entry.second;
-            return std::pair{candidate.lifecycle.immediate() && candidate.queued != 0, candidate.queued};
-        });
-        auto& owner = *largest->second;
+        std::pop_heap(backlogs.begin(), backlogs.end(), smaller);
+        auto& owner = *backlogs.back().owner;
+        backlogs.pop_back();
         force_close_for_output(owner, users::CloseCause::output_limit);
         // The reactor drops an immediate-close transport without retrying its
         // pending write. Any other client's front remains intact.
@@ -129,6 +149,24 @@ void LoginHub::reject(Peer& peer, std::string_view status, std::optional<std::st
     QuitOptions options{};
     options.message = description;options.reconnect_after=reconnect_after;
     if (sid && enqueue(peer, make_quit(*sid, options), Completion::observe, OutputPolicy::required)) { peer.quit_queued = true; }
+}
+
+bool LoginHub::reject_user_capacity(Peer& peer, users::RegistryError error, accounts::Role role) {
+    const auto now = users::Clock::now();
+    std::string_view description;
+    switch (error) {
+    case users::RegistryError::user_capacity_reached:
+        note_capacity_denial(users::CapacityDenialTracker::Gate::global, now);
+        description = "Hub user limit reached";
+        break;
+    case users::RegistryError::role_capacity_reached:
+        capacity_denials_.record_role(role, now);
+        description = "Hub user limit for this role reached";
+        break;
+    default: return false;
+    }
+    reject(peer, "211", {}, description, users::CloseCause::protocol_rejected, now);
+    return true;
 }
 
 void LoginHub::reject_inf(Peer& peer, std::string_view status, std::string_view command, const InfFieldFailure& failure) {
@@ -237,6 +275,7 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
                                          security::allows(auth->role,security::Permission::receive_transfers,limits_.roles)};
         }
         peer.verified_account.reset();
+        observe_moderation_login(peer);
         if (limits_.hub_profile.send_user_info()) {
             // Deliver the optional notice on a best-effort basis after readiness.
             try { send_user_info(peer); }

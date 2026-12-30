@@ -87,7 +87,7 @@ BOM jest dopuszczalny na początku pliku. Parser odrzuca każde dalsze U+FEFF i 
 | `logging` | `connections` | `off` | `on` lub `off`; zdarzenia klientów INFO |
 | `logging` | `file` | `stderr` | `stderr` lub ścieżka pliku append |
 
-Pierwszy jawny nasłuch usuwa domyślny TCP; samo `adcs_listen` włącza wyłącznie TLS. Kolejne wpisy tworzą listę danego transportu. `none` musi być jedynym wpisem. Łącznie wymagany jest co najmniej 1 i najwyżej 16 nasłuchów. Równoważne zapisy IPv6 nie mogą powtarzać portu; port 0 wolno powtarzać dla niezależnych portów systemowych. Wildcard jest jawny. Konflikt wildcard/adres na tym samym porcie może ujawnić się dopiero podczas bind.
+Pierwszy jawny nasłuch usuwa domyślny TCP. Samo `adcs_listen` włącza wyłącznie TLS. Kolejne wpisy tworzą listę danego transportu. `none` musi być jedynym wpisem. Łącznie można skonfigurować od 1 do 16 nasłuchów obu transportów. Walidacja odrzuca zduplikowane adresy oraz adres ogólny połączony z innym adresem z tej samej rodziny na tym samym stałym porcie. Osobne gniazda IPv4 i IPv6 mogą współdzielić numer portu. Wpisy z portem 0 otrzymują niezależne porty systemowe.
 
 Podawaj adresy IPv4 w składni IPv4, ponieważ gniazda IPv6 obsługują wyłącznie IPv6.
 

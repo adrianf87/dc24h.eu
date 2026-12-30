@@ -1,5 +1,32 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 96
+
+- Preserve the UTF-8 BOM, existing translations and line endings when the Linux installer adds missing language entries during an upgrade.
+- Include the static HTTP and HTTPS Apache preview templates in the Stage IV installation and upgrade inventory.
+- Report changed or untracked destinations and npm inventory problems in the offline upgrade plan.
+- Reset WebAdmin connection, search and transfer histories when a hub service action triggers a fresh status read.
+- Preserve the reactor sample time in Linux and Windows status responses. Remote WebAdmin bounds the age of replies, and local WebAdmin marks stale samples as historical even while the API answers.
+- Show the hub's latest MariaDB reachability result and check time in the local WebAdmin database view.
+- Check the hub instance before reserving a Stage IV kick slot so a stale request leaves the valid request able to run within the same second.
+- Carry forward the Build 95 moderation workflows, including replayable Stage IV ban receipts and consistent reads of ban records and policy revisions.
+- Report effective user and session capacity in the API and WebAdmin. Restore configured user limits from WebAdmin or the hub command.
+- Report connection, session, global user and role capacity denials along with time spent at or above the session and user occupancy thresholds. Show when the running hub has applied a saved limit.
+- Preview the effects of user limit edits in WebAdmin and detect edits based on a stale override. Report welcome queue denials and expose the per-connection output budget as a startup setting.
+- Keep ADC command-handling allocation failures local to the affected session, including failures while preparing status replies.
+- Preserve the original close deadline when the hub starts closing a TCP connection after the peer sends FIN.
+- Send the current hub name and description at login if the profile changed after the client's early ADPING reply.
+- Add Build 96 upgrade metadata for Linux and Windows. The Linux installer supports upgrades from Build 94 and Build 95. The Windows package supports Build 95 with matching migration levels. Build 96 uses hub schema 15 and WebAdmin schema 11.
+
+## dc24h.eu RC.2 Build 95
+
+- Add private warnings, session-specific kick previews, cancellable delayed kicks, flood observations, technical reconnect checks, approved redirects and small groups of independently resolved kicks.
+- Show kick history with categories, instance IDs, reason text, role-gated staff notes and the outcome of the original request after a retry.
+- Preview normalized ban targets and their observed impact. Show the database decision and the policy accepted by the running instance, including overlapping rules and earlier observed activation.
+- Add short cooldowns, atomic replacements and batches, checked imports, scheduled bans, independent approval and review queues.
+- Add moderation cases, appeals, an account inbox with optional email notices, bounded staff duties, account feature restrictions and rule-specific exceptions for authenticated ADCS users.
+- Ship migration 15 and the Build 95 upgrade inventory for Linux and Windows. Stage IV keeps schema version 11.
+
 ## dc24h.eu RC.2 Build 94
 
 - Use shared INI hub policies on Windows and allow multiple IPv4 and IPv6 listeners in one instance. Run the command bot, durable ADC moderation and hublist registration with the shared C++ logic.

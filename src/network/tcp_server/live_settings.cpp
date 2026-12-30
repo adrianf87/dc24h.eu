@@ -4,7 +4,6 @@ namespace dc24h::network {
 using namespace tcp_detail;
 
 void TcpServer::Reactor::update_running_hub() {
-    update_access_policy();
     if (server.options_.current_live_settings) {
         auto settings = server.options_.current_live_settings();
         if (settings && settings != active_settings) {
@@ -17,15 +16,18 @@ void TcpServer::Reactor::update_running_hub() {
         }
     }
     login.poll_moderation();
-    std::shared_ptr<KickJob> job;
+    std::shared_ptr<ModerationJob> job;
     {
-        std::lock_guard lock(server.kick_mu_);
-        job=std::move(server.kick_job_);
+        std::lock_guard lock(server.moderation_mu_);
+        job = std::move(server.moderation_job_);
     }
     if(job){
         std::lock_guard lock(job->mutex);
         if(!job->cancelled){
-            job->result=login.kick_verified(job->actor,job->target,job->reason);
+            try {
+                job->action(login);
+                job->completed = true;
+            } catch (...) { job->cancelled = true; }
             job->done.notify_one();
         }
     }

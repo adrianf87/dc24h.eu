@@ -15,7 +15,9 @@
 namespace {
 using namespace process_test;
 
-constexpr std::string_view preview = "<!doctype html><title>dc24h.eu</title><h1>HTTPS preview fixture</h1>\n";
+constexpr std::string_view preview =
+    "<!doctype html><html data-webadmin-mode=\"static-preview\">"
+    "<title>dc24h.eu</title><h1>Static preview fixture</h1></html>\n";
 constexpr std::string_view secret = "PRIVATE_FIXTURE_NOT_FOR_HTTP";
 
 bool ipv6_available() {
@@ -88,14 +90,8 @@ TlsCredentials fullchain(const TlsCredentials& leaf, const TlsCredentials& issue
     return {path, leaf.key};
 }
 
-void check_http(const ApacheFixture& server, const fs::path& ca, bool ipv6, const std::string& source) {
-    for (const auto* host : {apache_hostname, "untrusted.example"}) {
-        const auto result = apache_request(server.http_port(), {.path = "/assets/panel.js?sample=1", .headers = {{"Host", host}}});
-        require(result.status == 301 && result.header("Location") ==
-                "https://dc24h.eu:" + std::to_string(server.https_port()) + "/assets/panel.js?sample=1" &&
-                result.header("Strict-Transport-Security").empty(), "HTTP redirect did not use the canonical host");
-    }
-    const auto get = [&](std::string_view path) { return apache_request(server.https_port(), {.path = path}, ca); };
+void check_preview(unsigned port, const fs::path& ca = {}) {
+    const auto get = [&](std::string_view path) { return apache_request(port, {.path = path}, ca); };
     struct Asset { std::string_view path, mime, content; };
     for (const auto& asset : {Asset{"/", "text/html", preview}, Asset{"/preview.html", "text/html", preview},
                               Asset{"/assets/panel.js", "application/javascript", "dc24h.eu"},
@@ -110,11 +106,11 @@ void check_http(const ApacheFixture& server, const fs::path& ca, bool ipv6, cons
     for (const auto& [path, status] : {std::pair{"/", 200}, {"/admin-api/v1/status", 403}, {"/assets/missing.js", 404}}) {
         const auto result = get(path);
         const auto csp = result.header("Content-Security-Policy");
-        require(result.status == status && result.header("Strict-Transport-Security") == "max-age=300" &&
+        require(result.status == status && result.header("Strict-Transport-Security") == (ca.empty() ? "" : "max-age=300") &&
                 csp.find("frame-ancestors 'none'") != csp.npos && csp.find("form-action 'none'") != csp.npos &&
                 result.header("Permissions-Policy").find("camera=()") != csp.npos &&
                 result.header("X-Content-Type-Options") == "nosniff" && result.header("Referrer-Policy") == "no-referrer" &&
-                result.header("X-Frame-Options") == "DENY", "Missing HTTPS security header: " + std::string(path));
+                result.header("X-Frame-Options") == "DENY", "Unexpected preview response: " + std::string(path));
     }
     for (const auto* path : {"/admin-api", "/admin-api/v1/status", "/api/v1/health", "/.env", "/secret",
                              "/assets/private.PEM.js", "/assets/admin.token.js", "/assets/denied.js", "/index.html",
@@ -123,7 +119,16 @@ void check_http(const ApacheFixture& server, const fs::path& ca, bool ipv6, cons
         require(result.status == 403 && result.body.find(secret) == result.body.npos,
                 "Unexpected result for private path: " + std::string(path));
     }
+}
 
+void check_https(const ApacheFixture& server, const fs::path& ca, bool ipv6, const std::string& source) {
+    for (const auto* host : {apache_hostname, "untrusted.example"}) {
+        const auto result = apache_request(server.http_port(), {.path = "/assets/panel.js?sample=1", .headers = {{"Host", host}}});
+        require(result.status == 301 && result.header("Location") ==
+                "https://dc24h.eu:" + std::to_string(server.https_port()) + "/assets/panel.js?sample=1" &&
+                result.header("Strict-Transport-Security").empty(), "HTTP redirect did not use the canonical host");
+    }
+    check_preview(server.https_port(), ca);
     if (!source.empty()) {
         for (const auto* path : {"/", "/assets/panel.js", "/assets/alias.js", "/icons/sample.js"}) {
             const auto response = apache_request(server.https_port(), {.path = path}, ca, false, source);
@@ -218,11 +223,15 @@ void expect_startup_failure(ApacheOptions options, const TlsCredentials& invalid
     throw std::runtime_error("Apache started with invalid certificates");
 }
 
-void run(const std::string& apache, const fs::path& modules, const fs::path& example,
+void run(const std::string& apache, const fs::path& modules, const fs::path& http_template, const fs::path& https_template,
          const std::string& openssl, bool require_network) {
     const TestDirectory directory("dc24h-apache-https");
-    const auto assets = directory.path / "webadmin";
+    const auto assets = directory.path / "webadmin assets";
     const auto inherited = prepare_assets(assets);
+    {
+        const ApacheFixture server({apache, modules, http_template, assets, {}, false, inherited});
+        check_preview(server.http_port());
+    }
     const TlsTestCredentials fixture(openssl, directory.path);
     const auto ca = fixture.authority("root", "WebAdmin test CA");
     const auto issuer = fixture.issue("issuer", ca, "WebAdmin test issuer",
@@ -234,10 +243,10 @@ void run(const std::string& apache, const fs::path& modules, const fs::path& exa
     expect_network(ipv6, require_network, "IPv6 loopback is unavailable");
     expect_network(!source.empty(), require_network, "No non-loopback IPv4 source address is available");
 
-    ApacheOptions options{apache, modules, example, assets, rsa_chain, ipv6, inherited};
+    ApacheOptions options{apache, modules, https_template, assets, rsa_chain, ipv6, inherited};
     {
         const ApacheFixture server(options);
-        check_http(server, ca.cert, ipv6, source);
+        check_https(server, ca.cert, ipv6, source);
         check_ciphers(server.https_port(), ca.cert, false);
         check_legacy_tls(server.https_port(), ca.cert);
         expect_verification_failure(server.https_port(), {}, X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY);
@@ -278,10 +287,10 @@ void run(const std::string& apache, const fs::path& modules, const fs::path& exa
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 5 || (argc == 6 && std::string_view(argv[5]) == "--require-network"),
-                "Expected Apache, its module directory, HTTPS template, OpenSSL and optional --require-network");
+        require(argc == 6 || (argc == 7 && std::string_view(argv[6]) == "--require-network"),
+                "Expected Apache, its module directory, HTTP and HTTPS templates, OpenSSL and optional --require-network");
         ::signal(SIGPIPE, SIG_IGN);
-        run(argv[1], argv[2], argv[3], argv[4], argc == 6);
+        run(argv[1], argv[2], argv[3], argv[4], argv[5], argc == 7);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

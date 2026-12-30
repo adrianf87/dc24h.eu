@@ -8,7 +8,7 @@ import type { Identity, Stage4Store } from "./stage4-store.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PublicUpstreamError } from "./public-backend.ts";
 import type { HubRead, PublicBackend, PublicBackendGrant } from "./public-backend.ts";
-import { readAdminInput } from "./public-admin.ts";
+import { liveModerationOperation, readAdminInput } from "./public-admin.ts";
 import { createPublicEmailCodeGate, PUBLIC_WEBADMIN_ORIGIN } from "./public-email-code.ts";
 import { isWebAdminOrigin } from "./stage4-apache-site.ts";
 import type { RemoteRateLimitStore } from "./remote-rate-limit-store.ts";
@@ -64,10 +64,10 @@ const exactFields = (object: Record<string, unknown>, names: string[]) =>
 const validActor = (value: unknown): value is string =>
   typeof value === "string" && /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
 
-async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function body(req: IncomingMessage, maximum = 2048): Promise<Record<string, unknown>> {
   const length = req.headers["content-length"];
   if (req.headers["transfer-encoding"] || !/^[1-9]\d{0,3}$/.test(String(length)) ||
-      Number(length) > 2048 || req.headers["content-type"] !== "application/json") throw Error("bad_body");
+      Number(length) > maximum || req.headers["content-type"] !== "application/json") throw Error("bad_body");
   const chunks: Buffer[] = [];
   let bytes = 0;
   const deadline = setTimeout(() => req.destroy(), 10_000);
@@ -76,7 +76,7 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
     for await (const part of req) {
       const data = part as Buffer;
       chunks.push(data); bytes += data.length;
-      if (bytes > 2048) throw Error("bad_body");
+      if (bytes > maximum) throw Error("bad_body");
     }
     if (bytes !== Number(length)) throw Error("bad_body");
     const full = Buffer.concat(chunks);
@@ -297,7 +297,7 @@ export function publicGateway(deps: PublicGatewayDependencies) {
 const registrationRoutes = new Map([...routes,
   ["register/send", "POST"], ["register/verify", "POST"], ["password/change", "POST"],
   ["password/reset/send", "POST"], ["password/reset/confirm", "POST"],
-  ["identity-summary", "GET"], ["admin", "POST"], ["tls/renewal", "GET"], ["tls/renewal/check", "POST"], ["tls/renewal/run", "POST"],
+  ["identity-summary", "GET"], ["admin", "POST"], ["appeal", "POST"], ["tls/renewal", "GET"], ["tls/renewal/check", "POST"], ["tls/renewal/run", "POST"],
   ["maxminddb", "GET"], ["maxminddb/automatic", "POST"]]);
 const hubReads = new Map<string, HubRead>([
   ["hub/health", "health"], ["hub/ready", "ready"],
@@ -421,6 +421,15 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         initials.set(token, t + minutes);
         return reply(res, 200, { schema: 1, csrf: db.csrf("init", token), ...transport },
           [cookie(initialCookie, token, 60)]);
+      }
+      if (endpoint === "appeal") {
+        if (!takeInitial(req, supplied)) return reply(res, 403, { error: "csrf_required" });
+        if (!await limited(endpoint, ip, 60, 6)) return rateLimited();
+        const data = await body(req).catch(() => null);
+        const input = data && readAdminInput({ ...data, operation: "appeals.public" });
+        if (!input) return reply(res, 400, { error: "bad_request" });
+        const result = input.parse(await backend.adminOperation(input.operation,input.values,""));
+        return reply(res, 200, { schema: 1, data: result });
       }
       if (endpoint === "login/send" || endpoint === "register/send") {
         if (!takeInitial(req, supplied))
@@ -602,11 +611,14 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         const admin = endpoint === "admin";
         const staff = ["owner", "administrator"].includes(active.identity.role);
         const auditReader = admin && ["operator", "moderator", "vip"].includes(active.identity.role);
-        if (!staff && !auditReader) return reply(res, 403, { error: "forbidden" });
+        if (!staff && !admin) return reply(res, 403, { error: "forbidden" });
         if (admin && !db.isCsrf("session", token, supplied)) return reply(res, 403, { error: "csrf_required" });
-        const input = admin ? readAdminInput(await body(req).catch(() => ({}))) : null;
+        const input = admin ? readAdminInput(await body(req, staff ? 8192 : 4096).catch(() => ({}))) : null;
         if (admin && !input) return reply(res, 400, { error: "bad_request" });
-        if (!staff && input?.operation !== "audit.list") return reply(res, 403, { error: "forbidden" });
+        if (input?.operation === "appeals.public") return reply(res, 403, { error: "forbidden" });
+        if (!staff && !input?.operation.startsWith("my.") &&
+            !(auditReader && (input?.operation === "audit.list" || input?.operation === "kicks.list" || input?.operation === "kicks.detail")))
+          return reply(res, 403, { error: "forbidden" });
         if (input?.operation.startsWith("hublist.") && input.operation !== "hublist.status" && active.identity.role !== "owner")
           return reply(res, 403, { error: "forbidden" });
         if (input && (input.operation.startsWith("service.") || input.operation.startsWith("configuration."))) {
@@ -617,7 +629,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         if (capabilities && ((hubRead && !capabilities.hubMonitor) ||
             (!capabilities.tlsControl && input?.operation.startsWith("certificates.")) ||
             (!capabilities.hubControl && input &&
-              (input.operation.startsWith("hub.") || input.operation.startsWith("hublist.") || input.operation === "kick.live"))))
+              (input.operation.startsWith("hub.") || input.operation.startsWith("hublist.") || liveModerationOperation(input.operation)))))
           return reply(res, 501, { error: "not_implemented" });
         if (!await limited(endpoint, ip, admin ? 120 : 300, admin ? 20 : 30,
           [[endpoint + ":actor:" + active.identity.id, admin ? 20 : 30, minutes]])) return rateLimited();
@@ -639,6 +651,11 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
               return reply(res, error.status, { error: "invalid_certificate" });
             if (input?.operation.startsWith("certificates.") && error.code === "certificates_unavailable")
               return reply(res, 503, { error: "certificates_unavailable" });
+            if (input && (liveModerationOperation(input.operation) || input.operation.startsWith("kicks.") ||
+                input.operation.startsWith("bans.")) &&
+                typeof error.code === "string" &&
+                ["already_closing", "stale_session", "operation_conflict", "ban_capacity", "approval_required"].includes(error.code))
+              return reply(res, error.status, { error: error.code });
             if ([400, 403, 404, 409].includes(error.status)) return reply(res, error.status, { error: "operation_refused" });
             if (hubRead === "ready" && error.status === 503) return reply(res, 503, { error: "not_ready_or_unavailable" });
           }

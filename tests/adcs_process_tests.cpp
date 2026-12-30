@@ -76,6 +76,7 @@ public:
         };
         probe(true, false);
         running.stop();
+        ERR_raise(ERR_LIB_USER, 1);
         first->expect_eof();
         second->expect_eof();
         first.reset();
@@ -340,8 +341,10 @@ public:
                                                "parser_work_burst=67108864\n"});
         const auto context = trust_loopback_certificate(running.cert());
         std::vector<std::unique_ptr<AdcPeer>> clients;
+        // Allow instrumented builds time to process the full batch of keepalives.
+        constexpr auto stream_io_timeout = 20s;
         for (unsigned index = 0; index < 12; ++index) {
-            auto client = std::make_unique<AdcPeer>(running.connect_socket(true, 10s), &context);
+            auto client = std::make_unique<AdcPeer>(running.connect_socket(true, stream_io_timeout), &context);
             client->login("Throughput" + std::to_string(index), index + 1);
             clients.push_back(std::move(client));
         }

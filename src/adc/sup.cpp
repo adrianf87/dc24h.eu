@@ -17,6 +17,17 @@ bool contains(const std::vector<std::string>& features, std::string_view name) n
     const auto found = std::lower_bound(features.begin(), features.end(), name);
     return found != features.end() && *found == name;
 }
+
+template <typename Visitor>
+void for_each_reply_feature(const std::vector<std::string>& local, SessionHash hash, const Visitor& visit) {
+    const auto selected = hash_feature(hash);
+    visit("BASE");
+    visit(selected);
+    for (const auto& feature : local) {
+        if (feature != "BASE" && feature != selected) { visit(feature); }
+    }
+}
+
 std::optional<SupportError> apply(std::vector<std::string>& candidate, const Message& message) {
     std::optional<std::size_t> positional_count;
     if (message.type != MessageType::hub || message.kind != Command::sup || message.command != "SUP" ||
@@ -87,11 +98,9 @@ std::optional<Message> SupportNegotiation::initial_reply() const {
     if (!hash_) { return std::nullopt; }
     Message reply{MessageType::info, "SUP", Command::sup, {}, {}, {}, {}, {}};
     reply.parameters.reserve(local_.size());
-    reply.parameters.emplace_back("ADBASE");
-    reply.parameters.emplace_back("AD" + std::string(hash_feature(*hash_)));
-    for (const auto& feature : local_) {
-        if (feature != "BASE" && feature != hash_feature(*hash_)) { reply.parameters.push_back("AD" + feature); }
-    }
+    for_each_reply_feature(local_, *hash_, [&](std::string_view feature) {
+        reply.parameters.emplace_back("AD").append(feature);
+    });
     reply.positional_count = reply.parameters.size();
     return reply;
 }
@@ -104,19 +113,26 @@ std::optional<std::string> SupportNegotiation::initial_reply_line() const {
 
 ProtocolConnection::ProtocolConnection(SupportPolicy policy) : support_(std::move(policy)) {}
 
-ProtocolResult ProtocolConnection::check_support_reply(const Message& message) const {
+ProtocolResult ProtocolConnection::check_support_reply(const Message& message) const noexcept {
     if (message.kind != Command::sup || message.command != "SUP") { return std::nullopt; }
     if (state_.state() == ConnectionState::normal) { return ProtocolError{SupportError::local_update_unsupported}; }
     if (state_.state() == ConnectionState::closing || state_.state() == ConnectionState::disconnected) {
         return ProtocolError{StateError::disconnected};
     }
     if (state_.state() != ConnectionState::protocol) { return ProtocolError{StateError::invalid_state}; }
-    const auto reply = support_.initial_reply();
-    if (!reply || message.type != reply->type || message.source || message.target ||
-        !message.features.empty() || message.parameters != reply->parameters ||
-        (message.positional_count && message.positional_count != reply->positional_count)) {
+    const auto hash = support_.selected_hash();
+    const auto& local = support_.local_features();
+    if (!hash || message.type != MessageType::info || message.source || message.target || !message.features.empty() ||
+        message.parameters.size() != local.size() || message.positional_count.value_or(local.size()) != local.size()) {
         return ProtocolError{SupportError::reply_mismatch};
     }
+    auto parameter = message.parameters.begin();
+    bool matches = true;
+    for_each_reply_feature(local, *hash, [&](std::string_view feature) {
+        const std::string_view token = *parameter++;
+        matches &= token.starts_with("AD") && token.substr(2) == feature;
+    });
+    if (!matches) { return ProtocolError{SupportError::reply_mismatch}; }
     return std::nullopt;
 }
 

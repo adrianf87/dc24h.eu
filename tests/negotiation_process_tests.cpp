@@ -20,11 +20,12 @@ void half_close(int socket) {
 }
 
 void expect_budget_status(AdcPeer& peer, bool identity = false) {
-    const auto status = peer.line();
-    require(status.starts_with("ISTA 240 "), "Missing terminal negotiation status");
-    contains(status, identity ? R"(Identity\sverification)" : R"(Negotiation\sresource)");
-    if (identity) {
-        expect_prefix(peer, "IQUI " + peer.sid + ' ');
+    const std::string reason = identity ? R"(Identity\sverification\srate\slimit\sexceeded)"
+                                        : R"(Negotiation\sresource\slimit\sexceeded)";
+    require(!identity || !peer.sid.empty(), "Identity limit fixture has no SID");
+    expect_line(peer, "ISTA 240 " + reason);
+    if (!peer.sid.empty()) {
+        expect_line(peer, "IQUI " + peer.sid + " MS" + reason);
     }
     peer.expect_eof();
 }
@@ -85,10 +86,12 @@ void cumulative_budgets(const char* binary, const char* openssl, bool encrypted)
     {
         auto hub = make_hub(binary, openssl, "max_login_frames=4\n");
         auto peer = hub.connect(encrypted);
-        peer->write("\n\n\n\n");
+        peer->handshake();
+        peer->write("\n\n\n");
         // The lifetime budget must survive a full frame-rate window.
         std::this_thread::sleep_for(1050ms);
-        peer->write(greeting);
+        require(!peer->input_ready(0ms), "Exact frame budget was rejected");
+        peer->write("\n");
         expect_budget_status(*peer);
         contains(hub.stop(), "event=negotiation_limit");
     }

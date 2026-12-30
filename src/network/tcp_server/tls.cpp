@@ -44,6 +44,7 @@ bool TcpServer::Reactor::finish_terminal_close(Iterator iterator, std::optional<
             if (expire(iterator, Clock::now())) { return true; }
             const auto result = connection.tls->receive(connection.input.data(), connection.input.size());
             if (result.status == adcs::IoStatus::complete) {
+                connection.clear_input(result.bytes);
                 connection.tls_close_wait = adcs::IoStatus::want_read;
                 connection.received += result.bytes;
                 server.received_bytes_.fetch_add(result.bytes);

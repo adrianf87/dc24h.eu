@@ -1,5 +1,9 @@
 # Użytkownicy WebAdmin
 
+## RC.2 Build 96
+
+Po wznowieniu karty WebAdmin od razu sprawdza wiek katalogu. Po 15 sekundach ukrywa listę i podgląd poleceń, również po wstrzymaniu odliczania przez przeglądarkę.
+
 ## RC.2 Build 87
 
 Lokalna strona Użytkownicy odświeża katalog po każdym sprawdzeniu stanu. Podczas wczytywania ukrywa poprzednie wiersze wraz z podglądem poleceń. Po 15 sekundach w miejscu listy pojawia się komunikat z prośbą o odświeżenie. Podczas zamykania hub zwraca dla odczytu katalogu kod HTTP 503. [Pliki aktualizacji Build 87](SERVER_UPGRADE.md#metadane-i-ścieżka-aktualizacji-do-build-87)

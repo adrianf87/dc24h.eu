@@ -21,11 +21,13 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
         } catch (...) { /* Best effort. */ }
     };
     if (connections.size() >= server.options_.max_connections) {
+        login.note_capacity_denial(users::CapacityDenialTracker::Gate::connection, Clock::now());
         reject("connection_limit");
         warn_once(Warning::connection_limit, "Network connection limit reached; excess peer rejected");
         return;
     }
     if (login.sessions().sessions_full()) {
+        login.note_capacity_denial(users::CapacityDenialTracker::Gate::session, Clock::now());
         reject("session_limit");
         warn_once(Warning::session_limit, "User session limit reached; excess peer rejected");
         return;
@@ -34,7 +36,9 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
         const auto admitted_at = Clock::now();
         const auto key = peer_identity(remote);
         const auto address = std::string_view(key).substr(2);
-        if (login.ip_banned(address)) {
+        const auto banned = login.admission_ip_banned(address, secure);
+        login.observe_ip_admission(address, banned);
+        if (banned) {
             reject("ip_banned");
             server.security_rejected_.fetch_add(1);
             return;
@@ -47,9 +51,14 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
             warn_once(Warning::tls_rate, "ADCS handshake start rate reached; peer rejected");
             return;
         }
-        const auto admitted = peer_limiter.admit(key, admitted_at, secure, peer_ipv6_prefix(remote));
+        const auto [admitted, shared_limit] = peer_limiter.admit_with_details(key, admitted_at, secure, peer_ipv6_prefix(remote));
         if (admitted != Admission::accepted) {
+            using Gate = users::CapacityDenialTracker::Gate;
             server.security_rejected_.fetch_add(1);
+            if (shared_limit) {
+                login.note_capacity_denial(admitted == Admission::tls_handshake_limit ? Gate::tls_handshake : Gate::pending_login,
+                                           admitted_at);
+            }
             if (admitted == Admission::tls_handshake_limit) {
                 ++tls_handshake_rejections;
                 reject("tls_handshake_limit");

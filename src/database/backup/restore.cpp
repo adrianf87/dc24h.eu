@@ -58,7 +58,7 @@ std::uint64_t insert_rows(Connection& connection, const std::vector<std::vector<
             std::string("SELECT 1 FROM ") + std::string(table.name) + " LIMIT 1 FOR UPDATE");
         if (!existing.rows.empty()) { refuse(); }
     }
-    const bool legacy = stored.size() < std::size(tables);
+    const bool legacy = stored.size() < pre_moderation_table_count;
     const auto kick_sql = insert_sql(kick_table);
     for (std::size_t index = 0; index < stored.size(); ++index) {
         const auto& table = tables[index];

@@ -11,6 +11,7 @@ import { PublicUpstreamError, type PublicBackendTransport } from "../server/publ
 import { parseWindowsStage4Response, windowsStage4Transport } from "../server/windows-stage4-transport.ts";
 import { parseSnapshot } from "../src/lib/status.ts";
 import { parseHubUsers } from "../src/lib/users.ts";
+import { quotedBanBatch } from "./fixtures.ts";
 import { expectSocketClose, login } from "./windows-hub.ts";
 
 const [executable, directory, adcFixture] = process.argv.slice(2);
@@ -214,6 +215,9 @@ async function exercise(password: string, revision: string, accountId: string, d
       [session, accountId, revision, now, now, now + 60_000]);
 
     assert.deepEqual(await action("session.idle.set", { seconds: "900" }), { seconds: 900 });
+    const preview = await action("bans.batch.preview", { entries: JSON.stringify(quotedBanBatch) }) as
+      { rows: { state: string }[] };
+    assert.deepEqual(preview.rows.map(row => row.state), Array(5).fill("ready"));
     assert.deepEqual(await action("maxminddb.status"), { authorized: true });
     await assert.rejects(action("maxminddb.install"), error => error instanceof PublicUpstreamError && error.status === 404);
     const created = await action("accounts.create", { name: "WinStage4Account", password: randomBytes(32).toString("hex") }) as
@@ -272,7 +276,7 @@ try {
     const bootstrap = join(dirname(executable), "../webadmin/windows-stage4-database.mjs");
     for (let attempt = 0; attempt < 2; attempt++) {
       const result = execFileSync(process.execPath, [bootstrap], { input: provisioning, encoding: "utf8", timeout: 30_000 });
-      assert.deepEqual(JSON.parse(result), { database: "dc24h", native_schema: 14, webadmin_schema: 11, sql_grants: "PASS" });
+      assert.deepEqual(JSON.parse(result), { database: "dc24h", native_schema: 15, webadmin_schema: 11, sql_grants: "PASS" });
     }
   } finally {
     provisioning.fill(0);

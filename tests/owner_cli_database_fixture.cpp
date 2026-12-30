@@ -237,7 +237,7 @@ void enroll_pinger(const OwnerFixture& f, const std::string& owner) {
     f.stopped(invalid);
     contains(f.call(enroll, true), "pinger_id=" + pinger + " pinger_revision=1");
     require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials WHERE account_id=" + pinger) == "1");
-    require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_schema_migrations") == "14");
+    require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_schema_migrations") == "15");
 }
 } // namespace
 

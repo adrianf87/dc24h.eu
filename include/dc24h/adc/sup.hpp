@@ -81,7 +81,7 @@ public:
     void disconnect() noexcept { state_.disconnect(); }
 
 private:
-    [[nodiscard]] ProtocolResult check_support_reply(const Message& message) const;
+    [[nodiscard]] ProtocolResult check_support_reply(const Message& message) const noexcept;
     ConnectionStateMachine state_;
     SupportNegotiation support_;
 };

@@ -12,6 +12,7 @@
 #include "dc24h/security/limits.hpp"
 #include "dc24h/users/limits.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -34,6 +35,11 @@ struct Options {
     int webadmin_hub_pid{};
 };
 void validate(const Options& options);
+
+struct DatabaseObservation {
+    bool reachable;
+    std::chrono::system_clock::time_point checked_at;
+};
 
 struct Snapshot {
     bool core_running{};
@@ -78,7 +84,11 @@ struct Snapshot {
     bool listeners_started{}, accept_cooldown{}, connection_capacity_available{};
     std::uint64_t accept_pauses{};
     security::TransportStatistics transport_security{};
-    std::optional<bool> database_reachable{};
+    std::optional<DatabaseObservation> database_observation{};
+    std::optional<users::CapacityStatus> user_capacity_status{};
+    std::uint64_t user_limit_revision{};
+    std::optional<std::int64_t> observed_unix_ms{};
+    std::optional<std::chrono::steady_clock::time_point> observed_at{};
 };
 // Fixed read-only summary of counters already stored on Snapshot. Decimal
 // strings keep the full uint64 range. No SQL, secrets, names or derived rates.
@@ -87,6 +97,9 @@ struct Snapshot {
 [[nodiscard]] std::string users_json(const users::PresenceDirectory& directory, std::string_view moderation_instance = {});
 [[nodiscard]] std::string share_limits_json(const users::ShareLimits& limits);
 [[nodiscard]] std::string user_capacity_json(const users::UserCapacity& capacity);
+[[nodiscard]] std::string user_capacity_overrides_json(const users::UserCapacity& capacity);
+[[nodiscard]] std::string user_capacity_configuration_json(const users::UserCapacity& capacity);
+[[nodiscard]] std::string user_capacity_status_json(const users::CapacityStatus& status);
 using StatusProvider = std::function<Snapshot()>;
 using FailureHandler = std::function<void()>;
 using AccountHandler = std::function<std::string(const Request&)>;

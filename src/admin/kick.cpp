@@ -1,6 +1,22 @@
 #include "dc24h/admin/kick.hpp"
 #include "dc24h/security/moderation.hpp"
+#include <openssl/rand.h>
+#include <stdexcept>
 namespace dc24h::admin {
+std::string make_moderation_instance() {
+    std::array<unsigned char, 16> random{};
+    if (RAND_bytes(random.data(), static_cast<int>(random.size())) != 1) {
+        throw std::runtime_error("Cannot initialize live moderation");
+    }
+    constexpr char hex[] = "0123456789abcdef";
+    std::string instance;
+    instance.reserve(2 * random.size());
+    for (const auto byte : random) {
+        instance += hex[byte >> 4];
+        instance += hex[byte & 15];
+    }
+    return instance;
+}
 KickError KickCore::check(users::SessionId actor,users::SessionId target,users::TimePoint now) const noexcept {
     const auto source=sessions_.authenticated(actor);
     const auto* destination=sessions_.find(target);

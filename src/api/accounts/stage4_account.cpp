@@ -25,7 +25,7 @@ AccountHandler stage4_account_handler(database::Options options, security::RoleP
             catch (...) { return response(503, "{\"error\":\"tls_unavailable\"}"); }
         }
 #endif
-        if (request.target == "/api/v1/stage4/admin") {
+        if (request.target == stage4_admin_path) {
             bool written = false;
             try { return stage4_admin(request, options, engine, written); }
             catch (const HttpError& error) { return response(error.status,"{\"error\":"+json_string(error.key)+"}"); }
@@ -36,6 +36,9 @@ AccountHandler stage4_account_handler(database::Options options, security::RoleP
                 case admin::ErrorKind::stale: return response(409,"{\"error\":\"stale\"}");
                 case admin::ErrorKind::not_found: return response(404,"{\"error\":\"not_found\"}");
                 case admin::ErrorKind::outcome_unknown: return response(503,"{\"error\":\"outcome_unknown\"}");
+                case admin::ErrorKind::approval_required: return response(409,"{\"error\":\"approval_required\"}");
+                case admin::ErrorKind::ban_capacity: return response(409,"{\"error\":\"ban_capacity\"}");
+                case admin::ErrorKind::operation_conflict: return response(409,"{\"error\":\"operation_conflict\"}");
                 case admin::ErrorKind::unavailable: break;
                 }
             }

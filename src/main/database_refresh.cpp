@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "dc24h/bans/plans.hpp"
 
 namespace dc24h::main_detail {
 
@@ -13,9 +14,9 @@ void wait_for_refresh(const std::stop_token& stop) {
 } // namespace
 
 std::jthread start_ban_refresh(dc24h::logging::Logger& logger, dc24h::network::TcpServer& network,
-    const dc24h::database::Options& database_options, std::atomic<bool>& database_reachable,
+    const dc24h::database::Options& database_options, DatabaseReachability& database_reachability,
     std::shared_ptr<const dc24h::bans::Directory>& initial_bans, const std::stop_token& stopping) {
-    return std::jthread([&logger, &network, &database_options, &database_reachable, previous=std::move(initial_bans), stop=stopping]() mutable {
+    return std::jthread([&logger, &network, &database_options, &database_reachability, previous=std::move(initial_bans), stop=stopping]() mutable {
         bool degraded=false;
         while (!stop.stop_requested()) {
             bool reachable = false;
@@ -23,7 +24,9 @@ std::jthread start_ban_refresh(dc24h::logging::Logger& logger, dc24h::network::T
                 try {
                     dc24h::database::Connection reader(database_options);
                     reachable = true;
-                    auto next = dc24h::bans::Repository(reader).load(dc24h::bans::Directory::now());
+                    const auto now = dc24h::bans::Directory::now();
+                    try { dc24h::bans::Plans(reader).activate_due(now); } catch (...) {}
+                    auto next = dc24h::bans::Repository(reader).load(now);
                     if (stop.stop_requested()) { return false; }
                     if (!previous || *next != *previous) {
                         network.publish_bans(next);
@@ -37,7 +40,7 @@ std::jthread start_ban_refresh(dc24h::logging::Logger& logger, dc24h::network::T
             };
             const bool refreshed = refresh();
             if (stop.stop_requested()) { break; }
-            if (database_reachable.exchange(reachable) != reachable) {
+            if (database_reachability.publish(reachable)) {
                 if (reachable) {
                     logger.info("Database connection recovered");
                     logger.event_json(JsonCategory::hub, "database_recovered");

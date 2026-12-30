@@ -13,7 +13,7 @@ import { publicBackend } from "../server/public-backend.ts";
 import type { PublicBackend } from "../server/public-backend.ts";
 import { stage4SessionDigest } from "../server/stage4-store.ts";
 import type { Stage4Store } from "../server/stage4-store.ts";
-import { snapshot } from "./fixtures.ts";
+import { quotedBanBatch, snapshot } from "./fixtures.ts";
 
 const sessionToken = "a".repeat(64);
 const host = "127.0.0.1:4278";
@@ -21,6 +21,50 @@ const origin = "https://stage4.example.test";
 const csrf = "b".repeat(64);
 const user = { token: sessionToken, issued: Date.now(),
   identity: { id: "7", role: "owner", status: "active", revision: "1" } };
+
+test("Stage IV accepts five full-length escaped ban reasons in one preview", async () => {
+  const entries = JSON.stringify(quotedBanBatch);
+  const body = JSON.stringify({ operation: "bans.batch.preview", entries });
+  assert.ok(Buffer.byteLength(body) > 4096);
+  const db = {
+    session: async (token: string) => token === sessionToken ? user : null,
+    isCsrf: (_scope: string, _token: string, supplied: string) => supplied === csrf,
+    allowed: async () => true,
+    touch: async () => 1800,
+  } as unknown as Stage4Store;
+  const rows = quotedBanBatch.map(entry => ({ ...entry, state: "ready" }));
+  const backend = {
+    async adminOperation(operation: string, values: Record<string, string>, digest: string) {
+      assert.equal(operation, "bans.batch.preview");
+      assert.equal(values.entries, entries);
+      assert.equal(digest, stage4SessionDigest(sessionToken));
+      return { rows, active: "0", capacity: 4096 };
+    },
+  } as unknown as PublicBackend;
+  const server = createServer(databasePublicGateway({
+    db, backend, origin, sendCode: async () => false, sendResetLink: async () => false,
+  }));
+  try {
+    await once(server.listen(0, "127.0.0.1"), "listening");
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const result = await new Promise<{ status?: number; data: unknown }>((resolve, reject) => {
+      const req = request({ hostname: "127.0.0.1", port: address.port, path: "/stage4/v1/admin", method: "POST",
+        headers: { Host: host, Origin: origin, "X-DC24H-Stage4-IP": "192.0.2.10",
+          Cookie: "__Host-dc24h_stage4_session=" + sessionToken, "X-DC24H-Stage4-Csrf": csrf,
+          "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) },
+      }, res => {
+        const chunks: Buffer[] = [];
+        res.on("data", chunk => chunks.push(chunk as Buffer));
+        res.on("error", reject);
+        res.on("end", () => resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString()) }));
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+    assert.deepEqual(result, { status: 200, data: { schema: 1, data: { rows, active: "0", capacity: 4096 } } });
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
 
 test("Stage IV protects MaxMindDB uploads and automatic-update settings with the active Owner session", async () => {
   const directory = await mkdtemp(join(tmpdir(), "dc24h-maxminddb-"));
@@ -355,13 +399,21 @@ test("the share limits API validates role keys and exact byte counts", () => {
   assert.equal(readAdminInput({ ...command, min_share: "-1" }), null);
 });
 
-test("the user limits API requires a positive global limit and accepts a disabled role cap", () => {
+test("the user limits API accepts role cap zero and supports restoring configured values", () => {
   const command = { operation: "hub.users.set", scope: "global", max_users: "100" };
   assert.equal(readAdminInput(command)?.values.max_users, "100");
   assert.equal(readAdminInput({ ...command, max_users: "0" }), null);
   assert.ok(readAdminInput({ ...command, scope: "guest", max_users: "0" }));
+  for (const scope of ["global", "guest"]) {
+    assert.equal(readAdminInput({ ...command, scope, max_users: "default" })?.values.max_users, "default");
+  }
   assert.equal(readAdminInput({ ...command, scope: "unknown" }), null);
   assert.equal(readAdminInput({ ...command, max_users: "65536" }), null);
+  assert.equal(readAdminInput({ ...command, max_users: "defaults" }), null);
+  assert.equal(readAdminInput({ ...command, expected_override: "default" })?.values.expected_override, "default");
+  assert.equal(readAdminInput({ ...command, expected_override: "0" }), null);
+  assert.equal(readAdminInput({ ...command, scope: "guest", expected_override: "0" })?.values.expected_override, "0");
+  assert.equal(readAdminInput({ ...command, expected_override: "65536" }), null);
 });
 
 test("Stage IV requires explicit HTTP configuration and keeps the two cookie namespaces separate", async () => {

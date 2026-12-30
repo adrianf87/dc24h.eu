@@ -129,10 +129,12 @@ export async function exercise(executable: string, directory: string) {
   async function status(online: number, routed = 0) {
     for (let i = 0; i < 15; ++i) {
       const response = await fetch(url + "status");
-      assert.equal(response.status, 200);
-      const value = parseSnapshot(await response.json());
+      const data = await response.json();
+      assert.equal(response.status, 200, data?.error ?? "Windows status adapter");
+      const value = parseSnapshot(data);
       assert.equal(value.server.version, WEBADMIN_VERSION);
       assert.equal(value.database.enabled, !!config.database);
+      if (config.database) assert.ok(value.database.checked_unix_ms);
       assert.equal(value.configuration?.database.transport, "tcp");
       assert.equal(value.configuration?.database.enabled, Boolean(config.database));
       assert.equal(value.dashboard?.users_online, String(value.users.online));

@@ -11,12 +11,47 @@ import { createServer, request } from "node:http";
 import type { RequestListener, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { once } from "node:events";
-import { credentials, middleware } from "../server/local-api.ts";
+import { preview } from "vite";
+import { credentials, localApiPlugin, middleware } from "../server/local-api.ts";
 import { snapshot } from "./fixtures.ts";
 
 const token = "a".repeat(64);
 const statusPath = "/admin-api/v1/status";
 const healthPath = "/admin-api/v1/health";
+
+test("Vite preview serves the static page and bundles", async t => {
+  const root = mkdtempSync(join(tmpdir(), "dc24h-vite-preview-"));
+  const dist = join(root, "dist");
+  let server: Awaited<ReturnType<typeof preview>> | undefined;
+  t.after(async () => {
+    try { await server?.close(); }
+    finally { rmSync(root, { recursive: true, force: true }); }
+  });
+  mkdirSync(join(dist, "assets"), { recursive: true });
+  writeFileSync(join(dist, "preview.html"), "<h1>Static preview</h1>");
+  writeFileSync(join(dist, "index.html"), "<h1>Local WebAdmin</h1>");
+  writeFileSync(join(dist, "remote.html"), "<h1>Remote WebAdmin</h1>");
+  writeFileSync(join(dist, ".dc24h-build.json"), "{}");
+  writeFileSync(join(dist, "assets", "panel.js"), "export const preview = true;");
+  writeFileSync(join(dist, "assets", "notes.txt"), "Local notes");
+  server = await preview({
+    root, configFile: false, plugins: [localApiPlugin()],
+    preview: { host: "127.0.0.1", port: 0, strictPort: true },
+  });
+  const { port } = server.httpServer.address() as AddressInfo;
+  const read = async (path: string) => {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(2000) });
+    return { status: response.status, text: await response.text() };
+  };
+  for (const path of ["/", "/index.html", "/preview.html?lang=pl"]) {
+    assert.deepEqual(await read(path), { status: 200, text: "<h1>Static preview</h1>" }, path);
+  }
+  assert.deepEqual(await read("/assets/panel.js"), { status: 200, text: "export const preview = true;" });
+  for (const path of ["/.dc24h-build.json", "/assets/notes.txt", "/remote.html",
+    "/api/v1/health", statusPath, "/unknown-page"]) {
+    assert.equal((await read(path)).status, 403, path);
+  }
+});
 
 async function listen(server: Server, ...args: [string] | [number, string]) {
   const started = once(server, "listening");
@@ -102,6 +137,19 @@ test("adapter reads status, health and users and always supplies its own credent
   assert.deepEqual(backendRequests, ["/api/v1/status", "/api/v1/health", "/api/v1/users"].map(
     path => ({ path, authorization: "Bearer " + token }),
   ));
+});
+
+test("adapter reports the age of an old reactor sample even when the API answers", async t => {
+  const observed_unix_ms = Date.now() - 20_000;
+  const { get } = await fixture(t, (_req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ ...snapshot, observation: { schema: 1, observed_unix_ms } }));
+  });
+  const response = await get();
+  assert.equal(response.status, 200);
+  assert.equal(response.body.observation.observed_unix_ms, observed_unix_ms);
+  assert.ok(response.body.observation.source_age_ms >= 20_000);
+  assert.ok(response.body.observation.source_age_ms <= Date.now() - observed_unix_ms);
 });
 
 test("the users adapter carries all 64 heavily escaped rows and projects the read-only response", async t => {

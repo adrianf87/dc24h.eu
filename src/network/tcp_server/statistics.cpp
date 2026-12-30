@@ -19,6 +19,7 @@ void TcpServer::note_ban_refresh(bool success) noexcept {
 Statistics TcpServer::statistics() const noexcept {
     // Sample each live gauge before its historical totals and peak. The
     // reactor publishes those historical values before raising the gauge.
+    const auto observed = observed_unix_ms_.load(std::memory_order_acquire);
     Statistics result{active_.load(), accepted_.load(), rejected_.load(), received_bytes_.load(),
             adc_frames_.load(), adc_unknown_.load(), adc_invalid_.load(), adc_keepalives_.load(),
             adcs_handshakes_.load(), adcs_incomplete_.load(),
@@ -54,11 +55,19 @@ Statistics TcpServer::statistics() const noexcept {
     result.transport_security = {tracked_ips_.load(), tracked_ipv6_64_.load(), tracked_ipv6_48_.load(),
         history_rejected_.load(), accept_rate_pauses_.load(), tls_rate_rejected_.load(),
         input_rate_closed_.load(), parser_work_closed_.load()};
+    {
+        std::lock_guard lock(user_snapshot_mu_);
+        result.user_capacity_status = user_capacity_status_;
+    }
+    if (observed != 0) {
+        result.observed_unix_ms = observed;
+        result.observed_at = observed_at_.load(std::memory_order_relaxed);
+    }
     return result;
 }
 
 users::PresenceDirectory TcpServer::presence() const {
-    std::lock_guard lock(presence_mu_);
+    std::lock_guard lock(user_snapshot_mu_);
     return presence_;
 }
 

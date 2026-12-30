@@ -16,6 +16,8 @@
 #include <stop_token>
 #include <thread>
 
+namespace dc24h::api { struct Snapshot; }
+
 namespace dc24h::windows {
 struct Settings {
     std::vector<network::Endpoint> adc_listeners{{"127.0.0.1", 1511}}, adcs_listeners;
@@ -25,6 +27,7 @@ struct Settings {
     bool implicit_listener{true};
     std::filesystem::path maxmind_directory;
     database::Options database;
+    std::optional<std::chrono::system_clock::time_point> database_checked_at;
     adc::LoginLimits login;
     std::shared_ptr<const configuration::Settings> protocol_configuration;
     std::shared_ptr<configuration::HubProfile> editable_profile;
@@ -37,13 +40,14 @@ struct Settings {
 
 struct Status {
     std::mutex mutex;
-    std::string json;
+    std::shared_ptr<const api::Snapshot> snapshot;
     users::PresenceDirectory users;
     std::string moderation_instance;
     hublist::Statistics hublist_statistics;
     std::shared_ptr<const hublist::Settings> sampled_hublist;
-    bool ready{};
+    bool ready{}, ban_degraded{};
     // Set before start_api() so the pipe worker can use it without the snapshot lock.
+    std::shared_ptr<const configuration::HubProfile> profile;
     std::function<bool()> reload_tls;
     std::function<std::string()> maxmind_status;
 };

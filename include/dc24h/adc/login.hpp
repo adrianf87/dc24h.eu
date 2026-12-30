@@ -4,6 +4,7 @@
 #include "dc24h/admin/live_hub_commands.hpp"
 
 #include "dc24h/adc/inf.hpp"
+#include "dc24h/adc/output_limits.hpp"
 #include "dc24h/admin/kick.hpp"
 #include "dc24h/admin/live_moderation.hpp"
 #include "dc24h/admin/mute.hpp"
@@ -32,15 +33,17 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <unordered_map>
 
 namespace dc24h::logging { class EventSink; }
+namespace dc24h::security { class PeerLimiter; }
 
 namespace dc24h::adc {
 struct LoginLimits {
     std::size_t connections{1024};
-    std::size_t output_per_client{256 * 1024};
+    std::size_t output_per_client{default_client_output_bytes};
     std::size_t output_total{16 * 1024 * 1024};
     users::Limits users{};
     // Transport policy: Network always supplies its validated chat limits.
@@ -116,6 +119,11 @@ public:
     [[nodiscard]] const users::Session& session_model(Id id) const;
     [[nodiscard]] std::optional<users::Snapshot> snapshot(Id id) const;
     [[nodiscard]] const users::SessionManager& sessions() const noexcept { return sessions_; }
+    void note_capacity_denial(users::CapacityDenialTracker::Gate gate, users::TimePoint now) noexcept {
+        capacity_denials_.record(gate, now);
+    }
+    [[nodiscard]] users::CapacityStatus capacity_status(users::TimePoint now, const security::PeerLimiter& limiter,
+                                                        bool tls_listener) noexcept;
     void expire_searches(users::TimePoint now) noexcept { (void)search_.expire_searches(now); }
     [[nodiscard]] search::Statistics search_statistics() const noexcept {
         auto value=search_statistics_;value.tracked_searches=search_.tracked_searches();return value;
@@ -127,6 +135,35 @@ public:
     [[nodiscard]] std::optional<users::SessionId> poll_hub_commands();
     std::size_t replace_bans(std::shared_ptr<const bans::Directory> policy);
     [[nodiscard]] bool ip_banned(std::string_view numeric_peer, bans::Timestamp now = bans::Directory::now()) const noexcept;
+    [[nodiscard]] bool admission_ip_banned(std::string_view numeric_peer, bool secure) const noexcept;
+    struct BanImpact {
+        std::size_t ready{}, logging_in{}, staff{}, sampled{};
+        bool truncated{};
+        bans::Timestamp observed_at{};
+    };
+    struct BanTarget {
+        bans::Kind kind;
+        std::string subject;
+        accounts::Role role;
+    };
+    struct BanObservation {
+        std::shared_ptr<const bans::Directory> directory;
+        std::uint64_t sequence{};
+        bans::Timestamp applied_at{}, observed_at{};
+    };
+    [[nodiscard]] BanImpact ban_impact(const bans::Directory& proposal) const noexcept;
+    [[nodiscard]] std::optional<BanTarget> ban_target(admin::VerifiedKickActor actor, Id target) const;
+    [[nodiscard]] std::optional<BanTarget> kick_target(admin::VerifiedKickActor actor, Id target) const;
+    [[nodiscard]] BanObservation ban_observation() noexcept;
+    [[nodiscard]] std::optional<bans::Timestamp> previous_ban_observation(std::uint64_t id, std::uint64_t revision) const noexcept;
+    struct BanWatchReport {
+        std::uint64_t attempts{}, ready{}, refused{}, start_revision{}, latest_revision{};
+        bans::Timestamp started_at{}, ends_at{};
+        bool partial{}, finished{};
+    };
+    bool start_ban_watch(std::uint64_t actor, std::string token, const std::string& subject);
+    [[nodiscard]] std::optional<BanWatchReport> ban_watch(std::uint64_t actor, const std::string& token) const;
+    void observe_ip_admission(std::string_view address, bool refused) noexcept;
     // Null while a configured SQL policy is unavailable. Keep known nickname
     // reservations and revoke authenticated access until a complete read succeeds.
     void replace_authentication(std::shared_ptr<const AuthenticationSource> policy);
@@ -158,7 +195,14 @@ public:
         users::TimePoint now=users::Clock::now());
     // Trusted API actor has already proved account credentials and session.
     [[nodiscard]] admin::KickError kick_verified(admin::VerifiedKickActor actor,Id target,std::string_view reason,
-        users::TimePoint now=users::Clock::now());
+        users::TimePoint now=users::Clock::now(), std::string_view redirect = {});
+    void expect_reconnect(std::uint64_t event, std::uint64_t account, Id previous);
+    [[nodiscard]] std::string_view reconnect_state(std::uint64_t event) const noexcept;
+    [[nodiscard]] admin::KickError warn_verified(admin::VerifiedKickActor actor, Id target, std::string_view reason);
+    [[nodiscard]] std::optional<bans::Timestamp> last_warning(Id target) const noexcept;
+    struct FloodObservation { std::uint64_t refused{}; bans::Timestamp ends_at{}; };
+    [[nodiscard]] admin::KickError observe_flood(admin::VerifiedKickActor actor, Id target, std::string_view reason);
+    [[nodiscard]] std::optional<FloodObservation> observed_flood(admin::VerifiedKickActor actor, Id target) const noexcept;
     [[nodiscard]] admin::MuteError mute(Id actor,Id target,admin::MuteScope scope,bool enabled,
         users::TimePoint now=users::Clock::now());
     [[nodiscard]] std::optional<users::ChatMute> chat_mute(Id id) const noexcept;
@@ -180,20 +224,31 @@ public:
 private:
     [[nodiscard]] std::optional<transfers::Permissions> connection_permissions(users::SessionId id) const noexcept override;
     struct Peer;
+    [[nodiscard]] static std::optional<bans::Decision> session_ban(const bans::Directory& policy,
+        const Peer& peer, bans::Timestamp at) noexcept;
+    [[nodiscard]] bool feature_restricted(const Peer& peer, bans::Feature feature) const noexcept;
+    [[nodiscard]] std::optional<BanTarget> moderation_identity(Id target) const;
+    void observe_moderation_login(const Peer& peer) noexcept;
     struct OutputFrame;
     struct ReceiveAttempts;
+    struct RoleUpdate {
+        Peer* peer;
+        accounts::Role role;
+        std::shared_ptr<const PreparedFrame> announcement;
+    };
     enum class Completion { observe, support, authentication, own_inf, welcome_notice };
     enum class OutputPolicy { ordinary, required, presence, best_effort };
     void complete_login(Peer& peer);
     void queue_welcome_notice(Peer& peer);
     void send_user_info(Peer& peer);
     void limit_authentication(Peer& peer);
-    bool update_authenticated_role(Peer& peer, accounts::Role role, users::TimePoint now);
+    [[nodiscard]] std::optional<RoleUpdate> prepare_role_update(Peer& peer, accounts::Role role) const;
     bool enqueue(Peer& peer, Message message, Completion completion = Completion::observe,
         OutputPolicy policy = OutputPolicy::ordinary);
     bool enqueue_prepared(Peer& peer, Message message, std::string wire, Completion completion,
         OutputPolicy policy = OutputPolicy::ordinary);
-    template<class Packet> bool enqueue_shared(Peer& peer, std::shared_ptr<const Packet> frame);
+    template<class Packet> bool enqueue_shared(Peer& peer, std::shared_ptr<const Packet> frame,
+        OutputPolicy policy = OutputPolicy::ordinary);
     bool enqueue_frame(Peer& peer, OutputFrame frame, OutputPolicy policy, bool front = false);
     void discard_output(Peer& peer, bool keep_front) noexcept;
     void force_close_for_output(Peer& peer, users::CloseCause cause);
@@ -204,6 +259,7 @@ private:
                 std::string_view description = {}, users::CloseCause cause = users::CloseCause::protocol_rejected,
                 users::TimePoint now = users::Clock::now(), std::optional<std::int64_t> reconnect_after = {},
                 std::string_view status_parameter = {});
+    bool reject_user_capacity(Peer& peer, users::RegistryError error, accounts::Role role = accounts::Role::guest);
     void reject_inf(Peer& peer, std::string_view status, std::string_view command, const InfFieldFailure& failure);
     bool admit_search(Peer& peer, const Message& message, search::Operation operation, users::TimePoint now, search::Attempt& attempt);
     void receive_result(Id id, const Message& message, users::TimePoint now, search::Attempt& attempt);
@@ -214,13 +270,19 @@ private:
     void route_status(Id id, const Message& message, std::string_view command);
     void route_ban(Id id,const Message& message,users::TimePoint now);
     void route_mute(Id id,const Message& message,users::TimePoint now);
+    [[nodiscard]] bool kick_duty_allows(std::uint64_t account, std::string_view channel) const noexcept;
     admin::KickError kick_impl(std::optional<Id> actor,std::optional<admin::VerifiedKickActor> verified,
-        Id target,std::string_view reason,users::TimePoint now);
+        Id target,std::string_view reason,users::TimePoint now, std::string_view redirect = {});
     void route_kick(Id id,const Message& message,users::TimePoint now);
+    void route_moderation_command(Id id, const Message& message, admin::HubCommand command, users::TimePoint now,
+        bool plain_bot_message);
+    [[nodiscard]] bool queue_kick(users::AuthSession actor, Id target, std::string_view reason, std::string_view category);
+    void poll_scheduled_kicks();
     void route_hub_command(Id id, const Message& message, admin::HubCommand command, users::TimePoint now,
                            bool plain_bot_message);
     [[nodiscard]] bool addressed_to_bot(const Message& message) const noexcept;
-    bool reply_to_command(Peer& peer, std::string_view text);
+    bool reply_to_command(Peer& peer, std::string_view text, OutputPolicy policy = OutputPolicy::ordinary);
+    std::size_t reply_to_command_chunk(Peer& peer, std::string_view text);
     admin::MuteError mute(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now, Peer* reply_to);
     admin::MuteError mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now, Peer* reply_to);
     [[nodiscard]] bool bot_nickname_reserved(std::string_view nickname) const noexcept;
@@ -236,6 +298,7 @@ private:
     std::unique_ptr<CommandBot> bot_;
     TransportObserver transport_changed_;
     users::SessionManager sessions_; // Outlives the peers that borrow models.
+    users::CapacityDenialTracker capacity_denials_;
     admin::KickCore kick_core_;
     admin::MuteCore mute_core_;
     search::Core search_;
@@ -261,6 +324,38 @@ private:
     std::uint64_t last_publication_{0};
     std::size_t queued_{0};
     admin::KickStatistics kick_statistics_{};
+    struct DelayedKick {
+        Id target;
+        users::TimePoint due;
+        std::string reason, category;
+    };
+    std::unordered_map<Id, DelayedKick> delayed_kicks_;
+    std::uint64_t chat_policy_sequence_{};
+    struct ReconnectWatch {
+        std::uint64_t account{};
+        Id previous{};
+        users::TimePoint deadline;
+        bool returned{};
+    };
+    std::map<std::uint64_t,ReconnectWatch> reconnects_;
+    struct FloodWatch {
+        Id target;
+        std::uint64_t initial_count, policy;
+        users::TimePoint deadline;
+        bans::Timestamp ends_at;
+    };
+    std::unordered_map<std::uint64_t,FloodWatch> flood_watches_;
+    struct AddressWatch {
+        std::uint64_t actor;
+        bans::Directory policy;
+        users::TimePoint deadline;
+        BanWatchReport report;
+    };
+    std::unordered_map<std::string,AddressWatch> address_watches_;
+    std::uint64_t ban_observations_{};
+    bans::Timestamp ban_applied_at_{bans::Directory::now()};
+    std::array<BanObservation,8> previous_bans_{};
+    std::size_t next_previous_bans_{};
     admin::MuteStatistics mute_statistics_{};
     chat::Statistics chat_statistics_{};
     search::Statistics search_statistics_{};

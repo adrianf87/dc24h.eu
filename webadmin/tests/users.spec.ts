@@ -119,4 +119,20 @@ test("the directory hides old commands while reloading and expires when paused",
   await expect(panel.getByTestId("hub-user-row")).toHaveCount(0);
   await refresh.click();
   await expect(panel).toContainText("+kick QuotedNick");
+
+  // A suspended page can resume before or after the expiry deadline.
+  const resumedEarly = await page.evaluate(() => Date.now() + 10_000);
+  await page.clock.setSystemTime(resumedEarly);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(panel).toContainText("+kick QuotedNick");
+  await page.clock.runFor(5_001);
+  await expect(panel).toContainText("The user directory has expired");
+  await refresh.click();
+  await expect(panel).toContainText("+kick QuotedNick");
+
+  const resumedAt = await page.evaluate(() => Date.now() + 15_001);
+  await page.clock.setSystemTime(resumedAt);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expect(panel).toContainText("The user directory has expired");
+  await expect(panel.getByTestId("hub-user-row")).toHaveCount(0);
 });

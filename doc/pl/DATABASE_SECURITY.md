@@ -30,4 +30,4 @@ Nie ma harmonogramu kopii, kopii poza hostem ani repliki. Uprawnienia katalogu d
 
 ## RC.2 Build 86
 
-Natywne polecenie kopii wymaga czystego schematu v14 i obejmuje obie tabele audytu. Przywracanie wczytuje natywne archiwa ze schematów v9–v14 do pustych tabel aplikacji w v14 po sprawdzeniu rejestru migracji. Wpisy kicków z archiwów v12–v13 trafiają przy przywracaniu do `dc24h_live_kick_audit`. Instalator offline korzysta z osobnego pełnego zrzutu SQL na potrzeby wycofania aktualizacji. [Aktualizacja offline](SERVER_UPGRADE.md)
+Natywne polecenie kopii wymaga czystego schematu v15 i obejmuje obie tabele audytu oraz nowe tabele moderacji. Przywracanie wczytuje natywne archiwa ze schematów v9–v15 do pustych tabel aplikacji w v15 po sprawdzeniu rejestru migracji. Wpisy kicków z archiwów v12–v13 trafiają przy przywracaniu do `dc24h_live_kick_audit`. Instalator offline korzysta z pełnego zrzutu SQL na potrzeby wycofania aktualizacji. [Aktualizacja offline](SERVER_UPGRADE.md)

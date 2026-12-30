@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, '0.9.20-rc.2\+build.89', '0.9.20-rc.2\+build.90', '0.9.20-rc.2\+build.91', '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94']
+    branches: [main, '0.9.20-rc.2\+build.89', '0.9.20-rc.2\+build.90', '0.9.20-rc.2\+build.91', '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94', '0.9.20-rc.2\+build.95', '0.9.20-rc.2\+build.96']
   workflow_dispatch:
     inputs:
       include_bullseye:

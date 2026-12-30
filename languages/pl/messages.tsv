@@ -75,6 +75,8 @@ Enable or disable the automatic TLS certificate renewal schedule.	Włącz lub wy
 Seconds of inactivity before WebAdmin and its API expire the session (1-43200).	Czas bezczynności przed wygaśnięciem sesji WebAdmin i API, od 1 do 43 200 sekund.
 !webadmin get config lists editable settings and their current values.	!webadmin get config pokazuje edytowalne ustawienia i ich aktualne wartości.
 Use !webadmin get <key> to read one value.	Użyj !webadmin get <klucz>, aby odczytać jedną wartość.
+Use default to restore the value from configuration.	Użyj default, aby przywrócić wartość z konfiguracji.
+For user count limits, use !webadmin set <key> default to restore the configured value.	Użyj !webadmin set <klucz> default, aby przywrócić limit użytkowników z konfiguracji.
 Use !webadmin set <key> <value> to save it. Omit the value to clear an optional setting.	Użyj !webadmin set <klucz> <wartość>, aby zapisać ustawienie. Pomiń wartość, aby wyczyścić opcjonalne ustawienie.
 Set a one-hour interval with !webadmin set hublist.registration_interval 3600	Ustaw godzinny odstęp przez !webadmin set hublist.registration_interval 3600
 Use !webadmin set język us or !webadmin set język pl to change the hub language.	Użyj !webadmin set język us lub !webadmin set język pl, aby zmienić język huba.
@@ -157,6 +159,9 @@ Access blocked	Dostęp zablokowany
 Ban list requires the users.ban permission	Lista blokad wymaga uprawnienia users.ban
 Ban list unavailable	Lista blokad jest niedostępna
 Ban denied	Odmowa blokady
+Ban requires a second approval	Ban wymaga drugiej akceptacji
+Active ban catalog is full	Katalog aktywnych blokad jest pełny
+Moderation duty does not permit this action	Bieżący dyżur nie pozwala na tę operację
 Moderation busy	Trwa inna operacja moderacji
 Moderation storage unavailable	Baza danych moderacji jest niedostępna
 Moderation queued; awaiting database confirmation	Operacja moderacji oczekuje na potwierdzenie bazy danych

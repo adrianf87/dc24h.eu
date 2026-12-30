@@ -2,6 +2,7 @@
 #include "json.hpp"
 #include "dc24h/version.hpp"
 
+#include <algorithm>
 #include <chrono>
 
 namespace dc24h::api::server_detail {
@@ -108,12 +109,26 @@ std::string monitoring_json(const Snapshot& value) {
 } // namespace
 
 std::string status_json(const Snapshot& value, const ApiCounters* api) {
-    // Emitted by the C++ status owner at the point of taking/serializing its
-    // current snapshot. This UTC clock is not a monotonic time source: Node
-    // bounds skew, and the browser ages the already-validated receipt using
-    // performance.now() rather than trusting subsequent wall-clock changes.
-    const auto observed_unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
+    // Keep the reactor's observation even when the API worker responds later.
+    std::string json{"{\"api_version\":\"v1\""};
+    if (value.observed_unix_ms) {
+        json += ",\"observation\":{\"schema\":1,\"observed_unix_ms\":" +
+            std::to_string(*value.observed_unix_ms) + '}';
+        if (value.observed_at) {
+            const auto elapsed = std::chrono::steady_clock::now() - *value.observed_at;
+            const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+            // Keep the existing observation object readable by older adapters.
+            json += ",\"observation_age_ms\":" + std::to_string(std::max(age, decltype(age){0}));
+        }
+    }
+    std::string database_json = std::string("{\"enabled\":") + (value.database_enabled ? "true" : "false");
+    if (value.database_observation) {
+        const auto& database = *value.database_observation;
+        database_json += database.reachable ? ",\"reachable\":true" : ",\"reachable\":false";
+        database_json += ",\"checked_unix_ms\":" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+            database.checked_at.time_since_epoch()).count());
+    }
+    database_json += '}';
     std::string chat_json{"{"};
     // Names are a fixed allowlist; values contain aggregate counters only.
     for (std::size_t i = 0; i < chat::statistic_names.size(); ++i) {
@@ -139,8 +154,7 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
         ",\"degraded\":"+(ban.degraded?"true":"false")+",\"reads\":\""+std::to_string(ban.reads)+
         "\",\"failures\":\""+std::to_string(ban.failures)+"\",\"applied\":\""+std::to_string(ban.applied)+
         "\",\"sessions_closed\":\""+std::to_string(ban.sessions_closed)+"\",\"last_success_at\":"+std::to_string(ban.last_success_at)+"}";
-    return "{\"api_version\":\"v1\",\"observation\":{\"schema\":1,\"observed_unix_ms\":" +
-        std::to_string(observed_unix_ms) + "},\"server\":{\"product_id\":\"dc24h\",\"name\":\"dc24h.eu\",\"version\":\"" +
+    return json + ",\"server\":{\"product_id\":\"dc24h\",\"name\":\"dc24h.eu\",\"version\":\"" +
         std::string(dc24h::version) + "\"" +
         (value.hub_name.empty() ? std::string{} : ",\"hub_name\":" + json_text(value.hub_name) +
             ",\"hub_name_editable\":" + (value.hub_name_editable ? "true" : "false") +
@@ -149,7 +163,10 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
         (value.bot_nickname.empty() ? std::string{} : ",\"bot_nickname\":" + json_text(value.bot_nickname) +
             ",\"bot_description\":" + json_text(value.bot_description)) +
         (value.share_limits ? ",\"share_limits\":" + share_limits_json(*value.share_limits) : std::string{}) +
-        (value.user_capacity ? ",\"user_limits\":" + user_capacity_json(*value.user_capacity) : std::string{}) +
+        (value.user_capacity ? ",\"user_limits\":" + user_capacity_json(*value.user_capacity) +
+            ",\"user_limit_overrides\":" + user_capacity_overrides_json(*value.user_capacity) +
+            ",\"user_limit_configuration\":" + user_capacity_configuration_json(*value.user_capacity) +
+            ",\"user_limit_revision\":\"" + std::to_string(value.user_limit_revision) + "\"" : std::string{}) +
         (value.hub_send_user_info ? std::string(",\"hub_send_user_info\":") + (*value.hub_send_user_info ? "1" : "0") : std::string{}) +
         ",\"core_running\":" + (value.core_running ? "true" : "false") +
         ",\"uptime_seconds\":" + std::to_string(value.uptime_seconds) + "},\"network\":{\"active_connections\":" +
@@ -166,12 +183,11 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
         ",\"connection_capacity_available\":" + (value.connection_capacity_available ? "true" : "false") +
         ",\"accept_pauses\":" + std::to_string(value.accept_pauses) + "},\"users\":{\"online\":" +
         std::to_string(value.online_users) + ",\"peak_online\":" + std::to_string(value.peak_online_users) +
-        ",\"successful_logins\":" + std::to_string(value.successful_logins) + "},\"chat\":" + chat_json + ",\"kick\":"+kick_json+",\"mute\":"+mute_json+(ban.enabled?",\"ban_refresh\":"+ban_json:std::string{})+",\"search\":" + search_json(value) + ",\"transfers\":" + transfers_json(value.transfers, value.transfer_settings) + ",\"database\":{\"enabled\":" +
-        (value.database_enabled ? "true" : "false") +
-        (value.database_reachable ? std::string(",\"reachable\":") + (*value.database_reachable ? "true" : "false") : "") +
-        "},\"dashboard\":" + dashboard_json(value) +
+        ",\"successful_logins\":" + std::to_string(value.successful_logins) + "},\"chat\":" + chat_json + ",\"kick\":"+kick_json+",\"mute\":"+mute_json+(ban.enabled?",\"ban_refresh\":"+ban_json:std::string{})+",\"search\":" + search_json(value) + ",\"transfers\":" + transfers_json(value.transfers, value.transfer_settings) + ",\"database\":" +
+        database_json + ",\"dashboard\":" + dashboard_json(value) +
         (value.configuration ? ",\"configuration\":" + configuration_json(*value.configuration) : "") +
         ",\"monitoring\":" + monitoring_json(value) +
+        (value.user_capacity_status ? ",\"user_capacity\":" + user_capacity_status_json(*value.user_capacity_status) : std::string{}) +
         (api ? ",\"api_security\":" + api_security_json(*api) : "") + "}\n";
 }
 

@@ -72,8 +72,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.94")
-set(DC24H_RELEASE_NAME "RC.2 Build 94")
+set(DC24H_VERSION "0.9.20-rc.2+build.96")
+set(DC24H_RELEASE_NAME "RC.2 Build 96")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 include(cmake/Portable.cmake)
 find_package(Threads REQUIRED)
@@ -152,7 +152,7 @@ add_library(dc24h_moderation src/admin/kick.cpp src/admin/mute.cpp)
 target_compile_features(dc24h_moderation PUBLIC cxx_std_20)
 set_target_properties(dc24h_moderation PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_moderation PUBLIC include)
-target_link_libraries(dc24h_moderation PUBLIC dc24h_users dc24h_roles)
+target_link_libraries(dc24h_moderation PUBLIC dc24h_users dc24h_roles PRIVATE OpenSSL::Crypto)
 target_compile_options(dc24h_moderation PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 add_library(dc24h_hublist src/hublist/settings.cpp)
 target_compile_features(dc24h_hublist PUBLIC cxx_std_20)
@@ -170,6 +170,7 @@ add_library(dc24h_adc src/adc/authentication.cpp src/adc/hublist.cpp src/adc/con
     src/adc/login/diagnostics.cpp
     src/adc/login/dispatch.cpp
     src/adc/login/moderation.cpp
+    src/adc/login/moderation_commands.cpp
     src/adc/login/output.cpp
     src/adc/login/presence.cpp
     src/adc/login/search.cpp
@@ -326,7 +327,7 @@ target_include_directories(dc24h_account_management PUBLIC include PRIVATE src/a
 target_link_libraries(dc24h_account_management PUBLIC dc24h_account_authentication dc24h_roles PRIVATE OpenSSL::Crypto dc24h_audit)
 target_compile_options(dc24h_account_management PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 
-add_library(dc24h_bans src/bans/repository.cpp)
+add_library(dc24h_bans src/bans/repository.cpp src/bans/plans.cpp)
 target_compile_features(dc24h_bans PUBLIC cxx_std_20)
 set_target_properties(dc24h_bans PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_bans PUBLIC include PRIVATE src/accounts)
@@ -468,6 +469,11 @@ add_library(dc24h_account_api
     src/api/accounts.cpp
     src/api/accounts/active_owner.cpp
     src/api/accounts/bans.cpp
+    src/api/accounts/ban_projection.cpp
+    src/api/accounts/live_bans.cpp
+    src/api/accounts/ban_decisions.cpp
+    src/api/accounts/moderation_cases.cpp
+    src/api/accounts/moderation_controls.cpp
     src/api/accounts/certificates.cpp
     src/api/accounts/configuration.cpp
     src/api/accounts/form.cpp
@@ -475,6 +481,7 @@ add_library(dc24h_account_api
     src/api/accounts/hub_profile.cpp
     src/api/accounts/hublist.cpp
     src/api/accounts/kick.cpp
+    src/api/accounts/kick_history.cpp
     src/api/accounts/live_language.cpp
     src/api/accounts/maintenance.cpp
     src/api/accounts/management.cpp
@@ -490,7 +497,7 @@ add_library(dc24h_account_api
 )
 target_compile_features(dc24h_account_api PUBLIC cxx_std_20)
 target_include_directories(dc24h_account_api PUBLIC include)
-target_link_libraries(dc24h_account_api PUBLIC dc24h_api dc24h_admin dc24h_configuration)
+target_link_libraries(dc24h_account_api PUBLIC dc24h_api dc24h_admin dc24h_configuration PRIVATE dc24h_adc dc24h_text nlohmann_json::nlohmann_json)
 target_compile_options(dc24h_account_api PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 add_executable(dc24h-owner src/owner_admin.cpp)
 target_include_directories(dc24h-owner PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -541,6 +548,7 @@ install(FILES config/dc24h.ini.example config/adc-accounts.ini.example config/ap
 install(FILES ${DC24H_MIGRATION_FILES} DESTINATION ${CMAKE_INSTALL_DATADIR}/dc24h/migrations)
 
 option(DC24H_INSTALL_WEBADMIN "Install prebuilt WebAdmin assets (run npm ci and npm run build first)" OFF)
+set(webadmin_example_component "")
 if(DC24H_INSTALL_WEBADMIN)
     include(cmake/WebAdminInstall.cmake)
     # Verify both at configure time and during a component-only install.
@@ -569,11 +577,10 @@ if(DC24H_INSTALL_WEBADMIN)
             \"${CMAKE_CURRENT_SOURCE_DIR}\" \"${DC24H_VERSION}\"
             --install \"\$ENV{DESTDIR}${webadmin_destination}\" COMMAND_ERROR_IS_FATAL ANY)
     " COMPONENT WebAdmin)
-    install(FILES config/apache2-webadmin.conf.example config/apache2-webadmin-https.conf.example
-        DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/dc24h COMPONENT WebAdmin)
-else()
-    install(FILES config/apache2-webadmin-https.conf.example DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/dc24h)
+    set(webadmin_example_component COMPONENT WebAdmin)
 endif()
+install(FILES config/apache2-webadmin.conf.example config/apache2-webadmin-https.conf.example
+    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/dc24h ${webadmin_example_component})
 
 include(CTest)
 option(DC24H_REQUIRE_INTEGRATION_TESTS "Fail configuration if integration-test tools are unavailable" OFF)
@@ -688,6 +695,7 @@ if(BUILD_TESTING)
 
     add_executable(dependency_audit_tests tests/dependency_audit_tests.cpp)
     target_link_libraries(dependency_audit_tests PRIVATE beta_test_support)
+    target_compile_definitions(dependency_audit_tests PRIVATE DC24H_ENABLE_DATABASE=$<BOOL:${DC24H_ENABLE_DATABASE}>)
     dc24h_beta_fixture(dependency_audit_tests)
     add_dependencies(dependency_audit_tests dc24h dc24h-owner dc24h-account-admin)
     add_test(NAME dependencies.audit COMMAND dependency_audit_tests
@@ -966,6 +974,7 @@ if(BUILD_TESTING)
 
     add_executable(shutdown_process_tests tests/shutdown_process_tests.cpp)
     target_link_libraries(shutdown_process_tests PRIVATE adc_process_test_peer api_test_support Threads::Threads)
+    target_compile_definitions(shutdown_process_tests PRIVATE DC24H_ENABLE_DATABASE=$<BOOL:${DC24H_ENABLE_DATABASE}>)
     dc24h_beta_fixture(shutdown_process_tests)
     add_dependencies(shutdown_process_tests dc24h core_startup_test_hub)
     set(shutdown_test_openssl "")
@@ -1383,7 +1392,7 @@ if(BUILD_TESTING)
     add_test(NAME bans.admission COMMAND bans_runtime_tests)
     set_tests_properties(bans.admission PROPERTIES TIMEOUT 20)
     add_executable(bans_tests tests/bans_tests.cpp)
-    target_link_libraries(bans_tests PRIVATE dc24h_bans dc24h_admin)
+    target_link_libraries(bans_tests PRIVATE dc24h_bans dc24h_admin OpenSSL::Crypto)
     target_compile_options(bans_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     target_link_options(bans_tests PRIVATE -Wl,--wrap=EVP_PBE_scrypt)
     add_test(NAME bans.model COMMAND bans_tests)
@@ -1484,6 +1493,7 @@ if(BUILD_TESTING)
     set_tests_properties(adc.process PROPERTIES TIMEOUT 60)
     add_executable(adcs_unit_tests tests/adcs_unit_tests.cpp)
     target_link_libraries(adcs_unit_tests PRIVATE dc24h_adcs process_test_support)
+    target_link_options(adcs_unit_tests PRIVATE -Wl,--wrap=read -Wl,--wrap=__read_chk)
     set_target_properties(adcs_unit_tests PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(adcs_unit_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     if(OPENSSL_EXECUTABLE)
@@ -1572,7 +1582,12 @@ if(BUILD_TESTING)
     add_test(NAME database.core COMMAND database_core_tests)
     set_tests_properties(database.core PROPERTIES TIMEOUT 15)
     add_executable(database_resilience_tests tests/database_resilience_tests.cpp)
-    target_link_libraries(database_resilience_tests PRIVATE dc24h_database Threads::Threads)
+    target_link_libraries(database_resilience_tests PRIVATE dc24h_database process_test_support Threads::Threads)
+    if(DC24H_ENABLE_DATABASE)
+        target_compile_definitions(database_resilience_tests PRIVATE DC24H_ENABLE_DATABASE=1)
+        target_link_libraries(database_resilience_tests PRIVATE MariaDB::ConnectorC)
+        target_link_options(database_resilience_tests PRIVATE -Wl,--wrap=mysql_get_socket -Wl,--wrap=poll)
+    endif()
     target_compile_features(database_resilience_tests PRIVATE cxx_std_20)
     set_target_properties(database_resilience_tests PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(database_resilience_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -1774,8 +1789,8 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:dc24h-account-admin>" "$<TARGET_FILE:account_webadmin_tests>"
             "${MARIADB_INSTALL_DB_EXECUTABLE}" "${MARIADBD_EXECUTABLE}"
             "${MARIADB_CLIENT_EXECUTABLE}" "${MARIADB_ADMIN_EXECUTABLE}")
-        # This fixture makes real scrypt requests inside short mutation and expiry windows.
-        set_tests_properties(accounts.webadmin.process PROPERTIES RUN_SERIAL TRUE TIMEOUT 180
+        # Keep individual mutation and expiry deadlines while allowing for scheduler delays across the whole run.
+        set_tests_properties(accounts.webadmin.process PROPERTIES RUN_SERIAL TRUE TIMEOUT 240
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         add_test(NAME database.process COMMAND database_process_tests ${database_process_arguments})
         add_test(NAME database.core.process COMMAND database_process_tests ${database_process_arguments} --core-test "$<TARGET_FILE:database_core_tests>")
@@ -1863,6 +1878,7 @@ if(BUILD_TESTING)
         add_apache_test_executable(apache_https_tests)
         add_test(NAME apache2.https COMMAND apache_https_tests
             "${APACHE2_EXECUTABLE}" "${APACHE2_MODULE_DIR}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/config/apache2-webadmin.conf.example"
             "${CMAKE_CURRENT_SOURCE_DIR}/config/apache2-webadmin-https.conf.example"
             "${OPENSSL_EXECUTABLE}" ${apache_network_option})
         set_tests_properties(apache2.https PROPERTIES TIMEOUT 60)

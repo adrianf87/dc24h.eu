@@ -12,22 +12,19 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
     const std::unique_ptr<dc24h::hublist::Registrar>& registrar,
     const dc24h::transfers::SecuritySettings& transfer_settings,
     const dc24h::api::ConfigurationSnapshot& public_settings,
-    const std::atomic<bool>& database_reachable, dc24h::api::TlsReload& tls_reload) {
+    const DatabaseReachability& database_reachability, dc24h::api::TlsReload& tls_reload) {
     std::string moderation_instance;
     dc24h::api::AccountHandler live_kick;
     if(database_enabled){
-        unsigned char random[16]{};
-        if(RAND_bytes(random,sizeof(random))!=1){throw std::runtime_error("Moderation instance generation failed");}
-        constexpr char hex[]="0123456789abcdef";
-        for(auto b:random){moderation_instance+=hex[b>>4];moderation_instance+=hex[b&15];}
+        moderation_instance = settings.network.moderation
+            ? settings.network.moderation->instance() : dc24h::admin::make_moderation_instance();
         live_kick=dc24h::api::stage4_kick_handler(database_options,moderation_instance,
-            [&network](dc24h::admin::VerifiedKickActor actor,std::uint64_t target,std::string_view reason){
-                return network.request_kick(actor,target,reason);
-            });
+            [&network](auto action) { return network.run_moderation(std::move(action)); },
+            [&network] { return network.statistics().ban_refresh.degraded; });
     }
     return std::make_unique<dc24h::api::Server>(logger, settings.api,
         [&network, &hub_profile, &stopping, &server, &started, database_enabled, &settings,
-             &transfer_settings, &public_settings, &database_reachable] {
+             &transfer_settings, &public_settings, &database_reachability] {
         const auto process = dc24h::monitoring::read_process();
         const auto stats = network.statistics();
         const auto profile = hub_profile->get();
@@ -50,7 +47,8 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
             profile->bot_nickname,profile->bot_description,profile->share_limits,profile->user_capacity,
             profile->send_user_info(), stats.listeners_started, stats.accept_cooldown,
             stats.connection_capacity_available, stats.accept_pauses, stats.transport_security,
-            database_enabled ? std::optional(database_reachable.load()) : std::nullopt};
+            database_reachability.read(), stats.user_capacity_status,
+            profile->user_limit_revision, stats.observed_unix_ms, stats.observed_at};
     }, dc24h::api::FailureHandler{},
     database_enabled && stage4_private_auth
         ? dc24h::api::public_account_access_handler(database_options)

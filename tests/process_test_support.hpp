@@ -94,6 +94,7 @@ unsigned wait_hub_listener(Child& child, const fs::path& log, std::string_view m
 void send_all(int socket, std::string_view bytes);
 
 inline constexpr std::string_view loopback_subject_alt_names = "DNS:localhost,IP:127.0.0.1,IP:::1";
+void backdate_tls_fixture_certificate(const fs::path& cert, const fs::path& signing_key);
 void create_loopback_certificate(const std::string& openssl, const fs::path& cert,
                                  const fs::path& key, const fs::path& log,
                                  std::string_view subject_alt_names = loopback_subject_alt_names,

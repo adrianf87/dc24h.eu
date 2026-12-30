@@ -1,0 +1,23 @@
+CREATE TABLE dc24h_ban_plans (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    actor_id BIGINT NOT NULL,
+    operation_id VARBINARY(36) NOT NULL,
+    kind VARBINARY(16) NOT NULL,
+    subject VARBINARY(64) NOT NULL,
+    reason VARBINARY(256) NOT NULL,
+    issued_at BIGINT NOT NULL,
+    starts_at BIGINT NULL,
+    ends_at BIGINT NULL,
+    duration_seconds BIGINT NULL,
+    reviewer_id BIGINT NULL,
+    requires_approval TINYINT NOT NULL,
+    proposal_until BIGINT NOT NULL,
+    state VARBINARY(16) NOT NULL DEFAULT 'pending',
+    revision BIGINT NOT NULL DEFAULT 1,
+    ban_id BIGINT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY dc24h_ban_plans_request (actor_id,operation_id),
+    KEY dc24h_ban_plans_due (state,starts_at,id),
+    CONSTRAINT dc24h_ban_plans_actor FOREIGN KEY (actor_id) REFERENCES dc24h_accounts(id) ON DELETE RESTRICT,
+    CONSTRAINT dc24h_ban_plans_ban FOREIGN KEY (ban_id) REFERENCES dc24h_bans(id) ON DELETE RESTRICT
+) ENGINE=InnoDB

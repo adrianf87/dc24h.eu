@@ -2,10 +2,25 @@
 #include "dc24h/adc/serializer.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <iostream>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+
+namespace { bool allocation_forbidden = false; }
+
+[[gnu::noinline]] void* operator new(std::size_t size) {
+    if (allocation_forbidden) { throw std::bad_alloc(); }
+    if (auto* memory = std::malloc(size == 0 ? 1 : size)) { return memory; }
+    throw std::bad_alloc();
+}
+[[gnu::noinline]] void* operator new[](std::size_t size) { return ::operator new(size); }
+[[gnu::noinline]] void operator delete(void* memory) noexcept { std::free(memory); }
+[[gnu::noinline]] void operator delete[](void* memory) noexcept { std::free(memory); }
+[[gnu::noinline]] void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+[[gnu::noinline]] void operator delete[](void* memory, std::size_t) noexcept { std::free(memory); }
 
 namespace {
 using namespace dc24h::adc;
@@ -136,6 +151,23 @@ void failures_and_validation() {
     inferred_layout.positional_count.reset();
     require(!standalone.accept_initial(inferred_layout), "Missing layout may be inferred for a hand-built HSUP");
     accept(connection, in, "HSUP ADBASE ADTIGR"); // Error recovery with no prior mutation.
+}
+
+void reply_validation_without_allocation() {
+    ProtocolConnection connection({{"ZLIF", "TIGR", "BASE", "BZIP"}});
+    accept(connection, in, "HSUP ADBASE ADTIGR");
+    const auto reply = *connection.support().initial_reply();
+    const auto reordered = parse("ISUP ADBASE ADTIGR ADZLIF ADBZIP");
+
+    allocation_forbidden = true;
+    const auto preflight = connection.check_outbound(reply);
+    const auto rejection = connection.check_outbound(reordered);
+    const auto completed = connection.observe(out, reply);
+    allocation_forbidden = false;
+
+    require(!preflight && !completed && rejection == ProtocolError{SupportError::reply_mismatch},
+            "SUP reply validation lost its deterministic order");
+    accept(connection, out, "ISID ABCD");
 }
 
 void updates_and_budgets() {
@@ -290,11 +322,13 @@ int main(int argc, char** argv) {
         require(argc == 1, "Unexpected test arguments");
         negotiation_and_reply();
         failures_and_validation();
+        reply_validation_without_allocation();
         updates_and_budgets();
         state_composition();
         every_stream_split();
         std::cout << "PASS: SUP negotiation, Tiger selection, atomic updates, budgets and state integration\n";
     } catch (const std::exception& error) {
+        allocation_forbidden = false;
         std::cerr << "FAIL: " << error.what() << '\n';
         return 1;
     }

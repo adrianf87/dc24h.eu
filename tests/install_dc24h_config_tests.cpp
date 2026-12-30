@@ -224,6 +224,7 @@ void rendered_config(const fs::path& source) {
         }
         require(config.starts_with("[network]\n" + plain + secure + '\n'));
         require(config.find("certificate = /run/dc24h-stage3-api/adcs-chain.pem") != config.npos);
+        require(unit.find("\nLimitNOFILE=131072:524288\n") != unit.npos, "Rendered hub unit lacks descriptor headroom");
         require(unit.find(std::string("Environment=DC24H_HUB_BIND_LOW_PORT=") + (test.capability ? "yes\n" : "no\n")) != unit.npos);
         const auto capability = unit.find("CapabilityBoundingSet=");
         require(capability != unit.npos);
@@ -292,6 +293,18 @@ void language_catalog_merge(const fs::path& source) {
             "Upgrade merge omitted a permission refusal");
     require(dc24h::installer::merge_language_catalog(shipped, shipped) == shipped,
             "Unchanged shipped catalog was rewritten");
+    const std::string bom = "\xEF\xBB\xBF";
+    const auto custom = bom + "Welcome\tWłasne powitanie\r\nStatus\tWłasny status";
+    const auto stock = bom + "Welcome\tPowitanie\nGoodbye\tDo widzenia\n";
+    const auto updated = custom + "\r\nGoodbye\tDo widzenia\r\n";
+    require(dc24h::installer::merge_language_catalog(custom, stock) == updated,
+            "Upgrade duplicated the first key or changed the catalog format");
+    require(dc24h::installer::merge_language_catalog(updated, stock) == updated,
+            "Catalog upgrade must be idempotent");
+    require(dc24h::installer::merge_language_catalog(custom, "Status\tStatus\n") == custom,
+            "A catalog with no missing keys need not gain a final newline");
+    require(dc24h::installer::merge_language_catalog(bom, stock) == stock,
+            "Upgrade must preserve a leading BOM without inserting another one");
 }
 
 int main(int argc, char** argv) {

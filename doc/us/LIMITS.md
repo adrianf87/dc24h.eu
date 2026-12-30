@@ -30,13 +30,23 @@ For example, max_connections=100, max_sessions=60 and max_users=40 allow at most
 
 Configuration applies defaults, then INI settings, then CLI options. A saved hub profile can set the user limit above the INI value. An explicit `--max-users` replaces the INI value and sets an upper bound on the saved profile limit. The profile can lower the running limit and retains its saved value for launches without the flag. Each value is validated before clamping. The startup log reports the effective limits.
 
+## Reading capacity and restoring configuration
+
+WebAdmin shows the saved limit and the effective capacity from the last refresh. Reservations count from identification until session removal, including welcome and closing phases. Each role's availability includes its cap and the shared headroom. After lowering a limit below current occupancy, availability is zero while existing reservations are released normally. An already negotiating session can use an available user slot even when all session slots are occupied. [Web API](API.md)
+
+Choose **Restore configured limit** to remove the override for the selected scope from an editable profile. In hub chat, `!webadmin set users.max_users_0 default` restores the Guest limit. The fallback comes from the INI file or startup flag. Saving a role value of zero explicitly disables its additional cap across reloads. [Hub commands](HUB_COMMANDS.md)
+
+The WebAdmin preview shows the effective cap and available places at the last sampled occupancy. It also indicates when the reactor is waiting to apply the saved revision. The counters identify the gate that refused an attempt and report time at or above 90% session and user occupancy.
+
+When the initial user list exceeds the output queue, the hub closes the connection before reserving a user slot. Set `output_per_client_bytes` in `[network]` and restart the hub to accommodate a larger queue. The default is 262144 bytes and the accepted range is 128 through 16777216. Windows also accepts the numeric field in a standalone JSON profile. The shared output budget across all sessions is 16 MiB.
+
 ## Admission and release
 
 Network checks its connection cap and SessionManager's effective session cap after accept, before per-IP admission, a transport token, TLS session, watch, protocol peer or Session allocation. Excess sockets are closed immediately without application output or a connection lifecycle record. This works equally for plaintext and incomplete TLS. The kernel TCP connection may already have succeeded. Rejections increment the existing generic rejected count and use rate-limited warnings; they do not count as security-quota rejections or successful per-IP admissions.
 
 `users::Limits::bounded_by` computes the effective session and user caps. `SessionManager` owns the total user count and the slots assigned to each role. `SessionManager::add` returns `capacity_reached` before allocating a model or advancing its ID watermark. The `SessionManager(capacity)` constructor sets equal session and user caps.
 
-`SessionManager::identify` validates state/time/identity and existing SID/CID/nickname collision rules, then returns the new typed RegistryError::user_capacity_reached before allocating indexes or mutating the model when full. UserRegistry and NickManager are themselves bounded by the effective user cap. Index insertion remains transactional; allocation failure rolls back reservations, so retry can use the same available user slot. Existing registered users can update or rename at capacity without consuming a second slot.
+`SessionManager::identify` validates state, time, identity, and SID/CID/nickname collisions. When a shared or role limit is full, it returns `user_capacity_reached` or `role_capacity_reached` before allocating indexes or mutating the model. The session ceiling bounds `UserRegistry` and `NickManager`, leaving room to raise the user limit at runtime. An index insertion failure rolls back reservations so a retry can use the same available slot. Existing registered users can update or rename at capacity without consuming a second slot.
 
 `LoginHub` checks the global user limit after validating the initial INF. Before preparing the welcome and user list, it checks the global limit again and checks the client's verified role. `SessionManager` reserves the role slot at registration and releases it on removal. A full hub or role receives `ISTA 211` and its own `IQUI` before the connection closes. [ADC STA](https://adc.sourceforge.io/ADC.html#_sta)
 
@@ -46,7 +56,7 @@ Session slots include accepted, negotiating, identified, ready, closing and fina
 
 Per-IP active/pending caps, global pending login caps, admission/identity/frame rates, cumulative negotiation budgets, output byte caps and lifecycle deadlines continue to apply. These controls can reject a connection before the new user gate; increasing one ceiling never disables the others. Each current CID remains unique, and local SessionIds are never reused. There are no account-based multisession rules, persistent quotas, resource autoscaling or reserved operator slots in this increment.
 
-Runtime EN/US remains the default. Both languages/us and languages/pl include the new session-limit warning, validation diagnostic and help. ADC status descriptions stay fixed EN/US and contain no client payload. No dependency, SQL migration, API JSON field or WebAdmin function is added. Existing version metadata/fixtures are updated; current API active/accepted counters remain usable for integration tests.
+The hub defaults to EN/US. `languages/us` and `languages/pl` include warnings, validation diagnostics, help, and ADC refusal descriptions. An authenticated Pinger holds a session slot while reading statistics and skips the public user registration gate.
 
 ## Verification
 

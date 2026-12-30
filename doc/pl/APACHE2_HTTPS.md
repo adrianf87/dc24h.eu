@@ -6,6 +6,8 @@
 
 - `config/apache2-webadmin-https.conf.example` konfiguruje HTTP na porcie 80 i HTTPS na porcie 443 z przykładową domeną `dc24h.eu`.
 - `config/apache2-webadmin.conf.example` serwuje osobny podgląd HTTP na adresie loopback, na porcie 8080.
+
+Instalator Stage IV dostarcza oba szablony podglądu statycznego do `/opt/dc24h/config` podczas instalacji i aktualizacji.
 - `webadmin/dist/` zawiera produkcyjne zasoby. Zbuduj je narzędziami Node/npm opisanymi w [WEBADMIN.md](WEBADMIN.md).
 - Użyj Apache 2.4.42 lub nowszego, OpenSSL 1.1.1 lub nowszego oraz modułów ssl, headers, alias, dir, mime, authz_core i authz_host.
 

@@ -47,7 +47,7 @@ void load_and_override() {
     Fixture fx;
     const auto path = fx.write(
         "[network]\nlisten = 127.0.0.1:411\nlisten = [::1]:0\n"
-        "adcs_listen = 127.0.0.1:1512\nmax_connections = 42\nidle_timeout = 6\n"
+        "adcs_listen = 127.0.0.1:1512\nmax_connections = 42\nidle_timeout = 6\noutput_per_client_bytes = 1048576\n"
         "[tls]\ncertificate = certs/chain.pem\nprivate_key = certs/secret.key\n"
         "[logging]\nlevel = error\nfile = logs/hub.log\nchat = on\n");
     const auto loaded = dc24h::configuration::load_file(path.string());
@@ -55,6 +55,7 @@ void load_and_override() {
     require(loaded.network.tls_listeners.size() == 1, "TLS listener missing");
     require(loaded.network.listeners[0].port == 411, "Listen port invalid");
     require(loaded.network.max_connections == 42, "Connection limit invalid");
+    require(loaded.network.output_per_client_bytes == 1048576, "Per-client output budget invalid");
     require(loaded.network.idle_timeout.count() == 6, "Timeout invalid");
     require(loaded.network.tls_certificate == (fx.dir / "certs/chain.pem").string(),
             "Relative certificate path not resolved against INI directory");
@@ -149,6 +150,14 @@ void boundaries_and_precedence() {
     require(parsed.settings.network.listeners.empty(), "TLS-only CLI exposed plaintext");
     const auto duplicate = fx.write("[network]\nlisten=[::1]:411\nlisten=[0:0:0:0:0:0:0:1]:411\n");
     invalid([&] { (void)parse({"dc24h", "--config", duplicate.string()}); });
+    invalid([&] { (void)parse({"dc24h", "--listen", "0.0.0.0:411", "--listen", "127.0.0.1:411"}); });
+    invalid([&] {
+        (void)parse({"dc24h", "--listen", "[::1]:1511", "--adcs-listen", "[0:0:0:0:0:0:0:0]:1511",
+                     "--tls-cert", "cert.pem", "--tls-key", "key.pem"});
+    });
+    (void)parse({"dc24h", "--listen", "0.0.0.0:411", "--listen", "[::]:411"});
+    (void)parse({"dc24h", "--listen", "127.0.0.1:411", "--listen", "127.0.0.2:411"});
+    (void)parse({"dc24h", "--listen", "0.0.0.0:0", "--listen", "127.0.0.1:0"});
     invalid([&] { (void)parse({"dc24h", "--listen", "none", "--check-config"}); });
     invalid([&] { (void)parse({"dc24h", "--listen", "127.0.0.1:0", "--log-file", "--check-config"}); });
     invalid([&] { (void)parse({"dc24h", "--tls-cert", std::string(4096, 'x')}); });
@@ -223,7 +232,8 @@ void user_limits() {
         }
     }
     for (const auto* entry : {"max_users_7=1", "max_users_00=1", "max_users_owner=1", "max_users_6=65536",
-                             "max_users_0=-1", "max_users_1=", "max_users_2=1x", "max_users_6=0\nmax_users_6=1"}) {
+                             "max_users_0=-1", "max_users_1=", "max_users_2=1x", "max_users=default",
+                             "max_users_0=default", "max_users_6=0\nmax_users_6=1"}) {
         const auto bad = fx.write("[users]\n" + std::string(entry) + '\n');
         invalid([&] { (void)parse({"dc24h", "--config", bad.string()}); });
     }
@@ -235,33 +245,50 @@ void user_limits() {
     settings.network.users={4,2};
     settings.network.users.max_users_by_rank.back()=65536;
     invalid([&] { dc24h::configuration::validate(settings); });
+    for (const auto* bytes : {"0", "127", "16777217"}) {
+        const auto bad = fx.write("[network]\noutput_per_client_bytes=" + std::string(bytes) + '\n');
+        invalid([&] { (void)parse({"dc24h", "--config", bad.string()}); });
+    }
 }
 
 void command_line_user_ceiling() {
     Fixture fixture;
     const auto ini = fixture.write("[network]\nmax_connections=8\n[users]\nmax_sessions=6\nmax_users=4\n"
                                    "[hub]\nprofile_file=profile.ini\n");
-    fixture.write("name=Test Hub\ndescription=Direct Connect\ntopic=\nusers.max_users=5\n"
-                  "users.max_users_0=3\n", "profile.ini");
+    const auto profile_path = fixture.write("name=Test Hub\ndescription=Direct Connect\ntopic=\nusers.max_users=5\n"
+                                            "users.max_users_0=3\n", "profile.ini");
+    require(::chmod(profile_path.c_str(), 0600) == 0, "Cannot set private fixture profile permissions");
     const auto settings = parse({"dc24h", "--config", ini.string(), "--max-users", "2"}).settings;
     dc24h::configuration::HubProfile profile(settings);
     auto current = profile.get();
     require(current->user_capacity->global.value() == 2 && current->user_capacity->global.saved == 5,
             "Saved profile exceeded the CLI ceiling");
     require(current->user_capacity->by_rank[0].value() == 3, "CLI global ceiling changed the saved role limit");
+    require(current->user_limit_revision == 0, "Startup user limit revision changed");
 
-    profile.edit([](dc24h::hub::Profile& next) { next.user_capacity->global.saved = 1; });
-    require(profile.get()->user_capacity->global.value() == 1, "A lower live limit did not take effect");
+    const auto first = profile.edit([](dc24h::hub::Profile& next) { next.user_capacity->global.saved = 1; });
+    require(first->user_capacity->global.value() == 1 && first->user_limit_revision == 1,
+        "A lower live limit did not advance the revision");
     invalid([&] { profile.edit([](dc24h::hub::Profile& next) { next.user_capacity->global.saved = 65536; }); });
     profile.edit([](dc24h::hub::Profile& next) { next.user_capacity->global.saved = 6; });
-    require(profile.get()->user_capacity->global.value() == 2, "A live edit exceeded the CLI ceiling");
+    require(profile.get()->user_capacity->global.value() == 2 && profile.get()->user_limit_revision == 2,
+        "The rejected edit advanced the revision or a live edit exceeded the CLI ceiling");
+    const auto unrelated = profile.edit([](dc24h::hub::Profile& next) { next.topic = "New topic"; });
+    require(unrelated->user_limit_revision == 2, "An unrelated profile write changed the user limit revision");
     dc24h::configuration::Hublist hublist(settings);
     dc24h::configuration::reload_hub_files(settings, profile, hublist);
-    require(profile.get()->user_capacity->global.value() == 2, "Reload lost the CLI ceiling");
+    require(profile.get()->user_capacity->global.value() == 2 && profile.get()->user_limit_revision == 2,
+        "Reload lost the CLI ceiling or changed the revision for identical limits");
+    fixture.write("name=Test Hub\ndescription=Direct Connect\ntopic=\nusers.max_users=6\n"
+                  "users.max_users_0=2\n", "profile.ini");
+    dc24h::configuration::reload_hub_files(settings, profile, hublist);
+    require(profile.get()->user_capacity->by_rank[0].value() == 2 && profile.get()->user_limit_revision == 3,
+        "Reload did not advance the revision for a changed role cap");
 
     const auto without_cli = parse({"dc24h", "--config", ini.string()}).settings;
     const dc24h::configuration::HubProfile reopened(without_cli);
-    require(reopened.get()->user_capacity->global.value() == 6, "CLI ceiling overwrote the saved profile limit");
+    require(reopened.get()->user_capacity->global.value() == 6 && reopened.get()->user_limit_revision == 0,
+        "Restart lost the saved limit or reused a runtime revision");
 }
 
 void logger_file() {
@@ -490,13 +517,16 @@ int main() {
             require(safe.connect_timeout_seconds==8&&safe.read_timeout_seconds==2&&safe.write_timeout_seconds==9,"Timeout inheritance differs");
             const auto text=dc24h::api::configuration_json(safe);
             require(text.find("Private")==std::string::npos&&text.find("private-")==std::string::npos,"Public settings leak paths/credentials");
-            auto tcp = safe;
-            tcp.database_transport = dc24h::api::DatabaseTransport::tcp;
+            auto tcp_settings = settings;
+            tcp_settings.database.socket.clear();
+            tcp_settings.database.host = "private-database.example";
+            auto tcp = dc24h::configuration::public_settings(tcp_settings);
             tcp.administrative_services = false;
             tcp.ban_management = false;
             const auto limited = dc24h::api::configuration_json(tcp);
             require(text.find(R"("transport":"unix")") != std::string::npos &&
                 limited.find(R"("transport":"tcp")") != std::string::npos, "Wrong database transport projection");
+            require(limited.find("private-database.example") == std::string::npos, "Public settings leak the database host");
             require(limited.find(R"("key":"users.kick","implemented":true)") != std::string::npos &&
                 limited.find(R"("key":"users.ban","implemented":false)") != std::string::npos &&
                 limited.find(R"("key":"accounts.manage","implemented":false)") != std::string::npos,

@@ -82,7 +82,7 @@ int serve_hub(dc24h::configuration::Settings& current, std::optional<HubRestart>
                 " output_timeout_seconds=" + std::to_string(settings.network.security.output_timeout.count()) +
                 " close_timeout_seconds=" + std::to_string(settings.network.security.close_timeout.count()));
         const bool database_enabled = settings.database.enabled;
-        std::atomic<bool> database_reachable{false};
+        DatabaseReachability database_reachability;
         auto database_options = settings.database;
         database_options.shutdown = stopping;
         std::shared_ptr<const dc24h::accounts::AdcAuthenticationDirectory> initial_accounts;
@@ -91,7 +91,7 @@ int serve_hub(dc24h::configuration::Settings& current, std::optional<HubRestart>
             shutdown.phase("MariaDB startup");
             dc24h::database::Connection database(database_options);
             database.ping();
-            database_reachable.store(true);
+            database_reachability.publish(true);
             logger.info("Database connected");
             logger.event_json(JsonCategory::hub, "database_connected");
             settings.network.bans=dc24h::bans::Repository(database).load(dc24h::bans::Directory::now());
@@ -194,14 +194,14 @@ int serve_hub(dc24h::configuration::Settings& current, std::optional<HubRestart>
             shutdown.phase("API startup");
             api = make_api(logger, settings, database_options, database_enabled, stage4_private_auth,
                 network, server, stopping, started, hub_profile, hublist, registrar,
-                transfer_settings, public_settings, database_reachable, tls_reload);
+                transfer_settings, public_settings, database_reachability, tls_reload);
             api->start();
         }
 
         shutdown.phase("worker startup");
         // Sample MariaDB reachability on the existing SQL worker.
         if(database_enabled && !stopping.stop_requested()){
-            ban_thread = start_ban_refresh(logger, network, database_options, database_reachable, initial_bans, stopping);
+            ban_thread = start_ban_refresh(logger, network, database_options, database_reachability, initial_bans, stopping);
         }
         if (initial_accounts && !stopping.stop_requested()) {
             account_thread = start_account_refresh(logger, network, database_options, std::move(initial_accounts), stopping);

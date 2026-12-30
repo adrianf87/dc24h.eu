@@ -48,6 +48,10 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
     case HubCommand::kick: route_kick(id, message, now); return;
     case HubCommand::mute: case HubCommand::unmute: route_mute(id, message, now); return;
     case HubCommand::ban: case HubCommand::tempban: case HubCommand::unban: route_ban(id, message, now); return;
+    case HubCommand::kickpause: route_ban(id, message, now); return;
+    case HubCommand::warn: case HubCommand::kickcheck: case HubCommand::kickconfirm:
+    case HubCommand::kicklater: case HubCommand::kickcancel: case HubCommand::kickwatch: case HubCommand::modstatus:
+        route_moderation_command(id, message, command, now, plain_bot_message); return;
     default: break;
     }
     auto& sender = *peers_.at(id);
@@ -131,21 +135,43 @@ std::optional<PreparedFrame> LoginHub::CommandBot::private_message(std::string_v
     return std::nullopt;
 }
 
-bool LoginHub::reply_to_command(Peer& peer, std::string_view text) {
+bool LoginHub::reply_to_command(Peer& peer, std::string_view text, OutputPolicy policy) {
     if (!peer.lifecycle.ready()) { return false; }
     text = limits_.hub_profile.message(text);
     if (!bot_) {
         const auto prepared = make_hub_message(text);
         const auto* frame = std::get_if<SharedHubMessageFrame>(&prepared);
-        return frame && enqueue_shared(peer, *frame);
+        return frame && enqueue_shared(peer, *frame, policy);
     }
     if (auto reply = bot_->private_message(peer.session.sid(), text)) {
-        return enqueue_prepared(peer, std::move(reply->message), std::move(reply->wire), Completion::observe);
+        return enqueue_prepared(peer, std::move(reply->message), std::move(reply->wire), Completion::observe, policy);
     }
+    if (policy == OutputPolicy::best_effort) { return false; }
     if (auto fallback = bot_->private_message(peer.session.sid(), limits_.hub_profile.message("Hub command reply unavailable"))) {
         (void)enqueue_prepared(peer, std::move(fallback->message), std::move(fallback->wire), Completion::observe);
     }
     return false;
+}
+
+std::size_t LoginHub::reply_to_command_chunk(Peer& peer, std::string_view text) {
+    const auto budget = std::min({max_frame_bytes + 1, limits_.output_per_client - peer.queued,
+                                  limits_.output_total - queued_});
+    const auto send = [&](std::size_t length) {
+        return reply_to_command(peer, text.substr(0, length), OutputPolicy::best_effort);
+    };
+    const auto limit = std::min(text.size(), budget);
+    if (limit == text.size() && send(limit)) { return limit; }
+
+    // Let the serializer account for escaping and framing. Keep whole rows
+    // when they fit and split longer rows only on Unicode character boundaries.
+    for (auto end = text.rfind('\n', limit); end != text.npos && end != 0; end = text.rfind('\n', end - 1)) {
+        if (send(end)) { return end + 1; }
+    }
+    for (auto length = std::min(text.find('\n'), limit) / 2; length > 0; length /= 2) {
+        while (length > 0 && (static_cast<unsigned char>(text[length]) & 0xC0) == 0x80) { --length; }
+        if (length > 0 && send(length)) { return length; }
+    }
+    return 0;
 }
 
 std::optional<users::SessionId> LoginHub::poll_hub_commands() {

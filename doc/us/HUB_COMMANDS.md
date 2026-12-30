@@ -60,9 +60,10 @@ The hub checks the advertised share on login and on share updates. The limits ar
 !webadmin set users.max_users 100
 !webadmin set users.max_users_0 25
 !webadmin set users.max_users_5 10
+!webadmin set users.max_users_0 default
 ```
 
-Changes apply to subsequent logins. Read the values with `!webadmin get config` or edit them in **WebAdmin → Settings → Hub profile → User count limits**. [Web API](API.md)
+Use `default` to remove the override for that key and restore the startup setting. Changes apply to subsequent logins. `!webadmin get config` shows the selected setting values. **WebAdmin → Settings → Hub profile → User count limits** supports editing and shows the effective capacity from the last refresh. [Web API](API.md)
 
 ## Pinger accounts
 

@@ -24,6 +24,9 @@ TcpServer::TcpServer(logging::Logger& logger, Options options)
     search::validate_security(options_.search);
     transfers::validate_limits(options_.transfers.flood);
     users::validate(options_.users);
+    if (!adc::valid_client_output_bytes(options_.output_per_client_bytes)) {
+        throw std::invalid_argument("Invalid per-client output budget");
+    }
     for (const auto& endpoint : options_.listeners) {
         socklen_t size{};
         (void)socket_address(endpoint, size);

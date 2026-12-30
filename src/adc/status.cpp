@@ -2,10 +2,11 @@
 #include "dc24h/adc/feature_code.hpp"
 #include "dc24h/adc/serializer.hpp"
 #include "connection_fields.hpp"
+#include "wire_syntax.hpp"
 
 #include "dc24h/platform/inet.hpp"
 #include <algorithm>
-#include <set>
+#include <array>
 #include <stdexcept>
 
 namespace dc24h::adc {
@@ -14,10 +15,9 @@ bool known_status_field(std::string_view name) noexcept {
     constexpr std::string_view names[]{"FC", "FM", "FB", "TL", "TO", "PR", "I4", "I6"};
     return std::find(std::begin(names), std::end(names), name) != std::end(names);
 }
-bool ip(std::string_view value, bool v6) {
-    if (value.empty() || value.size() >= INET6_ADDRSTRLEN) { return false; }
-    std::array<unsigned char,16> bytes{};
-    return ::inet_pton(v6 ? AF_INET6 : AF_INET, std::string(value).c_str(), bytes.data()) == 1;
+bool ip(std::string_view value, bool v6) noexcept {
+    std::array<unsigned char, 16> bytes{};
+    return platform::parse_ip_literal(v6 ? AF_INET6 : AF_INET, value, bytes);
 }
 bool field_name(std::string_view name) noexcept {
     const auto parsed = parse_named_parameter(name);
@@ -27,8 +27,7 @@ bool text_atom(std::string_view value) noexcept {
     return !value.empty() && std::all_of(value.begin(), value.end(), [](unsigned char c) { return c > 32 && c < 127; });
 }
 std::optional<StatusError> wire_error(const Message& message) {
-    const auto encoded = serialize(message);
-    if (const auto* error = std::get_if<SerializeError>(&encoded)) {
+    if (const auto error = wire::validate_encoding(message)) {
         return *error == SerializeError::frame_too_long ? StatusError::field_limit : StatusError::invalid_message;
     }
     return std::nullopt;
@@ -56,10 +55,10 @@ std::variant<StatusView, StatusError> validate_status(const Message& message) {
     if (!code) { return StatusError::invalid_code; }
     if (message.parameters[1].size() > max_status_text_bytes) { return StatusError::field_limit; }
     if (const auto error = wire_error(message)) { return *error; }
-    std::set<std::string_view> names;
+    wire::NamedFieldSet names;
     for (std::size_t i=2; i<message.parameters.size(); ++i) {
         const auto field = *parse_named_parameter(message.parameters[i]);
-        if (!names.insert(field.name).second) { return StatusError::duplicate_field; }
+        if (!names.insert(field.name)) { return StatusError::duplicate_field; }
         if (field.value.size() > 1024) { return StatusError::field_limit; }
         if (field.name == "FC" && !valid_feature_code(field.value)) { return StatusError::invalid_field; }
         if ((field.name == "FM" || field.name == "FB") && !field_name(field.value)) { return StatusError::invalid_field; }
@@ -88,10 +87,10 @@ std::variant<QuitView, StatusError> validate_quit(const Message& message) {
     if (!sid) { return StatusError::invalid_field; }
     if (const auto error = wire_error(message)) { return *error; }
     QuitView result{*sid, {}, {}, {}, {}, false};
-    std::set<std::string_view> names;
+    wire::NamedFieldSet names;
     for (std::size_t i=1; i<message.parameters.size(); ++i) {
         const auto field = *parse_named_parameter(message.parameters[i]);
-        if (!names.insert(field.name).second) { return StatusError::duplicate_field; }
+        if (!names.insert(field.name)) { return StatusError::duplicate_field; }
         if (field.value.size() > max_status_text_bytes) { return StatusError::field_limit; }
         if (field.name == "ID") {
             result.initiator = Sid::parse(field.value);
@@ -111,8 +110,11 @@ std::variant<QuitView, StatusError> validate_quit(const Message& message) {
 }
 Message public_status(const Message& message) {
     if (!std::holds_alternative<StatusView>(validate_status(message))) { throw std::invalid_argument("Invalid public status"); }
-    Message result = message;
-    result.parameters.resize(2);
+    Message result{message.type, message.command, message.kind, message.source, message.target,
+                   message.features, {}, message.positional_count};
+    result.parameters.reserve(message.parameters.size());
+    result.parameters.push_back(message.parameters[0]);
+    result.parameters.push_back(message.parameters[1]);
     for (std::size_t i=2; i<message.parameters.size(); ++i) {
         if (known_status_field(parse_named_parameter(message.parameters[i])->name)) { result.parameters.push_back(message.parameters[i]); }
     }

@@ -1,4 +1,47 @@
-# Bany na żywo — kandydat RC.1 Build 22
+# Moderacja na żywo — RC.2 Build 96
+
+## Praca w Stage IV
+
+- **Sesje online.** Wybierz bieżące połączenie. Możesz wysłać prywatne
+  ostrzeżenie, rozpocząć 60-sekundową obserwację floodu, rozłączyć od razu
+  lub z 20-sekundowym odliczaniem. Przy pomocy technicznej hub czeka
+  do 90 sekund na nowe, gotowe połączenie tego samego konta. Owner może
+  wskazać zatwierdzony hub zapasowy. Grupowe rozłączenie obejmuje maksymalnie
+  pięć jawnie wybranych sesji, każdą z własnym wynikiem.
+- **Historia kicków.** Filtruj według czasu, wykonawcy, źródła, kategorii i
+  wyniku. Szczegóły pokazują ID instancji, sesję, wiadomość dla użytkownika
+  oraz notatkę dostępną po sprawdzeniu uprawnienia. Status rozpoczęcia
+  zamknięcia dotyczy połączenia z hubem. Dostarczenie wiadomości zależy
+  od stanu kolejki i klienta.
+- **Bany.** Przygotuj regułę z aktywnej sesji lub wskaż cel ręcznie.
+  Podgląd pokazuje znormalizowany adres, prefiks i dopasowania w próbce
+  najwyżej 64 połączeń. Obserwacja IP trwa najwyżej 10 minut lub kończy
+  się po zliczeniu 4096 prób. Dla zapisanego bana sprawdź stan SQL,
+  zastosowaną rewizję huba, inne pasujące reguły i ewentualnego następcę.
+- **Decyzje.** Dostępne są krótkie przerwy dla konta lub CID, korekta przez
+  zastąpienie rekordu, grupowy zapis do pięciu celów, podgląd importu,
+  terminarz i kolejka przeglądów. Owner włącza drugą akceptację dla banów
+  stałych, dłuższych niż 7 dni oraz prefiksów szerszych niż /24 dla IPv4
+  lub /64 dla IPv6. SQL stosuje ten sam warunek przy zapisie z ADC.
+- **Sprawy.** Można przekazać sprawę, dołączyć zdarzenia i odnotować
+  rozstrzygnięcie. Zamknięte sprawy można archiwizować, a po podglądzie
+  usunąć treść starszych notatek i odwołań. „Moje konto” pokazuje
+  własne decyzje dla konta i umożliwia odwołanie oraz zapis na
+  powiadomienia e-mail. Formularz publiczny przyjmuje odwołanie z numerem
+  sprawy.
+- **Dostęp.** Dyżur ogranicza kanał, zakres i czas uprawnień personelu.
+  Ograniczenia funkcji konta obejmują czat publiczny, wiadomości prywatne
+  lub zapytania wyszukiwania. Warunek czatowy może zacząć się po
+  wygaśnięciu wskazanego bana konta. Wyjątek sieciowy Ownera dotyczy
+  jednej reguły IP i wymaga uwierzytelnienia wskazanego konta przez ADCS.
+  Pozostałe pasujące bany nadal uczestniczą w decyzji o dostępie.
+
+Nowe komendy ADC i ADCS obejmują `+warn`, `!kickcheck`, `!kickconfirm`,
+`!kicklater`, `!kickcancel`, `!kickwatch`, `+kickpause` i `!modstatus`.
+Składnię udostępnia `!help`. Natywna instalacja Build 96 stosuje migrację 15.
+[Aktualizacja offline](SERVER_UPGRADE.md)
+
+## Podstawy egzekwowania i instalacje wcześniejszych wersji
 
 Rozszerzenie istniejącej usługi banów MariaDB, z migracją 0012 i rozszerzeniem grantów SQL wyłącznie na tabele banów i audytu. Zapisy API zachowują dotychczasowe uwierzytelnianie, dowód hasła i hierarchię.
 

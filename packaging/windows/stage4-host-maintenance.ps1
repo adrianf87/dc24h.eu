@@ -121,6 +121,20 @@ function Get-CertificateDomain($Cert) {
     return $domain[0]
 }
 
+function Remove-GatewayTlsCheck([string]$Work) {
+    $executable = Join-Path $Work 'node.exe'
+    for ($attempt = 0; ; ++$attempt) {
+        try {
+            [IO.File]::Delete($executable)
+            [IO.Directory]::Delete($Work)
+            return
+        } catch [IO.IOException], [UnauthorizedAccessException] {
+            if ($attempt -ge 20) { Deny 503 'not_ready_or_unavailable' }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+}
+
 function Test-GatewayTlsContext([string]$Certificate, [string]$Key, [string]$ProxyCa) {
     $runtime = Join-Path $env:ProgramFiles 'nodejs'
     $node = Join-Path $runtime 'node.exe'
@@ -193,7 +207,10 @@ const { createSecureContext } = require('node:tls');
                 }
             } finally { $process.Dispose() }
         }
-    } finally { Remove-Item -LiteralPath $work -Recurse -Force }
+    } finally {
+        # Windows can keep the executable briefly locked after Node exits.
+        Remove-GatewayTlsCheck $work
+    }
 }
 
 function Certificate-Status {

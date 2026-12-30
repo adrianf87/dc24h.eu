@@ -12,14 +12,16 @@ import type { SearchSnapshot } from "./search-status.ts";
 import { parseConfiguration } from "./configuration.ts";
 import type { StartupConfiguration } from "./configuration.ts";
 import { isHubName, isHubProfileField, isSendUserInfo, parseBotProfile } from "./hub-name.ts";
-import { parseShareLimits, parseUserLimits } from "./user-limits.ts";
-import type { ShareLimits, UserLimits } from "./user-limits.ts";
+import { parseShareLimits, parseUserCapacityUsage, parseUserLimitConfiguration, parseUserLimitOverrides, parseUserLimits } from "./user-limits.ts";
+import type { ShareLimits, UserCapacityUsage, UserLimitConfiguration, UserLimitOverrides, UserLimits } from "./user-limits.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
-export const WEBADMIN_VERSION = "0.9.20-rc.2+build.94";
-export const WEBADMIN_RELEASE_NAME = "RC.2 Build 94";
+const LOCAL_CLOCK_TOLERANCE_MS = 100;
+export const WEBADMIN_VERSION = "0.9.20-rc.2+build.96";
+export const WEBADMIN_RELEASE_NAME = "RC.2 Build 96";
 export interface HubSnapshot {
   api_version: typeof STATUS_API_VERSION;
+  observation?: { schema: 1; observed_unix_ms: number; source_age_ms?: number };
   server: {
     product_id: typeof PRODUCT_ID;
     name: typeof PRODUCT_NAME;
@@ -34,6 +36,9 @@ export interface HubSnapshot {
     bot_description?: string;
     share_limits?: ShareLimits;
     user_limits?: UserLimits;
+    user_limit_overrides?: UserLimitOverrides;
+    user_limit_configuration?: UserLimitConfiguration;
+    user_limit_revision?: string;
     core_running: boolean;
     uptime_seconds: StatusCounter;
   };
@@ -51,6 +56,7 @@ export interface HubSnapshot {
     peak_connections: number;
   };
   users: { online: number; peak_online: number; successful_logins: StatusCounter };
+  user_capacity?: UserCapacityUsage;
   chat: {
     received: StatusCounter;
     public_dispatches: StatusCounter;
@@ -68,7 +74,7 @@ export interface HubSnapshot {
   dashboard?: DashboardSnapshot;
   search?: SearchSnapshot;
   transfers?: TransferSnapshot;
-  database: { enabled: boolean };
+  database: { enabled: boolean; reachable?: boolean; checked_unix_ms?: number };
   configuration?: StartupConfiguration;
   monitoring?: MonitoringSample;
 }
@@ -140,6 +146,13 @@ function hasProductIdentity(server: Record<string, unknown>): boolean {
 function hasStatusIdentity(root: Record<string, unknown>, server: Record<string, unknown>): boolean {
   return root.api_version === STATUS_API_VERSION && hasProductIdentity(server);
 }
+
+function monotonicObservationAge(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    throw new Error("Invalid C++ observation age");
+  return value;
+}
+
 export function parseRemoteSummary(value: unknown, receiptUnixMs = Date.now()): RemoteStatusProjection {
   const root = record(value);
   const server = record(root.server);
@@ -171,19 +184,21 @@ export function parseRemoteSummary(value: unknown, receiptUnixMs = Date.now()): 
   };
   if (network.security_rejected !== undefined)
     result.network.security_rejected = counter(network.security_rejected);
-  // Old v1 servers predate source observations. Retain their metrics, but do
-  // not invent source freshness. A malformed observation is not an old API:
-  // it is evidence of a broken/forged status response and must be refused.
+  // Source freshness is unknown until the reactor provides a sample. Earlier
+  // v1 servers can also omit it. Reject a malformed sample when present.
   if (root.observation !== undefined) {
     const observed = record(root.observation);
     if (Object.keys(observed).sort().join(",") !== "observed_unix_ms,schema" ||
         observed.schema !== 1 || !Number.isSafeInteger(receiptUnixMs) ||
         receiptUnixMs < 0 || !Number.isSafeInteger(observed.observed_unix_ms) ||
         (observed.observed_unix_ms as number) < 0) throw new Error("Invalid C++ observation");
-    const age = receiptUnixMs - (observed.observed_unix_ms as number);
-    if (!Number.isSafeInteger(age) || age < 0 || age > 10_000)
+    const age = root.observation_age_ms === undefined
+      ? receiptUnixMs - (observed.observed_unix_ms as number)
+      : monotonicObservationAge(root.observation_age_ms);
+    // Older hubs use the wall clock, whose resolution can differ between processes.
+    if (!Number.isSafeInteger(age) || age < -LOCAL_CLOCK_TOLERANCE_MS || age > 10_000)
       throw new Error("C++ observation outside bounded source age");
-    result.observation = { schema: 1, source_age_ms: age };
+    result.observation = { schema: 1, source_age_ms: Math.max(0, age) };
   }
   if (root.search !== undefined) {
     const statistics = record(record(root.search).statistics);
@@ -229,7 +244,7 @@ function parseMonitoring(value: unknown): MonitoringSample {
   }
   return parsed;
 }
-export function parseSnapshot(value: unknown): HubSnapshot {
+export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapshot {
   const root = record(value);
   const server = record(root.server);
   if (hasProductIdentity(server) &&
@@ -253,7 +268,13 @@ export function parseSnapshot(value: unknown): HubSnapshot {
       (typeof server.hub_profile_editable !== "boolean" || server.hub_name === undefined ||
         server.hub_description === undefined || server.hub_topic === undefined)) ||
     (server.hub_send_user_info !== undefined && !isSendUserInfo(server.hub_send_user_info)) ||
-    typeof database.enabled !== "boolean"
+    (server.user_limit_revision !== undefined && !isUint64Decimal(server.user_limit_revision)) ||
+    typeof database.enabled !== "boolean" ||
+    (database.reachable !== undefined && typeof database.reachable !== "boolean") ||
+    (database.checked_unix_ms !== undefined &&
+      (!database.enabled || typeof database.reachable !== "boolean" ||
+        typeof database.checked_unix_ms !== "number" || !Number.isSafeInteger(database.checked_unix_ms) ||
+        database.checked_unix_ms < 0 || database.checked_unix_ms > 253402300799999))
   ) {
     throw new Error("Invalid API schema");
   }
@@ -266,6 +287,8 @@ export function parseSnapshot(value: unknown): HubSnapshot {
   const search = root.search === undefined ? undefined : parseSearch(root.search, dashboard);
   const transfers = root.transfers === undefined ? undefined : parseTransfers(root.transfers, dashboard);
   const monitoring = root.monitoring === undefined ? undefined : parseMonitoring(root.monitoring);
+  const observation = root.observation === undefined ? undefined
+    : parseLocalObservation(root.observation, root.observation_age_ms, receiptUnixMs);
   const uptime = readCounter(server.uptime_seconds, dashboard?.uptime_seconds);
   const networkValues = {
     active_connections: counter(network.active_connections),
@@ -322,6 +345,7 @@ export function parseSnapshot(value: unknown): HubSnapshot {
   // Normalize the allowlisted fields; never forward unknown data or credentials.
   return {
     api_version: STATUS_API_VERSION,
+    ...(observation === undefined ? {} : { observation }),
     ...(kick === undefined ? {} : { kick }),
     ...(ban_refresh === undefined ? {} : { ban_refresh }),
     ...(mute === undefined ? {} : { mute }),
@@ -339,19 +363,47 @@ export function parseSnapshot(value: unknown): HubSnapshot {
       ...parseBotProfile(server.bot_nickname, server.bot_description),
       ...(server.share_limits === undefined ? {} : { share_limits: parseShareLimits(server.share_limits) }),
       ...(server.user_limits === undefined ? {} : { user_limits: parseUserLimits(server.user_limits) }),
+      ...(server.user_limit_overrides === undefined ? {} : { user_limit_overrides: parseUserLimitOverrides(server.user_limit_overrides) }),
+      ...(server.user_limit_configuration === undefined ? {} :
+        { user_limit_configuration: parseUserLimitConfiguration(server.user_limit_configuration) }),
+      ...(server.user_limit_revision === undefined ? {} : { user_limit_revision: server.user_limit_revision }),
       core_running: server.core_running,
       uptime_seconds: uptime,
     },
     network: networkValues,
     users: userValues,
+    ...(root.user_capacity === undefined ? {} : { user_capacity: parseUserCapacityUsage(root.user_capacity) }),
     chat: chatValues,
-    database: { enabled: database.enabled },
+    database: { enabled: database.enabled,
+      ...(database.enabled && database.reachable !== undefined ? { reachable: database.reachable } : {}),
+      ...(database.checked_unix_ms === undefined ? {} : { checked_unix_ms: database.checked_unix_ms }) },
     ...(configuration === undefined ? {} : {configuration}),
     ...(search === undefined ? {} : { search }),
     ...(transfers === undefined ? {} : { transfers }),
     ...(monitoring === undefined ? {} : { monitoring }),
   };
 }
+
+function parseLocalObservation(value: unknown, hubAge: unknown, receiptUnixMs?: number): NonNullable<HubSnapshot["observation"]> {
+  const { schema, observed_unix_ms, source_age_ms } = record(value);
+  if (schema !== 1 || typeof observed_unix_ms !== "number" ||
+      !Number.isSafeInteger(observed_unix_ms) || observed_unix_ms < 0) {
+    throw new Error("Invalid C++ observation");
+  }
+  if (hubAge !== undefined)
+    return { schema, observed_unix_ms, source_age_ms: monotonicObservationAge(hubAge) };
+  // The adapter and hub share a clock. Preserve the age when the browser
+  // validates the adapter's response, since its own wall clock may differ.
+  const age = receiptUnixMs === undefined ? source_age_ms : receiptUnixMs - observed_unix_ms;
+  if (age === undefined) return { schema, observed_unix_ms };
+  // C++ and Node can read the same host clock at different resolutions.
+  const minimumAge = receiptUnixMs === undefined ? 0 : -LOCAL_CLOCK_TOLERANCE_MS;
+  if (typeof age !== "number" || !Number.isSafeInteger(age) || age < minimumAge) {
+    throw new Error("Invalid C++ observation age");
+  }
+  return { schema, observed_unix_ms, source_age_ms: Math.max(0, age) };
+}
+
 export function duration(seconds: StatusCounter, locale = "en-US"): string {
   const format = (value: bigint, unit: string) =>
     new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: locale.startsWith("pl") ? "short" : "narrow" }).format(value);

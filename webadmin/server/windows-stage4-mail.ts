@@ -1,5 +1,5 @@
 import nodemailer from "nodemailer";
-import { createLoginMessage, createPasswordResetMessage, isSafeMailbox } from "./public-msmtp.ts";
+import { createLoginMessage, createModerationMessage, createPasswordResetMessage, isSafeMailbox } from "./public-msmtp.ts";
 
 const smtpHost = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 const smtpField = (value: unknown) => typeof value === "string" && value.length > 0 && value.length <= 1024 &&
@@ -36,5 +36,6 @@ export function windowsStage4Mailer(config: WindowsStage4Smtp, sender: string) {
   return {
     sendCode: (recipient: string, code: string) => send(recipient, code, createLoginMessage),
     sendResetLink: (recipient: string, link: string) => send(recipient, link, createPasswordResetMessage),
+    sendModeration: (recipient: string) => send(recipient, "", createModerationMessage),
   };
 }

@@ -1,8 +1,24 @@
-# Offline upgrade — RC.2 Build 94
+# Offline upgrade — RC.2 Build 96
 
 [Windows Server 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
 
 **Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). The hub and WebAdmin each have a separate numeric migration version.
+
+## Build 96 upgrade metadata and path
+
+The Linux manifest supports direct upgrades from Build 94 and Build 95.
+The Windows profile supports upgrades from Build 95 with matching migration
+levels. Use the Build 96 inventory, hub, installer, account service, and
+WebAdmin bundles. The target migration levels are 15 for the hub and 11 for
+WebAdmin. [Linux manifest](../../config/upgrades/0.9.20-rc.2+build.96.json) · [Windows profile](../../packaging/windows/profile.json)
+
+## Build 95 upgrade metadata and path
+
+Build 95 supports a direct upgrade from Build 94. Use the Build 95 inventory
+with the hub, installer, account service and WebAdmin bundles. The managed
+installer applies hub migration 15 and updates the MariaDB grants for
+moderation and the email queue. The WebAdmin migration level is 11.
+[Build 95 manifest](../../config/upgrades/0.9.20-rc.2+build.95.json)
 
 ## Build 94 upgrade metadata and path
 
@@ -110,7 +126,7 @@ sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --upgrade
   --allow-legacy-inventory --confirm-upgrade
 ```
 
-Plan reads the version and paths. The config reader may tighten mode to 0600. Prepare builds the hub and all inventoried Stage IV WebAdmin bundles, backs up and rehearses restoration without changing production SQL or installed service files. Apply refuses a destructive reinstall of an already-installed SHA, repeats qualification and checks that the original has not changed. The legacy Build 5 inventory recorded only `node_modules/.package-lock.json`. Use `--allow-legacy-inventory` to replace the npm tree after backing up that older installation.
+Plan reads the installed version and verifies the files the upgrade will replace or retire. In the JSON, `file_checks.destination_issues` lists affected paths and reasons, and `file_checks.npm_issue` reports any npm inventory problem. Plan accepts the same `--allow-legacy-inventory` flag as prepare and apply. Those modes verify the files again. The config reader may tighten mode to 0600. Prepare builds the hub and all inventoried Stage IV WebAdmin bundles, backs up and rehearses restoration without changing production SQL or installed service files. Apply refuses a destructive reinstall of an already-installed SHA, repeats qualification and checks that the original has not changed. The legacy Build 5 inventory recorded only `node_modules/.package-lock.json`. Use `--allow-legacy-inventory` to replace the npm tree after backing up that older installation.
 
 ## Upgrade stages
 

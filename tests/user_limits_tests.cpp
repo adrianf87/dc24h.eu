@@ -45,7 +45,7 @@ void bounds() {
     require(users::Limits{}.bounded_by(1024)==users::Limits{1024,1024},"Default caps changed");
     require(users::Limits{4,8}.bounded_by(2)==users::Limits{2,2} &&
         users::Limits{4,1}.bounded_by(8)==users::Limits{4,1},"Effective cap precedence wrong");
-    for (const auto limit : {users::Limits{0,1},users::Limits{1,0},users::Limits{65536,1},users::Limits{1,65536}}) {
+    for (const auto& limit : {users::Limits{0,1},users::Limits{1,0},users::Limits{65536,1},users::Limits{1,65536}}) {
         invalid([&] { users::validate(limit); });
         invalid([&] { users::SessionManager sessions(limit); });
         invalid([&] { (void)limit.bounded_by(1); }); // Invalid raw value cannot hide behind a smaller cap.
@@ -67,6 +67,10 @@ void lifetime_capacity() {
         if (phase==users::Phase::ready) { require(!sessions.mark_ready(id(1),{}),"Ready failed"); }
         if (phase==users::Phase::closing) { require(!sessions.begin_close(id(1),users::CloseCause::login_timeout,{}),"Close failed"); }
         if (phase==users::Phase::closed) { require(!sessions.finish_close(id(1),users::CloseCause::peer_closed,{}),"Finish failed"); }
+        const auto usage = sessions.capacity_usage();
+        require(usage.sessions == users::CapacityUsage::Slots{3, 3} &&
+            usage.global == users::CapacityUsage::Slots{1, 1} && usage.by_rank.front() == usage.global,
+            "Closing or pending users missing from capacity usage");
         auto candidate=user("2");allocation_budget=0;
         const auto rejected=sessions.identify(id(2),std::move(candidate),{});allocation_budget=-1;
         require(has_error(rejected,users::RegistryError::user_capacity_reached) && sessions.users_full() &&
@@ -76,6 +80,8 @@ void lifetime_capacity() {
             "Closing/closed session released before cleanup");
     }
     require(!sessions.remove(id(1)) && !sessions.users_full(),"Cleanup failed to return capacity");
+    require(sessions.capacity_usage().sessions.available() == 1 && sessions.capacity_usage().global.available() == 1,
+        "Cleanup failed to release reported reservations");
     add(sessions,4); // A capacity refusal did not consume this local ID.
     require(!sessions.identify(id(2),user("2"),{}) && sessions.identified_users()==1,"Freed user slot not reusable");
     require(!sessions.rename(id(2),"Renamed",{}) && sessions.users_full(),"Rename at capacity changed slot ownership");
@@ -122,6 +128,174 @@ void authenticated_slot_transfer() {
     require(!sessions.finish_close(id(1), users::CloseCause::peer_closed, {}) && !sessions.remove(id(1)) &&
         !sessions.mark_authenticated_ready(id(2), account, {}, owner) &&
         !sessions.role_full(accounts::Role::guest) && sessions.role_full(owner), "Role change did not transfer the slot");
+    const auto usage = sessions.capacity_usage();
+    require(usage.by_rank.front().reserved == 0 && usage.by_rank.back().reserved == 1 && usage.global.reserved == 1,
+        "Role transfer did not update capacity usage");
+}
+void add_authenticated(users::SessionManager& sessions, std::uint64_t number, accounts::Role role) {
+    add(sessions, number);
+    const auto account = *accounts::AccountId::from_value(number);
+    require(!sessions.identify(id(number), user(std::to_string(number)), {}, role) &&
+        !sessions.mark_authenticated_ready(id(number), account, {}, role), "Cannot stage an authenticated reservation");
+}
+
+void batch_role_exchange() {
+    using accounts::Role;
+    using users::AuthenticatedRoleChange;
+    users::Limits limits{6, 4};
+    limits.max_users_by_rank.fill(1);
+    users::SessionManager sessions(limits);
+    add_authenticated(sessions, 1, Role::administrator);
+    add_authenticated(sessions, 2, Role::registered);
+    add_authenticated(sessions, 3, Role::vip);
+    add_authenticated(sessions, 4, Role::operator_);
+    const auto before = sessions.capacity_usage();
+    const auto revision = sessions.presence_revision();
+    std::array changes{AuthenticatedRoleChange{id(1), Role::vip}, AuthenticatedRoleChange{id(2), Role::vip},
+        AuthenticatedRoleChange{id(3), Role::operator_}, AuthenticatedRoleChange{id(4), Role::registered}};
+    auto unordered = changes;
+    std::swap(unordered.front(), unordered.back());
+    invalid([&] { sessions.update_authenticated_roles(unordered); });
+    auto duplicate = changes;
+    duplicate[1].session = duplicate[0].session;
+    invalid([&] { sessions.update_authenticated_roles(duplicate); });
+
+    bool allocation_failed = false;
+    allocation_budget = 1;
+    try { sessions.update_authenticated_roles(changes); }
+    catch (const std::bad_alloc&) { allocation_failed = true; }
+    allocation_budget = -1;
+    require(allocation_failed && sessions.capacity_usage() == before && sessions.presence_revision() == revision &&
+        sessions.authenticated(id(2))->role == Role::registered, "Failed role planning mutated reservations");
+
+    changes[1].time = users::TimePoint{} + std::chrono::seconds(1);
+    sessions.update_authenticated_roles(changes);
+    require(has_error(changes[0].error, users::RegistryError::role_capacity_reached) &&
+        !changes[1].error && !changes[2].error && !changes[3].error, "A competing arrival broke a feasible role cycle");
+    require(sessions.authenticated(id(1))->role == Role::administrator &&
+        sessions.authenticated(id(2))->role == Role::vip && sessions.authenticated(id(3))->role == Role::operator_ &&
+        sessions.authenticated(id(4))->role == Role::registered && sessions.capacity_usage() == before &&
+        sessions.find(id(2))->last_mutation() == changes[1].time &&
+        sessions.presence_revision() == revision + 3, "The role cycle changed occupancy or failed to update roles");
+}
+
+void batch_role_vacancies() {
+    using accounts::Role;
+    using users::AuthenticatedRoleChange;
+    users::Limits limits{6, 6};
+    limits.max_users_by_rank.fill(1);
+    limits.max_users_by_rank[1] = 2;
+    users::SessionManager sessions(limits);
+    add_authenticated(sessions, 1, Role::registered);
+    add_authenticated(sessions, 2, Role::registered);
+    add_authenticated(sessions, 3, Role::vip);
+    add_authenticated(sessions, 4, Role::operator_);
+    add(sessions, 5);
+    require(!sessions.identify(id(5), user("5"), {}, Role::moderator), "Cannot stage a pending welcome");
+
+    limits.max_users_by_rank[1] = 1;
+    sessions.set_user_capacity(users::UserCapacity(limits), {});
+    std::array swap{AuthenticatedRoleChange{id(1), Role::vip}, AuthenticatedRoleChange{id(3), Role::registered}};
+    sessions.update_authenticated_roles(swap);
+    require(has_error(swap[0].error, users::RegistryError::role_capacity_reached) &&
+        has_error(swap[1].error, users::RegistryError::role_capacity_reached),
+        "A role above a lowered limit accepted a simultaneous arrival");
+
+    std::array chain{AuthenticatedRoleChange{id(1), Role::vip}, AuthenticatedRoleChange{id(2), Role::vip},
+        AuthenticatedRoleChange{id(3), Role::operator_}, AuthenticatedRoleChange{id(4), Role::administrator},
+        AuthenticatedRoleChange{id(5), Role::owner}};
+    sessions.update_authenticated_roles(chain);
+    require(!chain[0].error && has_error(chain[1].error, users::RegistryError::role_capacity_reached) &&
+        !chain[2].error && !chain[3].error && chain[4].error &&
+        std::get<users::SessionError>(*chain[4].error) == users::SessionError::invalid_state,
+        "The free slot did not propagate, or a pending welcome acquired a new role");
+    require(sessions.authenticated(id(2))->role == Role::registered &&
+        sessions.capacity_usage().by_rank[1].reserved == 1 &&
+        sessions.capacity_usage().by_rank[3].reserved == 1 && sessions.identified_users() == 5,
+        "Refused transfers released a reservation");
+}
+
+void live_capacity_usage() {
+    users::Limits limits{4, 3};
+    limits.max_users_by_rank.back() = 4;
+    users::SessionManager sessions(limits);
+    add(sessions, 1);
+    add(sessions, 2);
+    add(sessions, 3);
+    require(!sessions.identify(id(1), user("1"), {}) &&
+        !sessions.identify(id(2), user("2"), {}, accounts::Role::owner), "Initial cap rejected valid reservations");
+    require(sessions.capacity_usage().by_rank.back() == users::CapacityUsage::Slots{3, 1},
+        "Reported role maximum exceeds the global maximum");
+    users::UserCapacity capacity(limits);
+    capacity.global.saved = 1;
+    sessions.set_user_capacity(capacity);
+    const auto usage = sessions.capacity_usage();
+    require(usage.sessions == users::CapacityUsage::Slots{4, 3} &&
+        usage.global == users::CapacityUsage::Slots{1, 2} && usage.global.available() == 0 &&
+        usage.by_rank.back() == users::CapacityUsage::Slots{1, 1}, "Lowering the limit lost or underflowed reservations");
+    require(has_error(sessions.identify(id(3), user("3"), {}), users::RegistryError::user_capacity_reached),
+        "Admission exceeded the newly lowered limit");
+    capacity.global.saved = 4;
+    sessions.set_user_capacity(capacity);
+    require(!sessions.identify(id(3), user("3"), {}) && sessions.capacity_usage().global == users::CapacityUsage::Slots{4, 3},
+        "Increasing live capacity did not admit another user");
+}
+void capacity_denial_window() {
+    using namespace std::chrono_literals;
+    using Gate = users::CapacityDenialTracker::Gate;
+    using Counter = users::CapacityDenials::Counter;
+    const users::TimePoint start{};
+    users::CapacityDenialTracker tracker;
+    tracker.record(Gate::connection, start);
+    tracker.record(Gate::global, start + 900ms);
+    tracker.record(Gate::session, start + 1s);
+    tracker.record_role(accounts::Role::administrator, start + 1s);
+    tracker.record_role(accounts::Role::pinger, start + 1s);
+    tracker.record(Gate::role_change, start + 2s);
+    const auto full = tracker.sample(start + 59s);
+    require(full.connections == Counter{1, 1} && full.global == Counter{1, 1} &&
+        full.sessions == Counter{1, 1} && full.role_changes == Counter{1, 1} &&
+        full.by_rank[5] == Counter{1, 1} && full.by_rank.front() == Counter{},
+        "Denials did not accumulate by gate");
+    const auto expired = tracker.sample(start + 60s);
+    require(expired.connections == Counter{1, 0} && expired.global == Counter{1, 0} &&
+        expired.sessions == Counter{1, 1} && expired.by_rank[5] == Counter{1, 1},
+        "The first second did not expire independently");
+    tracker.record(Gate::connection, start + 60s);
+    require(tracker.sample(start + 61s).connections == Counter{2, 1}, "Reused bucket lost new denials");
+    const auto after_idle = tracker.sample(start + 200s);
+    require(after_idle.connections == Counter{2, 0} && after_idle.sessions == Counter{1, 0} &&
+        after_idle.by_rank[5] == Counter{1, 0}, "Idle window did not expire without clearing totals");
+}
+void capacity_pressure() {
+    using namespace std::chrono_literals;
+    const users::TimePoint start{};
+    const users::Limits limits{10, 10};
+    users::SessionManager sessions(limits);
+    for (std::uint64_t owner = 1; owner <= 8; ++owner) {
+        add(sessions, owner);
+        require(!sessions.identify(id(owner), user(std::to_string(owner)), start), "Cannot fill pressure fixture");
+    }
+    require(sessions.capacity_pressure(start + 1s) == users::CapacityPressure{}, "Below threshold accumulated time");
+    const auto ninth = sessions.add(id(9), users::Transport::adcs, start + 2s);
+    require(std::holds_alternative<const users::Session*>(ninth), "Missing ninth session");
+    users::UserCapacity reduced(limits);
+    reduced.global.saved = 8;
+    sessions.set_user_capacity(reduced, start + 3s);
+    require(sessions.capacity_pressure(start + 7s) == users::CapacityPressure{5, 4},
+        "Pending sessions and the reduced live cap were timed incorrectly");
+    require(!sessions.finish_close(id(9), users::CloseCause::peer_closed, start + 7s),
+        "Cannot finalize the pending fixture session");
+    require(sessions.capacity_pressure(start + 8s) == users::CapacityPressure{6, 5},
+        "Finalizing a reserved session ended its pressure interval");
+    require(!sessions.remove(id(9), start + 8s), "Cannot release the pending fixture session");
+    sessions.set_user_capacity(users::UserCapacity(limits), start + 10s);
+    require(sessions.capacity_pressure(start + 13s) == users::CapacityPressure{6, 7},
+        "Releasing reservations or raising the cap failed to stop the right pressure interval");
+    const auto replacement = sessions.add(id(10), users::Transport::adc, start + 13s);
+    require(std::holds_alternative<const users::Session*>(replacement) &&
+        sessions.capacity_pressure(start + 14s) == users::CapacityPressure{7, 7},
+        "A new period did not accumulate alongside the previous one");
 }
 void allocation_rollback() {
     bool failed=false,succeeded=false;
@@ -184,7 +358,8 @@ void login_preflight() {
 }
 }
 int main() {
-    try { bounds();lifetime_capacity();rank_capacity();authenticated_slot_transfer();allocation_rollback();login_preflight();
+    try { bounds();lifetime_capacity();rank_capacity();authenticated_slot_transfer();batch_role_exchange();batch_role_vacancies();live_capacity_usage();
+        capacity_denial_window();capacity_pressure();allocation_rollback();login_preflight();
         std::cout<<"PASS: bounded session/user ceilings, lifetime accounting, transactional slots and pre-welcome rejection\n";
     } catch (const std::exception& error) { allocation_budget=-1;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

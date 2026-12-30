@@ -57,7 +57,10 @@ listen = 127.0.0.1:1511
 # For TLS only, use a single listen = none.
 # adcs_listen = 127.0.0.1:1512
 # adcs_listen = [::1]:1512
+# When starting directly on Linux, allow extra file descriptors for the listeners and API.
 max_connections = 1024
+# Per-connection ADC/ADCS output queue in bytes, including the initial user list. Restart to apply.
+# output_per_client_bytes = 262144
 # Seconds since the last read, or write for logged-in clients. 0 disables idle expiry for logged-in clients.
 idle_timeout = 600
 
@@ -159,9 +162,11 @@ accept_attempt_burst = 128
 max_frames_per_second = 1024
 # frame_burst = 1024
 max_invalid_frames = 512
+# Shared by ADC and ADCS until the client receives its own INF or disconnects.
 max_pending_logins = 256
 max_pending_per_ip = 64
-# Outstanding TLS negotiations within the shared pending-login and socket limits.
+# Outstanding TLS negotiations within the shared pending-login and session limits.
+# The hub keeps one slot outside that TLS budget when the shared limits allow it.
 max_tls_handshakes = 128
 max_tls_handshakes_per_ip = 16
 tls_starts_per_second = 128

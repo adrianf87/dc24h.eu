@@ -12,6 +12,7 @@
 namespace {
 bool random_failure = false, hash_failure = false, deterministic = true, scrubbed = true;
 int fail_after = -1; unsigned comparisons = 0;
+std::size_t cleansed_bytes = 0;
 }
 [[gnu::noinline]] void* operator new(std::size_t size) {
     if (fail_after == 0) { fail_after = -1; throw std::bad_alloc(); }
@@ -39,7 +40,10 @@ extern "C" int __wrap_CRYPTO_memcmp(const void* a,const void* b,std::size_t size
 }
 extern "C" void __real_OPENSSL_cleanse(void*,std::size_t);
 extern "C" void __wrap_OPENSSL_cleanse(void* p,std::size_t size) {
-    __real_OPENSSL_cleanse(p,size); const auto* bytes = static_cast<const unsigned char*>(p);
+    __real_OPENSSL_cleanse(p,size);
+    if (size == 0) { return; }
+    cleansed_bytes += size;
+    const auto* bytes = static_cast<const unsigned char*>(p);
     scrubbed = scrubbed && std::all_of(bytes,bytes+size,[](auto b) { return b == 0; });
 }
 namespace {
@@ -92,9 +96,45 @@ void codec() {
     const auto second = std::get<Message>(b.issue(password,SessionHash::tiger192));
     require(first.parameters[0] != second.parameters[0]); deterministic = true; require(scrubbed);
 }
+
+void unfinished_input_is_cleansed() {
+    constexpr std::string_view partial = "HPAS fixture-proof";
+    const std::string full_frame(max_frame_bytes, 'x');
+    const auto before = cleansed_bytes;
+    StreamDecoder decoder;
+
+    require(!decoder.feed_part(partial, false) && decoder.buffered_bytes() == partial.size());
+    require(decoder.finish() == ParseError::truncated_frame);
+    require(cleansed_bytes == before + partial.size() && decoder.buffered_bytes() == 0);
+
+    require(!decoder.feed_part(partial, false));
+    const auto rejected = decoder.feed_part(full_frame, true);
+    require(rejected == ParseResult{ParseError::frame_too_long});
+    require(cleansed_bytes == before + 2 * partial.size() && decoder.buffered_bytes() == 0);
+
+    require(!decoder.feed_part(partial, false));
+    bool allocation_failed = false;
+    try {
+        fail_after = 0;
+        (void)decoder.feed_part(std::string_view(full_frame).substr(0, 512), true);
+    } catch (const std::bad_alloc&) {
+        allocation_failed = true;
+    }
+    fail_after = -1;
+    require(allocation_failed && !decoder.in_progress());
+    require(cleansed_bytes == before + 3 * partial.size());
+
+    {
+        StreamDecoder unfinished;
+        require(!unfinished.feed_part(partial, false));
+    }
+    require(cleansed_bytes == before + 4 * partial.size() && scrubbed);
+}
+
 struct Source final : AuthenticationSource {
     std::string cid;
     bool bind_cid{true};
+    dc24h::accounts::Role role{dc24h::accounts::Role::registered};
     Source() { TigerDigest pid{}; for (std::size_t i = 0; i < pid.size(); ++i) { pid[i] = static_cast<unsigned char>(i+7); } cid = tiger_base32(*tiger192(pid)); }
     AuthenticationPreparation prepare(std::string_view nick,std::string_view supplied,dc24h::users::Transport transport,PasswordChallenge& challenge) const override {
         const bool reserved_cid = bind_cid && supplied == cid;
@@ -102,12 +142,18 @@ struct Source final : AuthenticationSource {
         if (nick != "RegisteredADC" || (bind_cid && !reserved_cid) || transport != dc24h::users::Transport::adcs) {
             return DeniedAuthentication{};
         }
-        return PasswordAuthentication{42,std::get<Message>(challenge.issue(password,SessionHash::tiger192))};
+        return PasswordAuthentication{42,std::get<Message>(challenge.issue(password,SessionHash::tiger192)),role};
     }
     bool allows_identity(std::string_view nick,std::string_view supplied,std::optional<std::uint64_t> account) const noexcept override {
         const bool registered = nick == "RegisteredADC";
         const bool reserved_cid = bind_cid && supplied == cid;
         return account ? *account == 42 && registered && (!bind_cid || reserved_cid) : !registered && !reserved_cid;
+    }
+    std::optional<dc24h::accounts::Role> revalidate(const AuthenticationSource& previous, std::string_view nick,
+        dc24h::users::Transport transport, std::uint64_t account) const noexcept override {
+        if (dynamic_cast<const Source*>(&previous) && nick == "RegisteredADC" &&
+            transport == dc24h::users::Transport::adcs && account == 42) { return role; }
+        return {};
     }
 };
 std::string drain(LoginHub& hub,std::uint64_t id) {
@@ -247,6 +293,41 @@ void auth_sessions() {
     require(hub.ready(4) && !hub.authenticated_session(4) && !hub.revoke_auth_session(4));
     hub.disconnect(4,false);
 }
+
+void role_change_during_welcome() {
+    using dc24h::accounts::Role;
+    using dc24h::users::Transport;
+    const auto initial = std::make_shared<const Source>();
+    auto updated = std::make_shared<Source>();
+    updated->role = Role::vip;
+    LoginLimits limits;
+    limits.authentication = initial;
+    limits.users.max_users_by_rank[1] = 1;
+    limits.users.max_users_by_rank[2] = 1;
+    LoginHub hub(limits);
+    const auto sid = identify(hub, 1, Transport::adcs);
+    require(drain(hub, 1).starts_with("IGPA "));
+    hub.receive(1, parse("HPAS " + std::string(response)));
+    const auto info = hub.output_for_write(1);
+    require(info.starts_with("IINF "));
+    (void)hub.consume(1, info.size());
+    const auto own = hub.output_for_write(1);
+    require(own.starts_with("BINF " + sid) && !hub.consume(1, own.size() - 1));
+    require(hub.sessions().role_full(Role::registered) && !hub.authenticated_session(1));
+
+    hub.replace_authentication(std::move(updated));
+    require(hub.must_close(1) && hub.output_for_write(1).empty() && !hub.authenticated_session(1));
+    require(hub.session_model(1).terminal_cause() == dc24h::users::CloseCause::authentication_revoked &&
+        hub.sessions().role_full(Role::registered) && !hub.sessions().role_full(Role::vip));
+    hub.disconnect(1, false);
+    require(!hub.sessions().role_full(Role::registered));
+
+    (void)identify(hub, 2, Transport::adcs);
+    require(drain(hub, 2).starts_with("IGPA "));
+    hub.receive(2, parse("HPAS " + std::string(response)));
+    (void)drain(hub, 2);
+    require(hub.authenticated_session(2)->role == Role::vip && hub.sessions().role_full(Role::vip));
+}
 }
 int main(int argc, char** argv) {
     try {
@@ -255,9 +336,9 @@ int main(int argc, char** argv) {
             if (!dc24h::adc::decode_tiger_base32(argv[2], nonce)) { return 2; }
             std::array<std::uint8_t, 1049> input{};
             struct Erase { decltype(input)& bytes; ~Erase() { OPENSSL_cleanse(bytes.data(), bytes.size()); } } erase{input};
-            auto* password = reinterpret_cast<char*>(input.data());
-            if (!std::cin.getline(password, 1025) || !*password) { return 2; }
-            const auto length = std::strlen(password);
+            auto* supplied_password = reinterpret_cast<char*>(input.data());
+            if (!std::cin.getline(supplied_password, 1025) || !*supplied_password) { return 2; }
+            const auto length = std::strlen(supplied_password);
             std::copy(nonce.begin(), nonce.end(), input.begin() + static_cast<std::ptrdiff_t>(length));
             const auto digest = dc24h::adc::tiger192(std::span(input).first(length + nonce.size()));
             if (!digest) { return 1; }
@@ -265,10 +346,13 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc != 1) { return 2; }
-        codec(); login();
+        codec();
+        unfinished_input_is_cleansed();
+        login();
         duplicate_pending_login(7,"ISTA 224 ");
         duplicate_pending_login(8,"ISTA 222 ");
         auth_sessions();
+        role_change_during_welcome();
         std::cout << "ADC challenge and login checks passed\n";
     }
     catch (const std::exception& error) { fail_after = -1; std::cerr << error.what() << '\n'; return 1; }

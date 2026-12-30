@@ -83,6 +83,12 @@ struct LoginHub::Peer {
         std::array<SharedHubMessageFrame, 6> notices{};
         std::size_t next_notice{};
     };
+    struct KickPreview {
+        Id target;
+        users::TimePoint expires;
+        bool conditional{};
+        std::uint64_t baseline{}, policy_sequence{};
+    };
     static security::AuthenticationAddress address_key(std::string_view address) {
         const auto key = security::AuthenticationAddress::parse(address);
         if (!key) { throw std::invalid_argument("Invalid authentication peer address"); }
@@ -104,7 +110,13 @@ struct LoginHub::Peer {
     accounts::Role authentication_role{accounts::Role::registered};
     const users::Session& lifecycle;
     std::deque<OutputFrame> output;
+    SharedWelcomeFrame public_inf;
     std::optional<WelcomeNotices> welcome_notices;
+    std::optional<KickPreview> kick_preview;
+    std::optional<bans::Timestamp> warning_at;
+    std::optional<security::ModerationTarget> moderation_close_target;
+    std::optional<accounts::AccountId> moderated_account;
+    std::uint64_t public_flood_rejections{};
     std::uint64_t publication{};
     std::optional<std::uint64_t> departure_cutoff;
     std::size_t offset{0};

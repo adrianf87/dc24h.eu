@@ -104,6 +104,7 @@ void TcpServer::Reactor::read_input(Iterator found, std::uint64_t token, bool re
             if (login.closing(token)) {
                 // Finish an existing SSL_read WANT_WRITE dependency,
                 // then discard plaintext and resume terminal output.
+                connection.clear_input(size);
                 break;
             }
             connection.last_activity = read_at;
@@ -184,6 +185,7 @@ void TcpServer::Reactor::read_input(Iterator found, std::uint64_t token, bool re
                     removed = true;
                     break;
                 }
+                const adc::PrivateParameterGuard private_parameters(result ? std::get_if<adc::Message>(&*result) : nullptr);
                 const auto decoded_at = Clock::now();
                 connection.frame_deadline.decoded(now, decoded_at, connection.decoder.in_progress(),
                                                   connection.decoder.discarding(), server.options_.security.discard_timeout);
@@ -201,6 +203,7 @@ void TcpServer::Reactor::read_input(Iterator found, std::uint64_t token, bool re
                 input.remove_prefix(length);
             }
             if (removed) { break; }
+            connection.clear_input(size);
             if (found->second.security_violation) {
                 count_security_close(found->second);
                 if (found->second.negotiation_violation) {

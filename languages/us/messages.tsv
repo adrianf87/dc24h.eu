@@ -75,6 +75,8 @@ Enable or disable the automatic TLS certificate renewal schedule.	Enable or disa
 Seconds of inactivity before WebAdmin and its API expire the session (1-43200).	Seconds of inactivity before WebAdmin and its API expire the session (1-43200).
 !webadmin get config lists editable settings and their current values.	!webadmin get config lists editable settings and their current values.
 Use !webadmin get <key> to read one value.	Use !webadmin get <key> to read one value.
+Use default to restore the value from configuration.	Use default to restore the value from configuration.
+For user count limits, use !webadmin set <key> default to restore the configured value.	For user count limits, use !webadmin set <key> default to restore the configured value.
 Use !webadmin set <key> <value> to save it. Omit the value to clear an optional setting.	Use !webadmin set <key> <value> to save it. Omit the value to clear an optional setting.
 Set a one-hour interval with !webadmin set hublist.registration_interval 3600	Set a one-hour interval with !webadmin set hublist.registration_interval 3600
 Use !webadmin set język us or !webadmin set język pl to change the hub language.	Use !webadmin set język us or !webadmin set język pl to change the hub language.
@@ -157,6 +159,9 @@ Access blocked	Access blocked
 Ban list requires the users.ban permission	Ban list requires the users.ban permission
 Ban list unavailable	Ban list unavailable
 Ban denied	Ban denied
+Ban requires a second approval	Ban requires a second approval
+Active ban catalog is full	Active ban catalog is full
+Moderation duty does not permit this action	Moderation duty does not permit this action
 Moderation busy	Moderation busy
 Moderation storage unavailable	Moderation storage unavailable
 Moderation queued; awaiting database confirmation	Moderation queued; awaiting database confirmation

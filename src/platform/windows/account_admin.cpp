@@ -216,10 +216,11 @@ void request(std::wstring_view token_path, std::wstring_view authority, std::wst
         PipeTokenPrincipals{private_pipe::virtual_service_sid(authority), private_pipe::virtual_service_sid(caller)};
     if (principals.authority == principals.gateway) { throw std::runtime_error("Invalid WebAdmin service identity"); }
     if (_setmode(_fileno(stdin), _O_BINARY) == -1) { throw std::runtime_error("Cannot read private command input"); }
-    std::string wire(api::max_request_bytes + 1, '\0');
+    const auto request_limit = command == L"--request" ? api::max_request_bytes : api::max_header_bytes;
+    std::string wire(request_limit + 1, '\0');
     private_pipe::Erase erase_wire{wire};
     const auto bytes = std::fread(wire.data(), 1, wire.size(), stdin);
-    if (std::ferror(stdin) || !bytes || bytes > api::max_request_bytes || !std::feof(stdin)) {
+    if (std::ferror(stdin) || !bytes || bytes > request_limit || !std::feof(stdin)) {
         throw std::runtime_error("Invalid private command input");
     }
     const auto body = std::string_view(wire).substr(0, bytes);

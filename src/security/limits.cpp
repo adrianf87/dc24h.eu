@@ -64,6 +64,12 @@ void validate(const Limits& limits) {
     }
 }
 
+Clock::time_point terminal_deadline(std::optional<Clock::time_point> closing,
+                                   std::optional<Clock::time_point> tcp_eof, std::chrono::seconds timeout) noexcept {
+    const auto unset = Clock::time_point::max();
+    return after(std::min(closing.value_or(unset), tcp_eof.value_or(unset)), timeout);
+}
+
 TokenBucket::TokenBucket(RateLimit limits, std::chrono::seconds period) noexcept
     : rate_(limits.rate), scale_(static_cast<std::uint64_t>(std::chrono::nanoseconds(period).count())),
       capacity_(limits.burst * scale_), credit_(capacity_) {}
@@ -205,12 +211,17 @@ void PeerLimiter::expire_history(Clock::time_point now) noexcept {
 
 PeerLimiter::Admission PeerLimiter::admit(std::string_view peer, Clock::time_point now, bool tls_handshake,
                                          std::string_view ipv6_prefix) {
+    return admit_with_details(peer, now, tls_handshake, ipv6_prefix).status;
+}
+
+PeerLimiter::AdmissionResult PeerLimiter::admit_with_details(std::string_view peer, Clock::time_point now,
+                                                            bool tls_handshake, std::string_view ipv6_prefix) {
     expire_history(now);
-    if (peer.empty() || peer.size() > max_peer_key_bytes || pending_ >= limits_.max_pending_logins ||
-        (!ipv6_prefix.empty() && ipv6_prefix.size() != 8)) {
-        return Admission::quota;
+    if (peer.empty() || peer.size() > max_peer_key_bytes || (!ipv6_prefix.empty() && ipv6_prefix.size() != 8)) {
+        return {Admission::quota};
     }
-    if (tls_handshake && tls_handshakes_ >= handshake_limit_) { return Admission::tls_handshake_limit; }
+    if (pending_ >= limits_.max_pending_logins) { return {Admission::quota, true}; }
+    if (tls_handshake && tls_handshakes_ >= handshake_limit_) { return {Admission::tls_handshake_limit, true}; }
 
     const std::array keys{peer, ipv6_prefix, ipv6_prefix.substr(0, 6)};
     const std::array tables{&addresses_, &subnets_, &networks_};
@@ -221,22 +232,22 @@ PeerLimiter::Admission PeerLimiter::admit(std::string_view peer, Clock::time_poi
     for (std::size_t i = 0; i < levels; ++i) {
         const auto found = tables[i]->entries.find(keys[i]);
         if (found == tables[i]->entries.end()) {
-            if (tables[i]->entries.size() >= history_capacity_) { return Admission::history_full; }
+            if (tables[i]->entries.size() >= history_capacity_) { return {Admission::history_full}; }
             continue;
         }
         auto& entry = found->second;
         if (i == 0 && tls_handshake && entry.slots.tls_handshakes >= handshake_limit_per_ip_) {
-            return Admission::tls_handshake_limit;
+            return {Admission::tls_handshake_limit};
         }
         if (entry.slots.active >= policies[i]->connections || entry.slots.pending >= policies[i]->pending ||
             !entry.admissions.available(now)) {
-            return Admission::quota;
+            return {Admission::quota};
         }
         entries[i] = &entry;
     }
     if (entries[0] && entries[0]->slots.active != 0 &&
         entries[0]->slots.prefixes != std::array{entries[1], entries[2]}) {
-        return Admission::quota;
+        return {Admission::quota};
     }
 
     // Acquire every entry before charging any of them. A failed allocation
@@ -266,7 +277,7 @@ PeerLimiter::Admission PeerLimiter::admit(std::string_view peer, Clock::time_poi
         ++slots.tls_handshakes;
         ++tls_handshakes_;
     }
-    return Admission::accepted;
+    return {Admission::accepted};
 }
 
 PeerLimiter::Entry* PeerLimiter::find_peer(std::string_view peer) noexcept {

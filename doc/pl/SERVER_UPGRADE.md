@@ -1,8 +1,24 @@
-# Aktualizacja offline — RC.2 Build 94
+# Aktualizacja offline — RC.2 Build 96
 
 [Windows Server 2022 i 2025 x64 — instalacja i aktualizacja](WINDOWS.md)
 
 **Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Hub i WebAdmin mają odrębne numery wersji migracji.
+
+## Metadane i ścieżka aktualizacji do Build 96
+
+Manifest Linuksa umożliwia bezpośrednią aktualizację z Build 94 i Build 95.
+Profil Windows obsługuje aktualizację z Build 95 przy zgodnych poziomach migracji.
+Użyj inwentarza, programów huba, instalatora, usługi kont oraz pakietów WebAdmina
+z Build 96. Docelowy poziom migracji huba wynosi 15, a WebAdmina 11.
+[Manifest Linuksa](../../config/upgrades/0.9.20-rc.2+build.96.json) · [Profil Windows](../../packaging/windows/profile.json)
+
+## Metadane i ścieżka aktualizacji do Build 95
+
+Manifest Build 95 obsługuje bezpośrednią aktualizację z Build 94. Użyj inwentarza
+z programami huba, instalatora, usługi kont i pakietami WebAdmina dla Build 95.
+Instalator stosuje migrację huba 15, zachowuje poziom 11 po stronie WWW i
+uzupełnia granty zarządzanych kont MariaDB dla moderacji oraz kolejki e-mail.
+[Manifest Build 95](../../config/upgrades/0.9.20-rc.2+build.95.json)
 
 ## Metadane i ścieżka aktualizacji do Build 94
 
@@ -110,7 +126,7 @@ sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --upgrade
   --allow-legacy-inventory --confirm-upgrade
 ```
 
-Plan odczytuje bieżącą wersję i ścieżki bez czyszczenia bazy ani instalowania plików. Czytnik konfiguracji może ograniczyć prawa do 0600. Prepare buduje hub i wszystkie pakiety Stage IV WebAdmin z inwentarza, zapisuje prywatną kopię SQL i plików oraz wykonuje próbę na instancji pomocniczej bez zmiany produkcyjnej bazy ani plików usług. Apply odmawia ponownej destrukcyjnej instalacji już zapisanego SHA. Ponawia kwalifikację, kontroluje źródło, instaluje kod i dopiero potem przebudowuje bazę. Inwentarz Build 5 rejestrował z `node_modules` wyłącznie `.package-lock.json`. Flaga `--allow-legacy-inventory` pozwala zastąpić całe drzewo npm po wykonaniu kopii zapasowej w tej starszej instalacji.
+Plan odczytuje bieżącą wersję i weryfikuje pliki, które aktualizacja ma zastąpić lub usunąć. W JSON `file_checks.destination_issues` wskazuje ścieżki i przyczyny odmowy, a `file_checks.npm_issue` pokazuje ewentualny problem z inwentarzem npm. Flaga `--allow-legacy-inventory` działa także przy planowaniu. Przygotowanie i wykonanie aktualizacji ponawiają weryfikację. Czytnik konfiguracji może ograniczyć prawa do 0600. Prepare buduje hub i wszystkie pakiety Stage IV WebAdmin z inwentarza, zapisuje prywatną kopię SQL i plików oraz wykonuje próbę na instancji pomocniczej bez zmiany produkcyjnej bazy ani plików usług. Apply odmawia ponownej destrukcyjnej instalacji już zapisanego SHA. Ponawia kwalifikację, kontroluje źródło, instaluje kod i dopiero potem przebudowuje bazę. Inwentarz Build 5 rejestrował z `node_modules` wyłącznie `.package-lock.json`. Flaga `--allow-legacy-inventory` pozwala zastąpić całe drzewo npm po wykonaniu kopii zapasowej w tej starszej instalacji.
 
 ## Mechanizm
 

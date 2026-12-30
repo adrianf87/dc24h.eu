@@ -83,7 +83,7 @@ Provision an existing database and dedicated account with your database administ
 
 Place the password in a regular file owned by the process effective UID with one link, 1–4096 bytes and no group or other permissions. Every parent directory must be owned by root or the effective UID. Group or other write access requires a sticky bit. Use a path without symlinks. After reading, the hub compares the file identity, permissions, size and timestamps and checks that the name still refers to the same file. It removes one trailing LF or CRLF and rejects control characters.
 
-Use `socket` for an explicit Unix connection. To use TCP, set `socket` to an empty value, set `host` and optionally set `port`. The service keeps credentials, SQL text, paths and raw server errors out of diagnostics.
+Use `socket` for an explicit Unix connection. On Linux, the resolved socket path can be up to 107 bytes. To use TCP, set `socket` to an empty value, set `host` and optionally set `port`. The service keeps credentials, SQL text, paths and raw server errors out of diagnostics.
 
 ```ini
 [database]

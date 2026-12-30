@@ -15,7 +15,7 @@ struct TransportDeadlines {
     [[nodiscard]] Deadline expired(security::Clock::time_point now, const security::Limits& limits,
                                    std::chrono::seconds idle_timeout = std::chrono::minutes(10)) const noexcept {
         if (immediate) { return Deadline::immediate; }
-        if ((eof && now >= *eof + limits.close_timeout) || (closing && now >= *closing + limits.close_timeout)) {
+        if (now >= security::terminal_deadline(closing, eof, limits.close_timeout)) {
             return Deadline::terminal;
         }
         if (closing) { return Deadline::none; }

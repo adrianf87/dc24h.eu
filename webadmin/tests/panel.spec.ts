@@ -1,5 +1,6 @@
 import { TRANSFER_COUNTERS } from "../src/lib/transfer-status";
 import { MODERATION_RULES } from "../src/lib/moderation";
+import { ROLE_KEYS } from "../src/lib/roles";
 import { dashboardSnapshot, searchSnapshot, transferConfiguration } from "./fixtures";
 import { configuration } from "./configuration-fixture";
 import { rolePolicy } from "./roles-fixture";
@@ -12,7 +13,7 @@ const data = {
   server: {
     product_id: "dc24h",
     name: "dc24h.eu",
-    version: "0.9.20-rc.2+build.94",
+    version: "0.9.20-rc.2+build.96",
     core_running: true,
     uptime_seconds: 3661,
   },
@@ -97,6 +98,17 @@ test("the Windows monitoring panel offers the views backed by the status bridge"
   }));
   await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
     ...data, dashboard, search: searchSnapshot, transfers: { ...transferSnapshot, configuration: transferConfiguration }, kick, mute,
+    user_capacity: {
+      sessions: { maximum: 12, reserved: 6, available: 6 },
+      global: { maximum: 8, reserved: 5, available: 3 },
+      roles: Object.fromEntries(ROLE_KEYS.map(role => [role, { maximum: 8, reserved: role === "guest" ? 5 : 0, available: 3 }])),
+      transports: { adc: 4, adcs: 2 },
+      negotiation: {
+        pending_logins: { maximum: 5, reserved: 1, available: 4 },
+        tls_handshakes: { maximum: 4, reserved: 1, available: 3 },
+      },
+      admission: { paused: "resources", descriptor_pauses: "0", resource_pauses: "3" },
+    },
     configuration: { ...configuration, database: { ...configuration.database, transport: "tcp" },
       roles: { ...policy, operations }, moderation: MODERATION_RULES },
   } }));
@@ -126,6 +138,19 @@ test("the Windows monitoring panel offers the views backed by the status bridge"
   await expect(page.getByTestId("mute-statistics").locator("dd").nth(1)).toHaveText("7");
   await nav.getByRole("link", { name: "Dashboard", exact: true }).click();
   await expect(page.getByTestId("dashboard-users").locator(".metric-value").first()).toHaveText("4");
+  await expect(page.getByTestId("dashboard-users").getByRole("article").filter({ hasText: "Reserved user slots" }))
+    .toContainText("5 / 8");
+  await expect(page.getByTestId("dashboard-users").getByRole("article").filter({ hasText: "Reserved session slots" }))
+    .toContainText(/6 \/ 12.*ADC 4.*ADCS 2/);
+  await expect(page.getByTestId("dashboard-users").getByRole("article").filter({ hasText: "Pending logins" }))
+    .toContainText("1 / 5");
+  await expect(page.getByTestId("dashboard-users").getByRole("article").filter({ hasText: "TLS handshakes in progress" }))
+    .toContainText("1 / 4");
+  await expect(page.getByText("System resource exhaustion paused new connections.", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("dashboard-network").getByRole("article").filter({
+    hasText: "Pauses due to other system resources",
+  })).toContainText("3");
+  await expect(page.getByText("File descriptor limit", { exact: true })).toHaveCount(0);
   await nav.getByRole("link", { name: "Configuration", exact: true }).click();
   await expect(page.getByTestId("startup-configuration")).toContainText("TCP connection");
   await expect(page.getByRole("heading", { name: "Maintenance configuration editor" })).toHaveCount(0);
@@ -194,6 +219,31 @@ test("renders real API-shaped values, exports a safe snapshot and clears unavail
     page.getByRole("button", { name: "Export snapshot" }),
   ).toBeDisabled();
 });
+test("MariaDB panel reports reachability with the startup setting enabled", async ({ page }) => {
+  let reachable: boolean | undefined;
+  let checked_unix_ms: number | undefined;
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
+    ...data, database: { enabled: true, reachable, checked_unix_ms },
+  } }));
+  await page.goto("/#database");
+  const card = page.locator(".database-card");
+  await expect(card.getByText("Enabled", { exact: true })).toBeVisible();
+  await expect(card.getByRole("status")).toHaveText("The hub has reported no MariaDB reachability result.");
+  reachable = false;
+  await page.getByRole("button", { name: "Refresh now", exact: true }).click();
+  await expect(card.getByRole("status")).toHaveText("The hub could not reach MariaDB on its last check.");
+  await expect(card.getByText("Enabled", { exact: true })).toBeVisible();
+  await expect(card.locator("time")).toHaveCount(0);
+  reachable = true;
+  checked_unix_ms = Date.parse("2026-12-29T19:00:00.000Z");
+  await page.getByRole("button", { name: "Refresh now", exact: true }).click();
+  await expect(card.getByText("Last MariaDB check", { exact: false })).toBeVisible();
+  await page.getByRole("combobox").selectOption("pl");
+  await expect(card.getByRole("status")).toHaveText("Hub połączył się z MariaDB przy ostatnim sprawdzeniu.");
+  await expect(card.getByText("Ostatnie sprawdzenie MariaDB", { exact: false })).toBeVisible();
+  await expect(card.locator("time")).toHaveAttribute("datetime", "2026-12-29T19:00:00.000Z");
+});
+
 test("rejects malformed snapshots and supports mobile navigation without overflow", async ({
   page,
 }) => {
@@ -647,6 +697,55 @@ test("paused and stale snapshots stay historical across locale changes and a hub
   await expect(page.getByRole("button", { name: "Export snapshot" })).toBeDisabled();
 });
 
+test("successful polls cannot keep a frozen hub sample fresh", async ({ page }) => {
+  const time = new Date("2026-12-12T12:00:00Z");
+  await page.clock.install({ time: new Date(time.getTime() - 1000) });
+  await page.clock.pauseAt(time);
+  let observed = 12_000;
+  let queries = 0;
+  await page.route("**/admin-api/v1/status", route => {
+    queries++;
+    return route.fulfill({ json: {
+      ...data,
+      observation: { schema: 1, observed_unix_ms: observed, source_age_ms: 12_000 },
+    } });
+  });
+  await page.goto("/#connections");
+  const badge = page.locator(".connection-status .badge");
+  const points = page.getByTestId("connection-plot").locator("circle");
+  await expect(badge).toHaveText("API connected");
+  await expect(points).toHaveCount(1);
+  await page.clock.runFor(3_000);
+  await expect(badge).toHaveText("Snapshot is stale");
+  await page.clock.runFor(2_000);
+  await expect.poll(() => queries).toBe(2);
+  await expect(page.getByRole("button", { name: "Refresh now" })).toBeEnabled();
+  await expect(badge).toHaveText("Snapshot is stale");
+  await expect(points).toHaveCount(1);
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export snapshot" }).click();
+  const file = await download;
+  expect(JSON.parse(await readFile((await file.path())!, "utf8"))).toMatchObject({
+    historical: true, observation: { observed_unix_ms: observed },
+  });
+  observed++;
+  await page.getByRole("button", { name: "Refresh now" }).click();
+  await expect(badge).toHaveText("API connected");
+  await expect(points).toHaveCount(2);
+
+  // The wall clock can advance while a suspended browser's timers are paused.
+  await page.clock.setSystemTime(time.getTime() + 25_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(badge).toHaveText("Snapshot is stale");
+  const refresh = page.getByRole("button", { name: "Refresh now" });
+  await refresh.click();
+  await expect.poll(() => queries).toBe(4);
+  await expect(refresh).toBeEnabled();
+  await expect(badge).toHaveText("Snapshot is stale");
+  await expect(points).toHaveCount(2);
+});
+
 test("polling waits five seconds, preserves a pending read across toggles and recovers after timeout", async ({ page }) => {
   await page.clock.install({ time: new Date("2026-12-12T12:00:00Z") });
   await page.clock.pauseAt(new Date("2026-12-12T12:00:01Z"));
@@ -732,16 +831,22 @@ test("connection history preserves real time gaps, localizes counts and resets a
   await page.clock.install({ time: new Date("2026-12-12T12:00:00Z") });
   await page.clock.pauseAt(new Date("2026-12-12T12:00:01Z"));
   let uptime = 90_061;
-  let active = 1;
+  let running = false;
+  let active = 0;
   await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
-    ...data, server: { ...data.server, uptime_seconds: uptime },
-    network: { ...data.network, active_connections: active, peak_connections: 40 },
+    ...data, server: { ...data.server, uptime_seconds: running ? uptime : 0, core_running: running },
+    network: { ...data.network, active_connections: active, peak_connections: running ? 40 : 0 },
   } }));
   await page.goto("/");
   await expect(page.locator(".connection-status .badge")).toHaveText("API connected");
+  const plot = page.getByTestId("connection-plot");
+  await expect(plot.getByText("No observations yet", { exact: true })).toBeVisible();
+  running = true;
+  active = 1;
+  await page.getByRole("button", { name: "Refresh now" }).click();
+  await expect(plot.locator(":scope > svg > circle")).toHaveCount(1);
   await page.getByRole("switch").click();
   await page.getByRole("combobox").selectOption("pl");
-  const plot = page.getByTestId("connection-plot");
   const card = page.locator(".activity-card");
   await expect(card).toContainText("1 odczyt");
   await expect(page.locator(".details-card")).toContainText(/1 dzień\s+1 godz\./u);

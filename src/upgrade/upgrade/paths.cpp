@@ -104,8 +104,8 @@ fs::path verify_managed_file(const Json& entry) {
             "Not an immutable root-owned regular file");
     std::ostringstream mode;
     mode << std::oct << std::setfill('0') << std::setw(4) << (status.st_mode & 07777U);
-    require(entry.at("sha256") == digest(path) && entry.at("file_size") == status.st_size &&
-            entry.at("file_mode") == mode.str(), "Locally modified file; review before upgrade");
+    require(entry.at("file_size") == status.st_size && entry.at("file_mode") == mode.str() &&
+            entry.at("sha256") == digest(path), "Locally modified file; review before upgrade");
     return path;
 }
 

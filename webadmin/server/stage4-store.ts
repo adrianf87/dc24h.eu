@@ -290,9 +290,35 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
       await audit(db, event, accountId);
     });
   }
+  let mailBusy = false;
+  async function deliverModerationMail(send: (recipient: string) => Promise<boolean>) {
+    if (mailBusy) return;
+    mailBusy = true;
+    try {
+      await pool.execute("UPDATE dc24h_moderation_mail SET state='unknown' " +
+        "WHERE state='sending' AND attempted_at<?", [now() - 120_000]);
+      const notice = await transaction(async db => {
+        const [row] = await db.execute("SELECT q.id,e.email FROM dc24h_moderation_mail q " +
+          "JOIN dc24h_moderation_mail_preferences p ON p.account_id=q.account_id AND p.enabled=1 " +
+          "JOIN dc24h_accounts a ON a.id=q.account_id AND a.status='active' " +
+          "JOIN dc24h_emails e ON e.account_id=q.account_id AND e.verified_at IS NOT NULL " +
+          "WHERE q.state='pending' ORDER BY q.id LIMIT 1 FOR UPDATE") as { id: bigint; email: string | Buffer }[];
+        if (!row) return null;
+        const address = row.email.toString();
+        const valid = isSafeMailbox(address);
+        await db.execute("UPDATE dc24h_moderation_mail SET state=?,attempted_at=? WHERE id=? AND state='pending'",
+          [valid ? "sending" : "skipped",now(),row.id]);
+        return valid ? { id:row.id,address } : null;
+      });
+      if (!notice) return;
+      const accepted = await send(notice.address).catch(() => false);
+      await pool.execute("UPDATE dc24h_moderation_mail SET state=? WHERE id=? AND state='sending'",
+        [accepted ? "sent" : "unknown",notice.id]);
+    } finally { mailBusy = false; }
+  }
   return {
     csrf, isCsrf, allowed, beginLogin, beginRegistration, beginPasswordReset, passwordResetDelivery,
-    delivery, verify, session, touch, revoke,
+    delivery, verify, session, touch, revoke, deliverModerationMail,
     async check() {
       const rows = await pool.execute("SELECT COUNT(*) n FROM dc24h_webadmin_schema_migrations") as { n: bigint }[];
       const version = Number(rows[0]?.n);

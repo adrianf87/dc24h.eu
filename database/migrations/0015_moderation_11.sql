@@ -1,0 +1,8 @@
+CREATE TABLE dc24h_moderation_redirects (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    label VARBINARY(64) NOT NULL,
+    address VARBINARY(256) NOT NULL,
+    enabled TINYINT NOT NULL DEFAULT 1,
+    revision BIGINT NOT NULL DEFAULT 1,
+    PRIMARY KEY (id)
+) ENGINE=InnoDB

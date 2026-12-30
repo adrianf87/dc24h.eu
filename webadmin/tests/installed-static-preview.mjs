@@ -10,10 +10,12 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const webadmin = join(root, "webadmin");
 const manifestName = ".dc24h-build.json";
 const viteManifestName = ".dc24h-vite.json";
+// CMake builds the native WebAdmin verifier during configuration.
+const commandTimeoutMs = 90_000;
 const digest = data => createHash("sha256").update(data).digest("hex");
 
 function run(command, args) {
-  execFileSync(command, args, { cwd: root, stdio: "inherit", timeout: 90_000 });
+  execFileSync(command, args, { cwd: root, stdio: "inherit", timeout: commandTimeoutMs });
 }
 
 function install(folder) {
@@ -79,7 +81,7 @@ function checkRejections(folder) {
   const config = ["-S", checkout, "-B", join(folder, "bad"), "-DBUILD_TESTING=OFF", "-DDC24H_INSTALL_WEBADMIN=ON"];
 
   function rejected(args, expected) {
-    const result = spawnSync("cmake", args, { cwd: root, encoding: "utf8", timeout: 30_000 });
+    const result = spawnSync("cmake", args, { cwd: root, encoding: "utf8", timeout: commandTimeoutMs });
     if (result.error) throw result.error;
     assert.ok(result.status !== null && result.status !== 0 && result.stderr.includes(expected), result.stdout + result.stderr);
   }

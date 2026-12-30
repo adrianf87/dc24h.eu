@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { invokePrivateProgram } from "../server/private-native-program.ts";
 import { PublicUpstreamError } from "../server/public-backend.ts";
 import { encodeWindowsStage4Request, parseWindowsStage4Response, windowsStage4Transport } from "../server/windows-stage4-transport.ts";
+import { quotedBanBatch } from "./fixtures.ts";
 
 const access = "/api/v1/admin/access";
 const token = { actor: "7", role: "owner" as const, grant: "a".repeat(64), session: "b".repeat(32), csrf: "c".repeat(64) };
@@ -25,6 +26,17 @@ test("Windows Stage IV bridge writes bounded strict form requests without a tran
     (error: unknown) => error instanceof PublicUpstreamError && error.status === 501);
   assert.throws(() => encodeWindowsStage4Request(access, "GET", ""),
     (error: unknown) => error instanceof PublicUpstreamError && error.status === 501);
+});
+
+test("Windows Stage IV bridge carries a fully escaped five-entry ban batch", () => {
+  const path = "/api/v1/stage4/admin";
+  const body = new URLSearchParams({ operation: "bans.batch.preview", entries: JSON.stringify(quotedBanBatch),
+    session_digest: "a".repeat(64) }).toString();
+  assert.ok(body.length > 7000);
+  const wire = encodeWindowsStage4Request(path, "POST", body).toString("ascii");
+  assert.ok(wire.length > 8192);
+  assert.ok(wire.endsWith("Content-Length: " + body.length + "\r\n\r\n" + body));
+  assert.throws(() => encodeWindowsStage4Request(access, "POST", body));
 });
 
 test("Windows Stage IV bridge requires exact response framing and UTF-8 before interpreting C++ results", () => {

@@ -1,5 +1,6 @@
 #include "process_test_support.hpp"
 
+#include <openssl/pem.h>
 #include <openssl/rand.h>
 
 #include <arpa/inet.h>
@@ -294,6 +295,27 @@ void create_loopback_certificate(const std::string& openssl, const fs::path& cer
                  "-addext", "subjectAltName=" + std::string(subject_alt_names),
                  "-addext", "keyUsage=digitalSignature,keyEncipherment", "-addext", "extendedKeyUsage=serverAuth",
                  "-keyout", key.string(), "-out", cert.string()}, log, "TLS fixture certificate", 15s);
+    backdate_tls_fixture_certificate(cert, key);
+}
+
+void backdate_tls_fixture_certificate(const fs::path& cert, const fs::path& signing_key) {
+    // Let disposable fixtures tolerate a small backward step of the wall clock.
+    using FileBio = std::unique_ptr<BIO, decltype(&BIO_free)>;
+    const FileBio cert_input(BIO_new_file(cert.c_str(), "r"), BIO_free);
+    const FileBio key_input(BIO_new_file(signing_key.c_str(), "r"), BIO_free);
+    require(cert_input && key_input, "Cannot open the generated TLS fixture files");
+    const std::unique_ptr<X509, decltype(&X509_free)> certificate(
+        PEM_read_bio_X509(cert_input.get(), nullptr, nullptr, nullptr), X509_free);
+    const std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> signer(
+        PEM_read_bio_PrivateKey(key_input.get(), nullptr, nullptr, nullptr), EVP_PKEY_free);
+    constexpr long skew_seconds = 5 * 60;
+    require(certificate && signer &&
+            X509_gmtime_adj(X509_getm_notBefore(certificate.get()), -skew_seconds) &&
+            X509_sign(certificate.get(), signer.get(), EVP_sha256()) > 0,
+            "Cannot backdate and sign the TLS fixture certificate");
+    const FileBio output(BIO_new_file(cert.c_str(), "w"), BIO_free);
+    require(output && PEM_write_bio_X509(output.get(), certificate.get()) == 1 && BIO_flush(output.get()) == 1,
+            "Cannot write the TLS fixture certificate");
 }
 
 TlsContext trust_loopback_certificate(const fs::path& cert) {

@@ -147,6 +147,7 @@ public:
 
     void certificate(const fs::path& chain, const fs::path& key, const std::string& domain) const {
         create_loopback_certificate(openssl, chain, key, chain.parent_path() / "openssl.log", "DNS:" + domain, domain);
+        fs::permissions(chain, fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
     }
 
     const fs::path root;
@@ -230,6 +231,7 @@ void certificates(const BrowserFixture& fixture) {
         "-subj", "/CN=" + std::string(panel_domain), "-addext", "subjectAltName=DNS:" + std::string(panel_domain),
         "-addext", "basicConstraints=critical,CA:TRUE", "-out", ca.string(), "-keyout", ca_key.string()},
         directory.path / "ca.log", "Generate an installer certificate fixture");
+    fs::permissions(ca, fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
     rejects([&] { verify_certificate({ca, ca_key, false}, panel_domain, false); }, "server leaf");
 
     const auto uid = ::geteuid();
@@ -267,6 +269,9 @@ void certificates(const BrowserFixture& fixture) {
     const auto archived = archive / lineage.filename();
     fs::create_directories(lineage);
     fs::create_directories(archived);
+    for (const auto& path : {live.parent_path(), live, archive, lineage, archived}) {
+        fs::permissions(path, fs::perms::owner_all);
+    }
     for (const auto& [name, version] : {std::pair{"fullchain.pem", "fullchain1.pem"}, {"privkey.pem", "privkey1.pem"}}) {
         fs::copy_file(directory.path / "webadmin" / name, archived / version);
         fs::create_symlink(fs::path("../../archive") / lineage.filename() / version, lineage / name);
@@ -414,10 +419,14 @@ void manifests(const BrowserFixture& fixture) {
     const auto files = dc24h::installer::inventory_paths(manifest);
     require(files.contains("/opt/dc24h/bin/dc24h-install"));
     require(files.contains("/opt/dc24h/bin/dc24h-install-support") && !files.contains("/opt/dc24h/scripts/dc24h_certificates.py"));
-    require(std::ranges::any_of(manifest, [](const auto& file) {
-        return file.at("installed_path") == "/opt/dc24h/config/apache2-webadmin-https-proxy.conf.example" &&
-               file.at("source_path") == "config/apache2-webadmin-https-proxy.conf.example" && file.at("component") == "config";
-    }), "Private Apache example missing from the upgrade inventory");
+    for (const auto* name : {"apache2-webadmin.conf.example", "apache2-webadmin-https.conf.example",
+                             "apache2-webadmin-https-proxy.conf.example"}) {
+        const auto example = std::string("config/") + name;
+        require(std::ranges::any_of(manifest, [&](const auto& file) {
+            return file.at("installed_path") == "/opt/dc24h/" + example &&
+                   file.at("source_path") == example && file.at("component") == "config";
+        }), "Apache example missing from the upgrade inventory");
+    }
     for (const auto* binary : {"dc24h", "dc24h-owner", "dc24h-service-controller", "dc24h-stage4-webadmin-bridge", "dc24h-stage4-vps-preflight",
                                "dc24h-tls-renewal", "dc24h-tls-certbot-deploy-hook"}) {
         require(std::ranges::any_of(manifest, [binary](const auto& file) {
@@ -484,7 +493,7 @@ void manifests(const BrowserFixture& fixture) {
     require(changes.at("existing") == Json::array({"/opt/dc24h/bin/dc24h", "/usr/local/sbin/dc24h-stage4-init"}));
     require(metadata.at("hub_version") == fixture.version && metadata.at("webadmin_version") == fixture.version);
     require(metadata.at("release_name") == metadata.at("db_schema_version"));
-    require(fixture.release.at("hub_migration") == 14 && fixture.release.at("webadmin_migration") == 11);
+    require(fixture.release.at("hub_migration") == 15 && fixture.release.at("webadmin_migration") == 11);
     require(dc24h::installer::stage4_webadmin_build_scripts(fixture.root) ==
             std::vector<std::string>{"typecheck", "build:public:ci", "build:stage4-init", "build:remote:ci", "build:remote:tools"},
             "The upgrade must rehearse every published Stage IV bundle");
@@ -500,9 +509,13 @@ void manifests(const BrowserFixture& fixture) {
         dc24h::installer::require_upgrade_path(fixture.release, prior(version, build >= 53 ? 13 : 12, build >= 53 ? 11 : 7));
     }
     dc24h::installer::require_upgrade_path(fixture.release, prior(rc2 + "86", 14, 11));
-    dc24h::installer::require_upgrade_path(fixture.release, prior(fixture.version, 14, 11));
+    const auto native_level = fixture.release.at("hub_migration").get<int>();
+    const auto web_level = fixture.release.at("webadmin_migration").get<int>();
+    dc24h::installer::require_upgrade_path(fixture.release, prior(rc2 + std::to_string(number - 1), native_level, web_level));
+    dc24h::installer::require_upgrade_path(fixture.release, prior(fixture.version, native_level, web_level));
     for (const auto& invalid : {prior(rc2 + std::to_string(number + 1), 13, 11),
-                               prior("0.1.0", 1, 1), prior(fixture.version, 15, 11), prior(rc2 + "73", 13, 12)}) {
+                               prior("0.1.0", 1, 1), prior(fixture.version, native_level + 1, web_level),
+                               prior(fixture.version, native_level, web_level + 1)}) {
         rejects([&] { dc24h::installer::require_upgrade_path(fixture.release, invalid); }, "no upgrade path");
     }
 

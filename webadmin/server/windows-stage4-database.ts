@@ -6,7 +6,7 @@ import mariadb, { type Connection } from "mariadb";
 import { migrateStage4Database, provisionStage4Authority, provisionStage4Gateway, provisionStage4Hub } from "./stage4-database-setup.ts";
 import { installerDatabase, stage4Identifier, stage4Migrations } from "./stage4-store.ts";
 
-const nativeSchemaVersion = 14;
+const nativeSchemaVersion = 15;
 const maxInput = 8192;
 const reservedUsers = ["root", "mysql", "mariadb", "admin"];
 

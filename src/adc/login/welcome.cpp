@@ -111,15 +111,23 @@ void LoginHub::complete_login(Peer& peer) {
         while (peer.output.size() > previous_frames) { peer.output.pop_back(); }
     };
     try {
+        if (limits_.bans) {
+            const auto now = bans::Directory::now();
+            const auto account = peer.lifecycle.transport() == users::Transport::adcs && peer.verified_account ?
+                std::optional{peer.verified_account->value()} : std::nullopt;
+            if (const auto ban = limits_.bans->ip_for_account(peer.peer_address, account, now)) {
+                reject(peer,ban->expires_at ? "232" : "231",{},"Access blocked",users::CloseCause::banned,
+                    users::Clock::now(),ban->expires_at ? *ban->expires_at-now : -1);
+                return;
+            }
+        }
         const auto& info = *peer.session.info();
         const auto nickname = *info.field("NI");
         if (bot_nickname_reserved(nickname)) { reject(peer, "222"); return; }
         // Another client can take the last hub slot while PAS is pending.
         const auto role = info.authenticated_role();
         if (const auto full = sessions_.user_capacity_error(role)) {
-            const auto description = *full == users::RegistryError::role_capacity_reached ?
-                "Hub user limit for this role reached" : "Hub user limit reached";
-            reject(peer, user_login_status(*full), {}, description);
+            (void)reject_user_capacity(peer, *full, role);
             return;
         }
         const auto share = limits_.hub_profile.share_limits.effective(role);
@@ -136,18 +144,23 @@ void LoginHub::complete_login(Peer& peer) {
         auto greeting = include_summary ? default_greeting(nickname, limits_.hub_profile) : welcome_message_;
         const auto greeting_bytes = greeting ? greeting->wire().size() : 0;
         if (greeting_bytes > budget) {
+            note_capacity_denial(users::CapacityDenialTracker::Gate::welcome_output, users::Clock::now());
             force_close_for_output(peer, users::CloseCause::output_limit);
             return;
         }
-        auto result = user_list_.prepare(peer.lifecycle.id(), peer.session, [this](users::SessionId id) -> const ClientInfo* {
+        auto result = user_list_.prepare(peer.lifecycle.id(), peer.session, [this](users::SessionId id) -> UserList::MemberInfo {
             const auto found = peers_.find(id.value());
-            if (found == peers_.end() || !found->second->session.info()) { return nullptr; }
-            return &*found->second->session.info();
+            if (found == peers_.end() || !found->second->session.info()) { return {}; }
+            return {&*found->second->session.info(), &found->second->public_inf};
         }, budget - greeting_bytes, limits_.hub_profile, !peer.hub_info_sent, bot_ ? std::optional(bot_->information()) : std::nullopt);
         if (const auto* error = std::get_if<UserListError>(&result)) {
-            const auto cause = *error == UserListError::output_limit ? users::CloseCause::output_limit
-                                                                   : users::CloseCause::internal_error;
-            check_model(sessions_.force_close(peer.lifecycle.id(), cause, users::Clock::now()));
+            const auto now = users::Clock::now();
+            if (*error == UserListError::output_limit) {
+                note_capacity_denial(users::CapacityDenialTracker::Gate::welcome_output, now);
+                check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::output_limit, now));
+            } else {
+                check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, now));
+            }
             return;
         }
         auto& plan = std::get<InitialUserList>(result);
@@ -160,7 +173,7 @@ void LoginHub::complete_login(Peer& peer) {
         notices.notices[4] = motd_message_;
         notices.notices[5] = topic_message_;
         auto frames = std::move(plan).release();
-        published = std::make_shared<const PreparedFrame>(std::move(frames.back()));
+        published = std::move(frames.back());
         frames.pop_back();
         // Stage the preflighted batch on the reactor thread. Charge and expose
         // it to the transport only after registration succeeds.
@@ -180,9 +193,12 @@ void LoginHub::complete_login(Peer& peer) {
         }
         if (error) {
             rollback();
+            if (const auto* failure = std::get_if<users::RegistryError>(&*error);
+                failure && reject_user_capacity(peer, *failure, role)) { return; }
             reject(peer, user_login_status(*error));
             return;
         }
+        peer.public_inf = published;
         peer.welcome_notices.emplace(std::move(notices));
         peer.queued += bytes;
         queued_ += bytes;

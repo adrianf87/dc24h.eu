@@ -16,7 +16,7 @@ function parseBridgeJson(bytes: Buffer, maxBodyBytes: number): unknown {
 }
 
 export function parseWindowsStatus(bytes: Buffer) {
-  return parseSnapshot(parseBridgeJson(bytes, MAX_STATUS_BODY_BYTES));
+  return parseSnapshot(parseBridgeJson(bytes, MAX_STATUS_BODY_BYTES), Date.now());
 }
 
 export function parseWindowsUsers(bytes: Buffer) {

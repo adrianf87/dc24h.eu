@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::pl {
-inline constexpr std::array<std::string_view, 269> messages{{
+inline constexpr std::array<std::string_view, 270> messages{{
     "Nieprawidłowe dane blokady",
     "Odmowa uprawnień do blokady",
     "Nieaktualna rewizja blokady",
@@ -143,6 +143,7 @@ inline constexpr std::array<std::string_view, 269> messages{{
     "Nieprawidłowa lista nasłuchów",
     "Nieprawidłowy adres nasłuchu",
     "Powtórzony adres i port nasłuchu",
+    "Nasłuch na wszystkich adresach koliduje z innym nasłuchem",
     "Nie można otworzyć konfiguracji (wymagany zwykły plik bez dowiązania symbolicznego)",
     "Konfiguracja musi być zwykłym plikiem o wielkości do 64 KiB",
     "Błąd odczytu konfiguracji",

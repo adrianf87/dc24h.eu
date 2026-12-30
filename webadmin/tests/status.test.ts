@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseSnapshot, parseRemoteSummary, duration, UnsupportedStatusContract } from "../src/lib/status.ts";
 import { parseRemoteSummaryResponse } from "../src/lib/remote-status.ts";
+import { ROLE_KEYS } from "../src/lib/roles.ts";
+import { parseUserCapacityUsage, parseUserLimits, previewUserLimit } from "../src/lib/user-limits.ts";
 import { snapshot } from "./fixtures.ts";
 test("accepts the C++ status contract and strips unrecognized fields", () => {
   assert.deepEqual(
@@ -20,11 +22,53 @@ test("accepts the C++ status contract and strips unrecognized fields", () => {
   assert.equal(duration(0), "0s");
   assert.match(duration(90000, "pl-PL"), /^1.*d.*1.*godz/u);
 });
+test("the local panel can read MariaDB reachability from new hub versions", () => {
+  assert.deepEqual(parseSnapshot({ ...snapshot, database: { enabled: true } }).database, { enabled: true });
+  for (const reachable of [true, false]) {
+    const database = { enabled: true, reachable, checked_unix_ms: 1780000000000 };
+    const candidate = { ...snapshot, database: { ...database, private_path: "never-forward" } };
+    assert.deepEqual(parseSnapshot(candidate).database, database);
+    assert.deepEqual(parseRemoteSummary(candidate), parseRemoteSummary(snapshot));
+  }
+  assert.throws(() => parseSnapshot({ ...snapshot, database: { enabled: true, reachable: "false" } }));
+  assert.throws(() => parseSnapshot({ ...snapshot, database: { enabled: true, checked_unix_ms: 1 } }));
+  assert.throws(() => parseSnapshot({ ...snapshot, database: {
+    enabled: true, reachable: true, checked_unix_ms: Number.MAX_SAFE_INTEGER,
+  } }));
+});
+test("the local adapter measures source age with the server clock", () => {
+  const observation = { schema: 1, observed_unix_ms: 12_000 };
+  const candidate = { ...snapshot, observation: { ...observation, source_age_ms: 0, private_path: "never-forward" } };
+  const projected = parseSnapshot(candidate, 30_000);
+  assert.deepEqual(projected.observation, { ...observation, source_age_ms: 18_000 });
+  assert.deepEqual(parseSnapshot(projected), projected);
+  assert.equal(parseSnapshot(snapshot, 30_000).observation, undefined);
+  assert.deepEqual(parseSnapshot(candidate, 11_900).observation, { ...observation, source_age_ms: 0 });
+  assert.throws(() => parseSnapshot(candidate, 11_899));
+  assert.throws(() => parseSnapshot({ ...snapshot, observation: { ...observation, source_age_ms: -1 } }));
+  assert.throws(() => parseSnapshot({ ...snapshot, observation: { ...observation, source_age_ms: "1" } }));
+});
+test("the adapters use the hub's monotonic age when the wall clock changes", () => {
+  const observation = { schema: 1, observed_unix_ms: 60_000 };
+  const sample = { ...snapshot, observation, observation_age_ms: 125 };
+  for (const receipt of [30_000, 120_000]) {
+    assert.deepEqual(parseSnapshot(sample, receipt).observation, { ...observation, source_age_ms: 125 });
+    assert.deepEqual(parseRemoteSummary(sample, receipt).observation, { schema: 1, source_age_ms: 125 });
+  }
+  for (const invalid of [-1, 0.5, "125", null]) {
+    const malformed = { ...sample, observation_age_ms: invalid };
+    assert.throws(() => parseSnapshot(malformed, 60_125));
+    assert.throws(() => parseRemoteSummary(malformed, 60_125));
+  }
+  const old = { ...sample, observation_age_ms: 15_000 };
+  assert.equal(parseSnapshot(old, 60_125).observation?.source_age_ms, 15_000);
+  assert.throws(() => parseRemoteSummary(old, 60_125));
+});
 test("status requires the dc24h product ID, brand and API version on both paths", () => {
   assert.throws(() => parseSnapshot({ ...snapshot, api_version: "v2" }), UnsupportedStatusContract);
   assert.equal(parseSnapshot(snapshot).server.name, "dc24h.eu");
   assert.equal(parseSnapshot(snapshot).server.product_id, "dc24h");
-  assert.equal(parseRemoteSummary(snapshot).server.version, "0.9.20-rc.2+build.94");
+  assert.equal(parseRemoteSummary(snapshot).server.version, "0.9.20-rc.2+build.96");
 
   for (const name of ["dc24h.eu-twilight", "dc24h.eu-high-starter", "foreign.example", "", null, undefined]) {
     const candidate = { ...snapshot, server: { ...snapshot.server, name } };
@@ -57,6 +101,73 @@ test("the public hub name is independent of the software identity", () => {
   for (const hub_name of ["", "Polska\nEurope", "Po\u200blska", "ą".repeat(33)]) {
     assert.throws(() => parseSnapshot({ ...snapshot, server: { ...server, hub_name } }));
   }
+});
+test("local status preserves reservations above a newly lowered limit", () => {
+  const zero = { total: "0", last_minute: "0" };
+  const denials = { connections: zero, sessions: zero, global: { total: "18446744073709551615", last_minute: "42" },
+    role_changes: zero, pending_logins: { total: "9", last_minute: "2" }, tls_handshakes: zero,
+    roles: Object.fromEntries(ROLE_KEYS.map(role => [role, zero])) };
+  const capacity = {
+    sessions: { maximum: 6, reserved: 3, available: 3 },
+    global: { maximum: 2, reserved: 3, available: 0 },
+    roles: Object.fromEntries(ROLE_KEYS.map(role =>
+      [role, { maximum: role === "guest" ? 1 : 2, reserved: role === "guest" ? 3 : 0, available: 0 }])),
+    denials, applied_revision: "12",
+    pressure: { threshold_percent: 90, sessions_seconds: "20", global_seconds: "14" },
+    transports: { adc: 2, adcs: 1 },
+    negotiation: {
+      pending_logins: { maximum: 3, reserved: 2, available: 1 },
+      tls_handshakes: { maximum: 2, reserved: 1, available: 1 },
+    },
+    admission: { paused: "descriptors", descriptor_limit: "4096", descriptor_pauses: "9", resource_pauses: "0" },
+  };
+  const server = { ...snapshot.server, user_limit_overrides: { guest: 0, global: 5 }, user_limit_revision: "13" };
+  const status = { ...snapshot, server, user_capacity: capacity };
+  const parsed = parseSnapshot(status);
+  assert.deepEqual(parsed.user_capacity, capacity);
+  assert.deepEqual(parsed.users, snapshot.users);
+  assert.deepEqual(parsed.server.user_limit_overrides, { global: 5, guest: 0 });
+  assert.equal(parsed.server.user_limit_revision, "13");
+  assert.deepEqual(parseRemoteSummary(status), parseRemoteSummary(snapshot));
+  assert.throws(() => parseSnapshot({ ...status, user_capacity: {
+    ...capacity, denials: { ...denials, global: { total: "41", last_minute: "42" } },
+  } }), /Invalid capacity denial counter/);
+  assert.throws(() => parseSnapshot({ ...status, user_capacity: {
+    ...capacity, roles: { ...capacity.roles, owner: { maximum: 2, reserved: 0, available: 2 } },
+  } }), /Invalid user slot availability/);
+  assert.throws(() => parseSnapshot({ ...status, user_capacity: {
+    ...capacity, transports: { adc: 3, adcs: 1 },
+  } }), /Invalid session transport counts/);
+  assert.throws(() => parseSnapshot({ ...status, user_capacity: {
+    ...capacity, negotiation: { pending_logins: { maximum: 4, reserved: 4, available: 0 } },
+  } }), /Invalid pending login capacity/);
+  assert.throws(() => parseSnapshot({ ...status, user_capacity: {
+    ...capacity, negotiation: { ...capacity.negotiation, tls_handshakes: { maximum: 2, reserved: 2, available: 0 } },
+  } }), /Invalid TLS handshake capacity/);
+  for (const admission of [
+    { ...capacity.admission, paused: "unexpected" },
+    { ...capacity.admission, descriptor_pauses: -1 },
+    { ...capacity.admission, descriptor_limit: "18446744073709551616" },
+  ]) {
+    assert.throws(() => parseSnapshot({ ...status, user_capacity: { ...capacity, admission } }), /Invalid listening capacity/);
+  }
+});
+test("the user limit preview applies the startup ceiling, shared headroom and role reset", () => {
+  const capacity = parseUserCapacityUsage({
+    sessions: { maximum: 100, reserved: 75, available: 25 },
+    global: { maximum: 70, reserved: 60, available: 10 },
+    roles: Object.fromEntries(ROLE_KEYS.map(role => [role, { maximum: 70, reserved: role === "guest" ? 60 : 0, available: 10 }])),
+  });
+  const defaults = parseUserLimits({ global: 70, ...Object.fromEntries(ROLE_KEYS.map(role => [role, 0])) });
+  const configuration = { defaults, global_cli_ceiling: true };
+  assert.deepEqual(previewUserLimit("global", 90, defaults, configuration, capacity),
+    { maximum: 70, available: 10, belowReservations: false, ceiling: "cli" });
+  assert.deepEqual(previewUserLimit("global", 120, defaults, { ...configuration, global_cli_ceiling: false }, capacity),
+    { maximum: 100, available: 40, belowReservations: false, ceiling: "sessions" });
+  assert.deepEqual(previewUserLimit("guest", 40, defaults, configuration, capacity),
+    { maximum: 40, available: 0, belowReservations: true, ceiling: false });
+  assert.deepEqual(previewUserLimit("guest", configuration.defaults.guest, defaults, configuration, capacity),
+    { maximum: 70, available: 10, belowReservations: false, ceiling: false });
 });
 test("local and remote WebAdmin reject the pre-rebrand hub at the same software version", () => {
   const { version, core_running, uptime_seconds } = snapshot.server;
@@ -203,9 +314,15 @@ test("C++ observation schema verifies bounded source age and degrades old v1 to 
   assert.deepEqual(parseRemoteSummary({ ...sample, observation: {
     schema: 1, observed_unix_ms: 1_799_200,
   } }, 1_800_000).observation, { schema: 1, source_age_ms: 800 });
+  assert.deepEqual(parseRemoteSummary({ ...sample, observation: {
+    schema: 1, observed_unix_ms: 1_800_100,
+  } }, 1_800_000).observation, { schema: 1, source_age_ms: 0 });
+  assert.deepEqual(parseRemoteSummary({ ...sample, observation: {
+    schema: 1, observed_unix_ms: 1_790_000,
+  } }, 1_800_000).observation, { schema: 1, source_age_ms: 10_000 });
   for (const invalid of [
     null, { schema: 2, observed_unix_ms: 1_799_200 },
-    { schema: 1, observed_unix_ms: 1_800_001 },
+    { schema: 1, observed_unix_ms: 1_800_101 },
     { schema: 1, observed_unix_ms: 1_789_999 },
     { schema: 1, observed_unix_ms: 1_799_200.5 },
     { schema: 1, observed_unix_ms: 1_799_200, secret: "do-not-echo" },

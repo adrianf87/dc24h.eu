@@ -270,6 +270,10 @@ void prepare_hub_state(const Json& record, const std::string& hub_password, bool
 }
 
 std::string merge_language_catalog(std::string_view existing, std::string_view shipped) {
+    constexpr std::string_view bom = "\xEF\xBB\xBF";
+    const auto without_bom = [bom](std::string_view catalog) {
+        return catalog.starts_with(bom) ? catalog.substr(bom.size()) : catalog;
+    };
     std::set<std::string> present;
     const auto collect = [&](std::string_view catalog) {
         while (!catalog.empty()) {
@@ -288,12 +292,12 @@ std::string merge_language_catalog(std::string_view existing, std::string_view s
             }
         }
     };
-    collect(existing);
+    collect(without_bom(existing));
     std::string merged(existing);
-    if (!merged.empty() && !merged.ends_with('\n')) {
-        merged.push_back('\n');
-    }
-    std::string_view remaining(shipped);
+    const auto first_break = existing.find('\n');
+    const std::string_view newline = first_break != existing.npos && first_break > 0 && existing[first_break - 1] == '\r'
+        ? "\r\n" : "\n";
+    auto remaining = without_bom(shipped);
     while (!remaining.empty()) {
         const auto end = remaining.find('\n');
         auto line = remaining.substr(0, end);
@@ -305,12 +309,14 @@ std::string merge_language_catalog(std::string_view existing, std::string_view s
             continue;
         }
         const auto tab = line.find('\t');
-        if (tab == std::string_view::npos || tab == 0 || present.contains(std::string(line.substr(0, tab)))) {
+        if (tab == std::string_view::npos || tab == 0 || !present.emplace(line.substr(0, tab)).second) {
             continue;
         }
-        present.emplace(line.substr(0, tab));
-        merged.append(line);
-        merged.push_back('\n');
+        if (!without_bom(merged).empty() && !merged.ends_with('\n')) {
+            // A final CR can be the first part of a truncated CRLF separator.
+            merged.append(merged.ends_with('\r') ? "\n" : newline);
+        }
+        merged.append(line).append(newline);
     }
     return merged;
 }

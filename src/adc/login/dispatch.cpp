@@ -36,16 +36,15 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
     };
     try { receive_impl(id, message, chat_now, to_bot, attempts); }
     catch (const std::bad_alloc&) {
-        if (message.kind != Command::sup && message.kind != Command::inf &&
-            message.kind != Command::sta && message.kind != Command::qui &&
-            message.kind != Command::msg && !search_message && !connection_request) { throw; }
-        // Include negotiation, validation and terminal diagnostics in source fault isolation.
+        // Even a response to an unsupported command can require an allocation.
         if (message.kind == Command::msg) { attempts.chat.outcome(chat::Event::internal_error); }
         if (search_message) { attempts.search.outcome(search::Outcome::error); }
         attempts.transfer.outcome(transfers::Outcome::error);
         attempts.outcome = "error";
         if (found != peers_.end()) {
-            check_model(sessions_.force_close(found->second->lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
+            auto& peer = *found->second;
+            peer.authentication.cancel();
+            check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
         }
     }
 
@@ -147,6 +146,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             reject_inf(peer, inf_update_status(*error), offending, failure);
             return;
         }
+        peer.public_inf.reset();
         if (frame) {
             outcome = "user_updated";
             if (logger_ && logger_->connection_json_enabled()) {
@@ -161,17 +161,8 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
         } else { outcome = "unchanged"; }
         return;
     }
-    ClientSessionResult observation;
     InfFieldFailure failure;
-    try { observation=peer.session.observe(Direction::from_client,message,&failure); }
-    catch (const std::bad_alloc&) {
-        if (message.kind==Command::ctm || message.kind==Command::rcm) {
-            transfer_attempt.outcome(transfers::Outcome::error);
-            check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));return;
-        }
-        throw;
-    }
-    if (const auto error = observation) {
+    if (const auto error = peer.session.observe(Direction::from_client, message, &failure)) {
         const auto* state_error = std::get_if<StateError>(&*error);
         if (before == ConnectionState::normal && state_error && *state_error == StateError::unsupported_command) {
             outcome = "unsupported";
@@ -240,7 +231,8 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             const auto nickname = *metadata.field("NI");
             if (sessions_.users_full() &&
                 !(authentication_available_ && limits_.authentication && limits_.authentication->is_pinger(nickname))) {
-                reject(peer,"211",{},"Hub user limit reached"); return;
+                (void)reject_user_capacity(peer, users::RegistryError::user_capacity_reached);
+                return;
             }
             if (limits_.authentication) {
                 try {
@@ -304,6 +296,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             // Denied traffic never constructs a fanout plan or private echo.
             const auto decision = peer.anti_flood->admit(message.parameters[0].size(), chat_now);
             if (!decision.allowed) {
+                if (!command && message.type == MessageType::broadcast) { kick_increment(peer.public_flood_rejections); }
                 outcome = "rate_limited";
                 attempt.flood_limited(chat_statistics_);
                 if (decision.notify) {

@@ -47,7 +47,7 @@ std::string Server::Impl::dispatch(const Request& request, int peer_pid, std::st
     }
     // Route the subtree through AccessGate for exact Owner-only status and actions.
     const bool hub_action = request.target.starts_with("/api/v1/management/hub/");
-    if (accounts && (request.target == "/api/v1/stage4/identity-summary" || request.target == "/api/v1/stage4/admin" ||
+    if (accounts && (request.target == "/api/v1/stage4/identity-summary" || request.target == stage4_admin_path ||
         request.target == "/api/v1/stage4/tls/renewal" ||
         request.target.starts_with("/api/v1/accounts") || request.target == "/api/v1/admin" ||
         request.target == "/api/v1/admin/access" || request.target.starts_with("/api/v1/bans") ||

@@ -169,6 +169,49 @@ void queued_moderation() {
     kick->state.store(admin::LiveState::complete);
     hub.poll_moderation();require(drain(hub,5).find("audit\\ssaved")!=std::string::npos);
 }
+void ban_list_output() {
+    for (const bool bot : {false, true}) {
+        auto settings = limits();
+        settings.command_bot = bot;
+        settings.output_per_client = 512;
+        settings.output_total = 1024;
+        settings.moderation = std::make_shared<admin::LiveModeration>();
+        LoginHub hub(settings);
+        const auto sid = login(hub, 5, 5);
+        (void)login(hub, 8, 88);
+        (void)login(hub, 9, 89);
+        clear(hub, {5, 8, 9});
+        hub.receive(5, parse("BMSG " + sid + " !banlist"));
+        const auto job = settings.moderation->snapshot().front();
+        require(job && job->action == admin::LiveAction::banlist);
+
+        auto row = "#7 ip:192.0.2.1 (permanent) " + std::string(256, '\\');
+        row.replace(row.size() / 2 - 1, 2, "Ł");
+        job->reply = row;
+        job->succeeded = true;
+        job->state.store(admin::LiveState::complete);
+
+        for (auto id : {8, 9}) {
+            const auto sent = hub.send_hub_message(std::string(505, 'x'), *users::SessionId::from_value(id));
+            require(std::holds_alternative<chat::DispatchReport>(sent) && !hub.output(id).empty());
+        }
+        hub.poll_moderation();
+        require(hub.ready(5) && hub.output(5).empty() && settings.moderation->snapshot().front() == job);
+        clear(hub, {8, 9});
+
+        std::string delivered;
+        for (unsigned chunk = 0; chunk != 4 && settings.moderation->snapshot().front(); ++chunk) {
+            hub.poll_moderation();
+            const auto wire = hub.output(5);
+            require(!wire.empty() && wire.size() <= settings.output_per_client && hub.ready(5));
+            const auto message = parse(wire.substr(0, wire.size() - 1));
+            require(message.type == (bot ? MessageType::direct : MessageType::info) && message.kind == Command::msg);
+            delivered += message.parameters.front();
+            (void)hub.consume(5, wire.size());
+        }
+        require(delivered == row && !settings.moderation->snapshot().front() && hub.ready(5));
+    }
+}
 void reserved_flags() {
     LoginHub hub(limits());
     const auto mod=login(hub,2,2),guest=login(hub,8,88);
@@ -221,6 +264,10 @@ void queue_cap_and_chat_disabled() {
     LoginHub hub(settings);const auto mod=login(hub,2,2),guest=login(hub,8,88);clear(hub,{2,8});
     const auto queued=hub.send_hub_message(std::string(350,'x'),*users::SessionId::from_value(8));
     require(std::holds_alternative<chat::DispatchReport>(queued));
+    const admin::VerifiedKickActor staff{*accounts::AccountId::from_value(2), Role::moderator};
+    const auto pending = hub.queued_bytes();
+    require(hub.warn_verified(staff, 8, std::string(256, 'x')) == KickError::resources);
+    require(hub.ready(8) && !hub.last_warning(8) && hub.queued_bytes() == pending);
     require(hub.kick(2,8,std::string(256,'x'))==KickError::none);
     require(hub.must_close(8)&&hub.ready(2)&&hub.kick_statistics().values[4]==1);
     require(hub.session_model(8).terminal_cause()==users::CloseCause::kicked);
@@ -231,7 +278,32 @@ void queue_cap_and_chat_disabled() {
     require(command.chat_statistics().values[0]==0);
     (void)mod;(void)guest;
 }
+void moderation_lifetimes() {
+    LoginHub hub(limits());
+    const auto moderator = login(hub,2,2);
+    (void)login(hub,8,88);
+    clear(hub,{2,8});
+    const admin::VerifiedKickActor staff{*accounts::AccountId::from_value(2),Role::moderator};
+    require(hub.warn_verified(staff,8,"Private warning")==admin::KickError::none);
+    require(drain(hub,8).find("Private\\swarning")!=std::string::npos && hub.last_warning(8));
+    require(drain(hub,2).empty());
+    hub.receive(2,parse("BMSG "+moderator+" !kickcheck\\sGuest88"));
+    require(drain(hub,2).find("!kickconfirm\\s8")!=std::string::npos);
+    hub.disconnect(8);
+    (void)login(hub,9,88);
+    clear(hub,{2,9});
+    hub.receive(2,parse("BMSG "+moderator+" !kickconfirm\\s8"));
+    require(hub.ready(9) && drain(hub,2).find("Previewed\\ssession\\sended")!=std::string::npos);
+    (void)login(hub,10,1);
+    require(hub.kick_verified(staff,10,"Reconnect")==admin::KickError::none);
+    require(hub.kick_verified(staff,10,"Duplicate")==admin::KickError::already_closing);
+    hub.expect_reconnect(1,1,10);
+    require(hub.reconnect_state(1)=="waiting");
+    hub.disconnect(10);
+    (void)login(hub,11,1);
+    require(hub.reconnect_state(1)=="returned");
+}
 
 }
-int main(){try{hierarchy_and_command();verified_actor();queued_moderation();reserved_flags();source_and_flood();pinned_output_and_failures();queue_cap_and_chat_disabled();std::cout<<"Live kick hierarchy, private commands and queue safety passed\n";}
+int main(){try{hierarchy_and_command();verified_actor();queued_moderation();ban_list_output();reserved_flags();source_and_flood();pinned_output_and_failures();queue_cap_and_chat_disabled();moderation_lifetimes();std::cout<<"Live kick hierarchy, private commands and queue safety passed\n";}
 catch(const std::exception& e){fail_after=-1;std::cerr<<e.what()<<'\n';return 1;}}

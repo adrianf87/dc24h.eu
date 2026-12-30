@@ -1,4 +1,23 @@
-# Live ban policy — RC.1 Build 22 candidate
+# Live moderation — RC.2 Build 96
+
+Stage IV can warn, preview a specific session, schedule or cancel a kick,
+observe flood and reconnect attempts, redirect to an approved hub, and kick
+up to five selected sessions with individual outcomes. Its kick history
+shows the original request and the result recorded for the specific hub instance.
+
+Preview a ban target and its sampled impact, then read the database decision
+and the revision applied by the serving process. Temporary cooldowns, atomic
+replacements, grouped writes and imports use the same MariaDB policy. Owners
+can require a second approval for permanent, long or wide bans. Plans keep
+their original end time when activation is delayed.
+
+Stage IV also provides case history, appeals, an account inbox with optional
+email notifications, staff duty limits, scoped account restrictions and
+temporary IP exceptions for explicitly authenticated ADCS accounts.
+Build 96 uses native migration 15 and the existing Stage IV migration level 11.
+[Upgrade instructions](SERVER_UPGRADE.md)
+
+## Enforcement and earlier installations
 
 This candidate extends the existing MariaDB ban service. Migration 0012 and narrowly scoped ban/audit table grants are required for live moderation. The API still authenticates writes using the existing administrative proof and hierarchy. It does not expose an unauthenticated write endpoint.
 

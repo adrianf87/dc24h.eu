@@ -5,6 +5,7 @@
 #include "dc24h/users/user.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -46,6 +47,8 @@ struct Profile {
     std::optional<bool> saved_send_user_info{};
     std::optional<std::string> saved_language;
     std::shared_ptr<const LanguagePack> language_pack;
+    // Runtime metadata assigned by HubProfile. The on-disk profile format is independent.
+    std::uint64_t user_limit_revision{};
 
     [[nodiscard]] bool send_user_info() const noexcept { return saved_send_user_info.value_or(default_send_user_info); }
     [[nodiscard]] std::string_view language_code() const noexcept {

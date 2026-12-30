@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::us {
-inline constexpr std::array<std::string_view, 269> messages{{
+inline constexpr std::array<std::string_view, 270> messages{{
     "Invalid ban input",
     "Ban authorization refused",
     "Ban revision is stale",
@@ -143,6 +143,7 @@ inline constexpr std::array<std::string_view, 269> messages{{
     "Invalid listener list",
     "Invalid listener address",
     "Duplicate listener endpoint",
+    "Wildcard listener overlaps another endpoint",
     "Cannot open configuration file (regular file required, no symlink)",
     "Configuration must be a regular file of at most 64 KiB",
     "Configuration read failure",

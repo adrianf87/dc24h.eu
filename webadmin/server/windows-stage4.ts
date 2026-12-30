@@ -77,6 +77,8 @@ async function main() {
         ...mailer }));
     const cleanup = setInterval(() => { void db.clean().catch(() => {}); }, 60_000);
     cleanup.unref();
+    const moderationMail = setInterval(() => { void db.deliverModerationMail(mailer.sendModeration).catch(() => {}); }, 15_000);
+    moderationMail.unref();
     let activeCertificate = settings.tls.certificate;
     let activeKey = settings.tls.key;
     let reading = false;
@@ -103,7 +105,7 @@ async function main() {
         app.once("error", reject);
         app.listen({ port: 4278, host: "127.0.0.1", exclusive: true }, () => process.stdout.write("stage4-ready\n"));
       });
-    } finally { clearInterval(cleanup); clearInterval(renewal); }
+    } finally { clearInterval(cleanup); clearInterval(renewal); clearInterval(moderationMail); }
   } finally { await db.close(); }
 }
 

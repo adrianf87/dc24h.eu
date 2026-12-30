@@ -23,9 +23,10 @@ public:
     [[nodiscard]] std::vector<std::string> language_codes() const;
     void set_language(std::string_view code, std::string_view expected = {});
     void update(hub::Profile profile);
-    void edit(const std::function<void(hub::Profile&)>& change);
+    std::shared_ptr<const hub::Profile> edit(const std::function<void(hub::Profile&)>& change);
 private:
     friend void reload_hub_files(const Settings&, HubProfile&, Hublist&);
+    static void assign_user_limit_revision(hub::Profile& next, const hub::Profile& previous);
     std::string filename_;
     std::string language_directory_;
     std::string default_language_;

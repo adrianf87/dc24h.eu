@@ -45,9 +45,11 @@ void tls_handshakes() {
     PeerLimiter peers(limits, 3);
     const Clock::time_point now{};
     require(peers.admit("4:A", now, true) == Admission::accepted, "First TLS reservation");
-    require(peers.admit("4:A", now, true) == Admission::tls_handshake_limit, "Per-IP TLS limit ignored");
+    const auto per_ip = peers.admit_with_details("4:A", now, true);
+    require(per_ip.status == Admission::tls_handshake_limit && !per_ip.shared_limit, "Per-IP TLS limit ignored");
     require(peers.admit("6:B", now, true) == Admission::accepted, "Second TLS reservation");
-    require(peers.admit("4:C", now, true) == Admission::tls_handshake_limit, "Global TLS limit ignored");
+    const auto shared_tls = peers.admit_with_details("4:C", now, true);
+    require(shared_tls.status == Admission::tls_handshake_limit && shared_tls.shared_limit, "Global TLS limit ignored");
     require(peers.admit("4:A", now), "TLS reservations consumed the shared capacity");
     peers.cancel_admission("6:B", true);
     require(peers.admit("4:C", now, true) == Admission::accepted, "Admission rollback leaked a TLS reservation");
@@ -61,6 +63,10 @@ void tls_handshakes() {
     require(reserved.admit("4:A", now, true) == Admission::accepted, "First TLS handshake in small hub");
     require(reserved.admit("6:B", now, true) == Admission::tls_handshake_limit, "TLS used reserved pending capacity");
     require(reserved.admit("6:B", now), "Reserved pending capacity denied a plain connection");
+    for (const bool tls : {false, true}) {
+        const auto shared_pending = reserved.admit_with_details("4:C", now, tls);
+        require(shared_pending.status == Admission::quota && shared_pending.shared_limit, "Shared pending-login limit ignored");
+    }
 }
 void identity_windows() {
     Limits limits;limits.max_identity_checks_per_second=1;limits.max_identity_checks_per_minute=1;
@@ -88,6 +94,14 @@ void identity_windows() {
             "Global denial started the IP window before its first charged attempt");
     require(deferred.identity_check("4:B",start+119s),"Charged IP window did not expire");
     deferred.release("4:A");deferred.release("4:B");
+}
+void terminal_close_deadline() {
+    const Clock::time_point start{};
+    require(terminal_deadline({}, {}, 2s) == Clock::time_point::max(), "Open connection has a close deadline");
+    require(terminal_deadline({}, start, 2s) == start + 2s, "TCP half-close did not start a deadline");
+    require(terminal_deadline(start, {}, 2s) == start + 2s, "Protocol close did not start a deadline");
+    require(terminal_deadline(start + 1s, start, 2s) == start + 2s, "Protocol close extended the TCP half-close deadline");
+    require(terminal_deadline(start, start + 1s, 2s) == start + 2s, "TCP half-close extended the protocol close deadline");
 }
 void windows_completion_deadlines() {
     using dc24h::windows::Deadline;
@@ -129,6 +143,6 @@ void windows_completion_deadlines() {
 }
 }
 int main() {
-    try { budgets();pending();tls_handshakes();identity_windows();windows_completion_deadlines();std::cout<<"PASS: negotiation budgets, TLS reservations, completion deadlines and shared identity windows\n"; }
+    try { budgets();pending();tls_handshakes();identity_windows();terminal_close_deadline();windows_completion_deadlines();std::cout<<"PASS: negotiation budgets, TLS reservations, completion deadlines and shared identity windows\n"; }
     catch (const std::exception& error) { std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

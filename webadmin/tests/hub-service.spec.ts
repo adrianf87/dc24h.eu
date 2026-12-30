@@ -159,6 +159,10 @@ test("restart never displays pre-restart user count and refreshes hub telemetry"
   await page.goto("/#adminCore");
   await expect(page.getByRole("switch")).toHaveAttribute("aria-checked","true");
   await page.getByRole("switch").click(); // Disable the five-second automatic refresh.
+  await page.evaluate(() => { location.hash = "#overview"; });
+  const connectionSamples = page.getByTestId("connection-plot").locator("circle");
+  await expect(connectionSamples).toHaveCount(1);
+  await page.evaluate(() => { location.hash = "#adminCore"; });
   await page.getByLabel("Active account ID").fill("1");
   await page.getByLabel("Account password").fill("Valid proof");
   await page.getByRole("button",{name:"Prove access",exact:true}).click();
@@ -179,6 +183,10 @@ test("restart never displays pre-restart user count and refreshes hub telemetry"
     finishOldRead();
   }
   await expect(page.getByTestId("hub-service-online")).toHaveText("0");
+  await page.evaluate(() => { location.hash = "#overview"; });
+  // Both mock processes report the same uptime, so the restart itself must reset the chart.
+  await expect(connectionSamples).toHaveCount(1);
+  await page.evaluate(() => { location.hash = "#hubService"; });
   await page.clock.fastForward(15001);
   await expect(page.getByTestId("hub-service-online")).toHaveText("—");
 });

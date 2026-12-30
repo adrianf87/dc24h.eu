@@ -44,6 +44,8 @@ void run(const database::Options& options) {
     struct Temp { std::string path; ~Temp(){std::error_code ignored;std::filesystem::remove_all(std::filesystem::path(path).parent_path(),ignored);} } ini{std::string(path_bytes.data())+"/hub.ini"};
     auto write_ini=[&](std::string_view content){std::ofstream out(ini.path,std::ios::trunc);out<<content;require(out.good());};
     write_ini("[network]\nmax_connections=128\nidle_timeout=120\n[logging]\nlevel=info\n[general]\nlanguage=us\n");
+    std::filesystem::permissions(ini.path,
+        std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
     const auto review=std::make_shared<configuration::Review>(configuration::load_file(ini.path));
     database::Connection connection(options);AccountRepository repository(connection);
     const auto now=std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();

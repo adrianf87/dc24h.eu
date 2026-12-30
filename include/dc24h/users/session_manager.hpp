@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -21,6 +22,13 @@ enum class RegistryError {
 };
 using Registration = std::variant<const Session*, RegistryError>;
 using MutationResult = std::optional<std::variant<RegistryError, SessionError>>;
+
+struct AuthenticatedRoleChange {
+    SessionId session;
+    accounts::Role role;
+    TimePoint time{};
+    MutationResult error{};
+};
 
 inline constexpr std::size_t presence_capacity = 64;
 struct PresenceUser {
@@ -81,6 +89,9 @@ public:
         accounts::Role role = accounts::Role::registered) noexcept;
     // A verified, ready account can move to another public role in place.
     [[nodiscard]] MutationResult update_authenticated_role(SessionId id, accounts::Role role, TimePoint now) noexcept;
+    // Apply one account snapshot. Requests are in strictly increasing SessionId
+    // order. If planning cannot allocate, no role or reservation is changed.
+    void update_authenticated_roles(std::span<AuthenticatedRoleChange> changes);
     // Trusted moderation adapter only; authorization belongs to Admin Core.
     [[nodiscard]] MutationResult set_chat_mute(SessionId id,ChatMute state,TimePoint now) noexcept;
     [[nodiscard]] std::optional<AuthSession> authenticated(SessionId id) const noexcept;
@@ -93,7 +104,7 @@ public:
     [[nodiscard]] MutationResult finish_close(SessionId id, CloseCause cause, TimePoint now) noexcept;
     // Cleanup owner finalizes the model before removal. Index reservations stay
     // until removal; no implicit close or early nickname/CID reuse during drain.
-    [[nodiscard]] std::optional<RegistryError> remove(SessionId id) noexcept;
+    [[nodiscard]] std::optional<RegistryError> remove(SessionId id, TimePoint now = Clock::now()) noexcept;
     [[nodiscard]] std::optional<Snapshot> snapshot(SessionId id) const;
     // Strictly increasing IDs after an exclusive cursor; no live iterators escape.
     // Independent point-in-time pages, not a frozen multi-page transaction.
@@ -117,8 +128,10 @@ public:
     [[nodiscard]] std::size_t capacity() const noexcept { return limits_.max_sessions; }
     [[nodiscard]] bool sessions_full() const noexcept { return size() >= capacity(); }
     // Apply to future admissions while preserving existing session reservations.
-    void set_user_capacity(const UserCapacity& capacity);
+    void set_user_capacity(const UserCapacity& capacity, TimePoint now = Clock::now());
     [[nodiscard]] std::size_t user_capacity() const noexcept { return limits_.max_users; }
+    [[nodiscard]] CapacityUsage capacity_usage() const noexcept;
+    [[nodiscard]] CapacityPressure capacity_pressure(TimePoint now) const noexcept;
     // Includes identified, ready and closing/closed registrations until remove.
     [[nodiscard]] bool users_full() const noexcept { return identified_users() >= user_capacity(); }
     [[nodiscard]] bool role_full(accounts::Role role) const noexcept;
@@ -127,8 +140,17 @@ public:
 private:
     [[nodiscard]] Session* mutable_find(SessionId id) noexcept;
     [[nodiscard]] bool rank_full(unsigned rank) const noexcept;
+    [[nodiscard]] static MutationResult validate_role_change(const Session* session, std::optional<unsigned> rank,
+        TimePoint now) noexcept;
+    void apply_role_change(Session& session, accounts::Role role, unsigned rank, TimePoint now) noexcept;
     void erase_identity(SessionId id) noexcept;
     void record_transition(Phase before, const Session& model) noexcept;
+    struct NearLimitTime {
+        std::optional<TimePoint> since;
+        Clock::duration elapsed{};
+        void observe(std::size_t reserved, std::size_t maximum, TimePoint now) noexcept;
+        [[nodiscard]] std::uint64_t seconds(TimePoint now) const noexcept;
+    };
     template<class Operation>
     MutationResult mutate(SessionId id, Operation operation) noexcept {
         auto* model = mutable_find(id);
@@ -147,6 +169,8 @@ private:
     ClosingObserver closing_;
     std::uint64_t presence_revision_{};
     std::array<std::size_t, accounts::role_catalog.size()> users_by_rank_{};
+    std::size_t adcs_sessions_{};
+    NearLimitTime sessions_near_limit_, users_near_limit_;
     std::uint64_t greatest_id_{};
     std::map<std::uint64_t, std::unique_ptr<Session>> sessions_;
     UserRegistry users_;

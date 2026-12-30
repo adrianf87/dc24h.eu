@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <exception>
 #include <iostream>
+#include <stdexcept>
 
 namespace dc24h::installer {
 namespace {
@@ -54,6 +55,35 @@ void restore_unit_state(const Strings& enabled) {
         run({"apparmor_parser", "-r", profile});
     }
 }
+
+void verify_destination(const std::string& path, const Json& indexed) {
+    upgrade::check_publish_path(path);
+    if (exists_entry(path)) {
+        require(indexed.contains(path), "Untracked destination: " + path);
+        (void)verify_managed_file(indexed.at(path));
+    }
+}
+
+Json file_checks(std::set<std::string> paths, const Json& retire, const Json& inventory,
+    const Json& indexed, bool allow_legacy_inventory) {
+    const auto retired_paths = retire.get<Strings>();
+    paths.insert(retired_paths.begin(), retired_paths.end());
+    Json destination_issues = Json::array();
+    for (const auto& path : paths) {
+        try {
+            verify_destination(path, indexed);
+        } catch (const std::runtime_error& error) {
+            destination_issues.push_back({{"path", path}, {"reason", error.what()}});
+        }
+    }
+    Json npm_issue = nullptr;
+    try {
+        upgrade::validate_npm_tree(inventory, allow_legacy_inventory);
+    } catch (const std::runtime_error& error) {
+        npm_issue = error.what();
+    }
+    return {{"destination_issues", std::move(destination_issues)}, {"npm_issue", std::move(npm_issue)}};
+}
 } // namespace
 
 std::set<std::string> inventory_paths(const Json& manifest) {
@@ -76,11 +106,7 @@ Json index_inventory(const Json& inventory) {
 
 void verify_destinations(const std::set<std::string>& paths, const Json& indexed) {
     for (const auto& path : paths) {
-        upgrade::check_publish_path(path);
-        if (exists_entry(path)) {
-            require(indexed.contains(path), "Untracked destination: " + path);
-            (void)verify_managed_file(indexed.at(path));
-        }
+        verify_destination(path, indexed);
     }
 }
 
@@ -145,9 +171,14 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
     planned.insert((systemd_directory / units.front()).string());
     const auto services = installed_unit_paths();
     const auto changes = plan_files(old, planned, services);
+    const auto indexed = index_inventory(old);
+    auto destinations = planned;
+    destinations.insert(services.begin(), services.end());
     if (options.mode == UpgradeMode::plan) {
         std::cout << Json{{"mode", "plan"}, {"database", name}, {"current", current}, {"target", metadata},
-            {"files", changes}, {"note", "npm dependency tree is separately managed by npm ci"}}.dump(2) << '\n';
+            {"files", changes},
+            {"file_checks", file_checks(destinations, changes.at("retire"), old, indexed, options.allow_legacy_inventory)},
+            {"note", "npm dependency tree is separately managed by npm ci"}}.dump(2) << '\n';
         return;
     }
     require(!options.scratch_socket.empty(), "Provide --upgrade-scratch-socket");
@@ -178,9 +209,6 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
     Strings expected{settings.webadmin_owner, settings.hub_owner};
     std::ranges::sort(expected);
     require(owners == expected, "Both existing Owners are required");
-    const auto indexed = index_inventory(old);
-    auto destinations = planned;
-    destinations.insert(services.begin(), services.end());
     verify_destinations(destinations, indexed);
     upgrade::validate_npm_tree(old, options.allow_legacy_inventory);
     verify_destinations(changes.at("retire").get<std::set<std::string>>(), indexed);

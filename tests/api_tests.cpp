@@ -68,6 +68,15 @@ void parser() {
     require(parse_request(form_request,true).request.body=="a=b%20c");
     require(parse_request(form_request).state==ParseState::invalid);
     require(parse_request(form_request+"x",true).state==ParseState::invalid);
+    const auto form_with_size = [](std::string_view path, std::size_t size) {
+        return "POST " + std::string(path) + " HTTP/1.1\r\nHost: local\r\n"
+            "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: " + std::to_string(size) +
+            "\r\n\r\n" + std::string(size, 'a');
+    };
+    const auto batch_form = form_with_size(stage4_admin_path, 8632);
+    require(parse_request(batch_form, true).request.body.size() == 8632);
+    require(parse_request(form_with_size("/api/v1/accounts", 8632), true).state == ParseState::invalid);
+    require(parse_request(form_with_size(stage4_admin_path, max_stage4_admin_form_bytes + 1), true).state == ParseState::invalid);
     require(parse_request("GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\n\r\nx",true).state==ParseState::invalid);
     require(parse_request("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 01\r\n\r\nx",true).state==ParseState::invalid);
     require(good.state == ParseState::complete && good.request.target == "/api/v1/status");
@@ -100,7 +109,7 @@ void parser() {
         "GET / HTTP/1.1\r\nHost: x\r\n folded\r\n\r\n",
     }) { require(parse_request(value).state == ParseState::invalid); }
     const std::string prefix = "GET / HTTP/1.1\r\nHost: x\r\nX-Pad: ";
-    const auto boundary = prefix + std::string(max_request_bytes - prefix.size() - 4, 'a') + "\r\n\r\n";
+    const auto boundary = prefix + std::string(max_header_bytes - prefix.size() - 4, 'a') + "\r\n\r\n";
     require(parse_request(boundary).state == ParseState::complete);
     require(parse_request(boundary + "x").state == ParseState::too_large);
     {
@@ -276,6 +285,7 @@ void lifecycle() {
         }
         return reply;
     };
+    constexpr std::int64_t sample_time = 1'700'000'000'000;
     std::atomic<int> readiness{};
     const auto status = [&] {
         const auto stage = readiness.load();
@@ -284,6 +294,10 @@ void lifecycle() {
         state.listeners_ready = stage == 1 || stage == 3;
         state.accept_cooldown = stage == 2;
         state.accept_pauses = stage >= 2 ? 1 : 0;
+        if (stage != 0) {
+            state.observed_unix_ms = sample_time;
+            state.observed_at = std::chrono::steady_clock::now() - std::chrono::seconds(2);
+        }
         return state;
     };
     {
@@ -303,12 +317,20 @@ void lifecycle() {
             return read_reply(peer.get());
         };
         require(request("/api/v1/ready").find("{\"error\":\"not_ready\"}") != std::string::npos);
+        const auto starting = request("/api/v1/status");
+        require(starting.starts_with("HTTP/1.1 200 "));
+        require(starting.find("\"observation\":") == std::string::npos);
+        require(starting.find("\"observation_age_ms\":") == std::string::npos);
         readiness = 1;
         require(request("/api/v1/ready").starts_with("HTTP/1.1 200 "));
         readiness = 2;
         require(request("/api/v1/ready").starts_with("HTTP/1.1 503 "));
         require(request("/api/v1/health").starts_with("HTTP/1.1 200 "));
         const auto cooldown = request("/api/v1/status");
+        require(cooldown.find("\"observed_unix_ms\":" + std::to_string(sample_time)) != std::string::npos);
+        const auto age = cooldown.find("\"observation_age_ms\":");
+        require(age != std::string::npos);
+        require(std::stoull(cooldown.substr(age + std::string_view("\"observation_age_ms\":").size())) >= 2000);
         require(cooldown.find("\"listeners_started\":true,\"accepting\":false,\"accept_cooldown\":true,") != std::string::npos);
         require(cooldown.find("\"accept_pauses\":1") != std::string::npos);
         readiness = 3;

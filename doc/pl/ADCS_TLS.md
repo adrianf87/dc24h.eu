@@ -32,7 +32,7 @@ W DC++ i AirDC++ wpisz pełny adres `adcs://host:port` z nazwą hosta objętą c
 
 Pole `received_bytes` zlicza odszyfrowane dane ADC. Liczniki `handshakes` i `incomplete` zliczają ukończone i przerwane negocjacje TLS. Po zalogowaniu do ADC udane odczyty i zapisy odnawiają licznik bezczynności. Gdy hub rozpoczyna zamykanie, wysyła `close_notify` po ostatnich ramkach ADC i czeka na alert klienta w ramach tego samego terminu. Gdy klient pierwszy wyśle alert, hub odsyła `close_notify`. Błąd krytyczny TLS lub transportu od razu kończy sesję. [Dokumentacja zamykania TLS w OpenSSL](https://docs.openssl.org/3.5/man3/SSL_shutdown/)
 
-Klucze przechowuj poza Git, z dostępem ograniczonym do konta usługi. Uruchom ponownie usługę, aby zastosować nowy certyfikat w nasłuchu niezarządzanym. Podczas zatrzymania usługi reaktor czeka na alert klienta do 250 ms po wysłaniu własnego alertu, w ramach ogólnego terminu zamknięcia. Testy obejmują negocjacje ncdc przez ADCS. [Certyfikat testowy](../us/ADCS_TLS.md) · [Testy](TESTING.md)
+Klucze przechowuj poza Git. Na Linuksie ustaw tryb `0600` albo `0640` z dostępem dla grupy usługi. Hub sprawdza rozmiar i czas modyfikacji pliku PEM po jego odczycie. Dla zarządzanych certyfikatów można używać dowiązań symbolicznych. Uruchom ponownie usługę, aby zastosować nowy certyfikat w nasłuchu niezarządzanym. Podczas zatrzymania usługi reaktor czeka na alert klienta do 250 ms po wysłaniu własnego alertu, w ramach ogólnego terminu zamknięcia. Testy obejmują negocjacje ncdc przez ADCS. [Certyfikat testowy](../us/ADCS_TLS.md) · [Testy](TESTING.md)
 
 Ścieżki TLS można teraz podać w INI; względne odnoszą się do jego katalogu. `--check-config` wczytuje certyfikat i klucz bez otwierania portów/logu. Zobacz [konfigurację](CONFIGURATION.md).
 

@@ -29,6 +29,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -51,6 +52,25 @@ struct RestartAudit {
 struct HubRestart {
     dc24h::configuration::Settings settings;
     RestartAudit audit;
+};
+
+class DatabaseReachability {
+public:
+    bool publish(bool reachable) {
+        std::lock_guard lock(mutex_);
+        const bool changed = !observation_ || observation_->reachable != reachable;
+        observation_ = dc24h::api::DatabaseObservation{reachable, std::chrono::system_clock::now()};
+        return changed;
+    }
+
+    [[nodiscard]] std::optional<dc24h::api::DatabaseObservation> read() const {
+        std::lock_guard lock(mutex_);
+        return observation_;
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::optional<dc24h::api::DatabaseObservation> observation_;
 };
 
 std::string safe_error(const std::exception& error);
@@ -85,10 +105,10 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
     const std::unique_ptr<dc24h::hublist::Registrar>& registrar,
     const dc24h::transfers::SecuritySettings& transfer_settings,
     const dc24h::api::ConfigurationSnapshot& public_settings,
-    const std::atomic<bool>& database_reachable, dc24h::api::TlsReload& tls_reload);
+    const DatabaseReachability& database_reachability, dc24h::api::TlsReload& tls_reload);
 
 std::jthread start_ban_refresh(dc24h::logging::Logger& logger, dc24h::network::TcpServer& network,
-    const dc24h::database::Options& database_options, std::atomic<bool>& database_reachable,
+    const dc24h::database::Options& database_options, DatabaseReachability& database_reachability,
     std::shared_ptr<const dc24h::bans::Directory>& initial_bans, const std::stop_token& stopping);
 
 std::jthread start_account_refresh(dc24h::logging::Logger& logger, dc24h::network::TcpServer& network,

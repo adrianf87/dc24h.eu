@@ -15,7 +15,10 @@ bool LoginHub::set_search_permissions(Id id, search::Permissions permissions) no
 }
 bool LoginHub::admit_search(Peer& peer, const Message& message, search::Operation operation, users::TimePoint now, search::Attempt& attempt) {
     std::string_view code = "100", description;
-    if (const auto error = search::authorize(limits_.search,peer.search_permissions,operation)) {
+    if (operation == search::Operation::query && feature_restricted(peer, bans::Feature::search)) {
+        code = "125";
+        description = "Search is temporarily restricted for this account";
+    } else if (const auto error = search::authorize(limits_.search,peer.search_permissions,operation)) {
         code = "125";
         description = *error == search::PermissionError::disabled ? "Search operation is disabled" : "Search operation not permitted";
     } else if (!peer.search_guard.admit(operation,message_bytes(message),now)) {

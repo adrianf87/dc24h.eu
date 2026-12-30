@@ -7,6 +7,8 @@ import { chromium, expect } from "@playwright/test";
 import { preview } from "vite";
 
 const [httpApacheUrl, httpsApacheUrl, certificate, updateCommand, ...updateArgs] = process.argv.slice(2);
+assert.ok(updateCommand, "Pass the update command or --served-assets-only");
+const checkInstalledUpgrade = updateCommand !== "--served-assets-only";
 const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 const publicKey = new X509Certificate(readFileSync(certificate)).publicKey.export({ type: "spki", format: "der" });
 const spkiPin = createHash("sha256").update(publicKey).digest("base64");
@@ -151,12 +153,13 @@ async function startVitePreview() {
 
 let vite;
 try {
-  await checkBrowserUpgrade();
+  if (checkInstalledUpgrade) await checkBrowserUpgrade();
   await checkPreview(httpApacheUrl, true);
   await checkPreview(httpsApacheUrl, true);
   vite = await startVitePreview();
   await checkPreview("http://127.0.0.1:" + vite.httpServer.address().port, false);
-  console.log("Chromium verified live asset continuity and the Apache2 HTTP, HTTPS and Vite previews");
+  if (checkInstalledUpgrade) console.log("Chromium verified live asset continuity");
+  console.log("Chromium verified the Apache2 HTTP, HTTPS and Vite previews");
 } finally {
   await vite?.close();
   await browser.close();

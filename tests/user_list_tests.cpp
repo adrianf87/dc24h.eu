@@ -3,6 +3,7 @@
 #include "dc24h/adc/identity_hash.hpp"
 #include "dc24h/adc/serializer.hpp"
 
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -63,7 +64,9 @@ struct Fixture {
         return found != clients.end() && found->second->info() ? &*found->second->info() : nullptr;
     }
     adc::UserListResult prepare(std::uint64_t joining, std::size_t bytes = 1024*1024) const {
-        return list.prepare(id(joining),*clients.at(joining),[this](users::SessionId owner) { return info(owner); },bytes);
+        return list.prepare(id(joining), *clients.at(joining), [this](users::SessionId owner) {
+            return adc::UserList::MemberInfo{info(owner)};
+        }, bytes);
     }
 };
 void contract() {
@@ -89,24 +92,28 @@ void contract() {
     require(std::holds_alternative<adc::InitialUserList>(result), "Valid list rejected");
     const auto plan = std::get<adc::InitialUserList>(std::move(result));
     const auto& frames = plan.frames();
-    require(frames.size() == 4 && frames.front().message.type == adc::MessageType::info && frames.front().message.kind == adc::Command::inf &&
-        frames[1].message.source == fixture.clients.at(1)->sid() && frames[2].message.source == fixture.clients.at(2)->sid() &&
-        frames.back().message.source == joining.sid(), "Welcome ordering or own-INF delimiter failed");
+    require(frames.size() == 4 && frames.front()->message.type == adc::MessageType::info && frames.front()->message.kind == adc::Command::inf &&
+        frames[1]->message.source == fixture.clients.at(1)->sid() && frames[2]->message.source == fixture.clients.at(2)->sid() &&
+        frames.back()->message.source == joining.sid(), "Welcome ordering or own-INF delimiter failed");
     std::size_t bytes = 0;
     for (const auto& frame : frames) {
-        const auto wire = std::get<std::string>(adc::serialize(frame.message));
-        require(frame.wire == wire, "Retained welcome encoding drifted");
-        bytes += frame.wire.size();
-        require(frame.wire.find(" PD") == std::string::npos && frame.wire.find(" XX") == std::string::npos, "List leaked private/unknown fields");
+        const auto wire = std::get<std::string>(adc::serialize(frame->message));
+        require(frame->wire == wire, "Retained welcome encoding drifted");
+        bytes += frame->wire.size();
+        require(frame->wire.find(" PD") == std::string::npos && frame->wire.find(" XX") == std::string::npos, "List leaked private/unknown fields");
     }
-    require(frames[1].wire.find("I4127.0.0.1") != std::string::npos &&
-        frames[1].wire.find("US1024") != std::string::npos, "List lost validated ADC-only metadata");
+    require(frames[1]->wire.find("I4127.0.0.1") != std::string::npos &&
+        frames[1]->wire.find("US1024") != std::string::npos, "List lost validated ADC-only metadata");
     require(bytes == plan.wire_bytes() && std::holds_alternative<adc::InitialUserList>(fixture.prepare(6,bytes)) &&
         std::get<adc::UserListError>(fixture.prepare(6,bytes-1)) == adc::UserListError::output_limit &&
         std::get<adc::UserListError>(fixture.prepare(6,0)) == adc::UserListError::output_limit, "Exact aggregate wire budget failed");
-    const auto missing = fixture.list.prepare(id(6),joining,[](users::SessionId) { return static_cast<const adc::ClientInfo*>(nullptr); },bytes);
+    const auto missing = fixture.list.prepare(id(6), joining, [](users::SessionId) {
+        return adc::UserList::MemberInfo{};
+    }, bytes);
     require(std::get<adc::UserListError>(missing) == adc::UserListError::inconsistent_source, "Missing metadata silently omitted a public user");
-    const auto stale = fixture.list.prepare(id(6),joining,[&](users::SessionId) { return fixture.info(id(1)); },bytes);
+    const auto stale = fixture.list.prepare(id(6), joining, [&](users::SessionId) {
+        return adc::UserList::MemberInfo{fixture.info(id(1))};
+    }, bytes);
     require(std::get<adc::UserListError>(stale) == adc::UserListError::inconsistent_source, "Wrong peer metadata accepted");
     Fixture other;
     const auto occupied = other.pool->acquire();
@@ -119,8 +126,8 @@ void contract() {
         adc::UserListError::invalid_identity, "Already reserved own identity accepted");
     fixture.complete_welcome(1);
     require(!fixture.clients.at(1)->observe(adc::Direction::from_client,parse("BINF " + std::string(fixture.clients.at(1)->sid()) + " NIRenamed")), "Fixture rename failed");
-    require(plan.frames()[1].wire.find("NIUser1") != std::string::npos &&
-        std::get<std::string>(adc::serialize(plan.frames()[1].message)).find("NIUser1") != std::string::npos, "Prepared plan borrowed mutable source strings");
+    require(plan.frames()[1]->wire.find("NIUser1") != std::string::npos &&
+        std::get<std::string>(adc::serialize(plan.frames()[1]->message)).find("NIUser1") != std::string::npos, "Prepared plan borrowed mutable source strings");
     require(std::get<adc::UserListError>(fixture.prepare(6)) == adc::UserListError::inconsistent_source, "Stale registry name accepted");
     require(std::get<adc::UserListError>(fixture.prepare(1)) == adc::UserListError::invalid_state, "Already registered user restarted its list");
 }
@@ -130,16 +137,38 @@ void pagination() {
     auto& joining = fixture.add(261,false);
     const auto result = fixture.prepare(261);
     const auto& plan = std::get<adc::InitialUserList>(result);
-    require(plan.frames().size() == 262 && plan.frames().back().message.source == joining.sid(), "User list truncated at a page boundary");
+    require(plan.frames().size() == 262 && plan.frames().back()->message.source == joining.sid(), "User list truncated at a page boundary");
     for (std::size_t index = 1; index <= 260; ++index) {
-        require(plan.frames()[index].message.source == fixture.clients.at(index)->sid(), "User order changed across membership pages");
-        require(plan.frames()[index].wire == std::get<std::string>(adc::serialize(plan.frames()[index].message)), "Paged welcome encoding drifted");
+        require(plan.frames()[index]->message.source == fixture.clients.at(index)->sid(), "User order changed across membership pages");
+        require(plan.frames()[index]->wire == std::get<std::string>(adc::serialize(plan.frames()[index]->message)), "Paged welcome encoding drifted");
     }
+}
+void shared_frames() {
+    Fixture fixture;
+    fixture.add(1);
+    fixture.add(2);
+    const auto& joining = fixture.add(3, false);
+    std::array<adc::SharedWelcomeFrame, 2> cached{};
+    const auto lookup = [&](users::SessionId owner) {
+        return adc::UserList::MemberInfo{fixture.info(owner), &cached.at(owner.value() - 1)};
+    };
+    const auto first = std::get<adc::InitialUserList>(fixture.list.prepare(id(3), joining, lookup, 1024 * 1024));
+    const auto repeated = std::get<adc::InitialUserList>(fixture.list.prepare(id(3), joining, lookup, first.wire_bytes()));
+    require(first.frames()[1] == cached[0] && repeated.frames()[1] == cached[0] &&
+        first.frames()[2] == cached[1] && repeated.frames()[2] == cached[1],
+        "Welcome plans re-encoded immutable public user frames");
+    require(std::get<adc::UserListError>(fixture.list.prepare(id(3), joining, lookup, first.wire_bytes() - 1)) ==
+        adc::UserListError::output_limit, "Shared frames escaped the logical output budget");
+    cached[1] = cached[0];
+    require(std::get<adc::UserListError>(fixture.list.prepare(id(3), joining, lookup, first.wire_bytes())) ==
+        adc::UserListError::inconsistent_source, "A cached frame from another lifetime was accepted");
 }
 void allocation_failures() {
     Fixture fixture; fixture.add(1); fixture.add(2); fixture.add(3,false);
     const auto before = *fixture.sessions.snapshot(id(3));
-    const adc::UserList::InfoLookup lookup = [&](users::SessionId owner) { return fixture.info(owner); };
+    const adc::UserList::InfoLookup lookup = [&](users::SessionId owner) {
+        return adc::UserList::MemberInfo{fixture.info(owner)};
+    };
     bool success = false;
     for (long budget = 0; budget < 512 && !success; ++budget) {
         allocation_budget = budget;
@@ -154,7 +183,7 @@ void allocation_failures() {
 }
 }
 int main() {
-    try { contract(); pagination(); allocation_failures();
+    try { contract(); pagination(); shared_frames(); allocation_failures();
         std::cout << "PASS: bounded ordered public user synchronization, lifecycle filtering, snapshots and allocation rollback\n";
     } catch (const std::exception& error) { allocation_budget = -1; std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }

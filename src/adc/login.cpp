@@ -1,5 +1,6 @@
 #include "login/internal.hpp"
 #include "login/welcome.hpp"
+#include "dc24h/security/limits.hpp"
 
 namespace dc24h::adc {
 using namespace login_detail;
@@ -11,9 +12,10 @@ LoginHub::LoginHub(LoginLimits limits, logging::EventSink* logger, TransportObse
     transport_changed_(std::move(transport_changed)),
     sessions_(limits.users.bounded_by(limits.connections), [this](users::SessionId id) {
         // Later admissions omit closing users from their snapshots.
-        auto& cutoff = peers_.at(id.value())->departure_cutoff;
-        if (!cutoff) {
-            cutoff = last_publication_;
+        auto& peer = *peers_.at(id.value());
+        if (!peer.departure_cutoff) {
+            peer.departure_cutoff = last_publication_;
+            peer.public_inf.reset();
             (void)search_.forget_searches(id);
         }
         if (transport_changed_) { transport_changed_(id); }
@@ -25,12 +27,22 @@ LoginHub::LoginHub(LoginLimits limits, logging::EventSink* logger, TransportObse
     transfers::validate_limits(limits.transfers.flood);
     if (limits.anti_flood) { chat::validate(*limits.anti_flood); }
     if (limits.connections == 0 || limits.connections > 65535 ||
-        limits.output_per_client < 128 || limits.output_per_client > 16 * 1024 * 1024 ||
+        !valid_client_output_bytes(limits.output_per_client) ||
         limits.output_total < limits.output_per_client || limits.output_total > 256 * 1024 * 1024) {
         throw std::invalid_argument("Invalid login/output limits");
     }
     if (limits.hub_profile.user_capacity) { sessions_.set_user_capacity(*limits.hub_profile.user_capacity); }
 }
 LoginHub::~LoginHub() = default;
+
+users::CapacityStatus LoginHub::capacity_status(users::TimePoint now, const security::PeerLimiter& limiter,
+                                                bool tls_listener) noexcept {
+    users::CapacityNegotiation negotiation{{limiter.pending_login_limit(), limiter.pending_logins()}, {}};
+    if (tls_listener) {
+        negotiation.tls_handshakes = users::CapacityUsage::Slots{limiter.tls_handshake_limit(), limiter.tls_handshakes()};
+    }
+    return {sessions_.capacity_usage(), capacity_denials_.sample(now), sessions_.capacity_pressure(now),
+        {limits_.output_per_client, limits_.output_total, queued_}, limits_.hub_profile.user_limit_revision, negotiation};
+}
 
 } // namespace dc24h::adc

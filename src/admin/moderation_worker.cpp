@@ -3,10 +3,48 @@
 #include "dc24h/audit/repository.hpp"
 #include "dc24h/bans/repository.hpp"
 #include "dc24h/security/moderation.hpp"
+#include <iomanip>
+#include <sstream>
 
 namespace dc24h::admin {
 
 namespace {
+std::string utc(bans::Timestamp seconds) {
+    using namespace std::chrono;
+    const sys_seconds point{std::chrono::seconds(seconds)};
+    const auto midnight = floor<days>(point);
+    const year_month_day date{midnight};
+    const hh_mm_ss clock(point - midnight);
+    std::ostringstream result;
+    result << std::setfill('0') << std::setw(4) << int(date.year()) << '-'
+        << std::setw(2) << unsigned(date.month()) << '-' << std::setw(2) << unsigned(date.day()) << ' '
+        << std::setw(2) << clock.hours().count() << ':' << std::setw(2) << clock.minutes().count() << ':'
+        << std::setw(2) << clock.seconds().count() << " UTC";
+    return result.str();
+}
+
+void read_operation(database::Connection& connection, LiveJob& job, security::RolePolicy roles, bans::Timestamp now) {
+    const bool kick = job.action == LiveAction::kick_status;
+    const auto permission = kick ? security::Permission::revoke_sessions : security::Permission::ban_users;
+    if (!security::allows(job.actor_role, permission, roles)) { return; }
+    if (kick) {
+        const auto row = audit::Repository(connection).kick(job.target);
+        if (!row || row->actor != job.actor_account) { return; }
+        const auto result = row->outcome == "succeeded" ? "closing started" : row->outcome == "started" ?
+            "execution unconfirmed" : "refused";
+        job.reply = "Kick " + std::to_string(row->id) + " | " + result + " | " + utc(row->occurred_at);
+    } else {
+        const auto saved = bans::Repository(connection).find_with_policy(job.target);
+        if (!saved || saved->ban.created_by != job.actor_account) { return; }
+        const auto& record = saved->ban;
+        job.policy_revision = saved->revision;
+        job.record_revision = record.revision;
+        job.reply = "Ban " + std::to_string(record.id) + " | SQL " + std::string(bans::state_key(bans::state_at(record, now))) +
+            " | " + utc(record.revoked_at.value_or(record.created_at));
+    }
+    job.succeeded = true;
+}
+
 void read_ban_list_page(dc24h::database::Connection& connection, dc24h::admin::LiveJob& job, dc24h::bans::Timestamp now) {
     using namespace dc24h;
     const auto rows = bans::Repository(connection).list(job.ban_cursor, bans::Filter::all, now);
@@ -54,7 +92,8 @@ std::jthread start_moderation(database::Options options, std::shared_ptr<LiveMod
                     audit::Repository audit(connection);
                     if(finish_kick){
                         job->succeeded = !abandoned_kick && job->succeeded;
-                        audit.finish_kick(job->record_id,job->actor_account,job->succeeded);
+                        audit.finish_kick(job->record_id,job->actor_account,
+                            abandoned_kick ? "stale" : kick_result_key(job->kick_result), bans::Directory::now());
                         job->state.store(LiveState::complete);
                         continue;
                     }
@@ -72,11 +111,23 @@ std::jthread start_moderation(database::Options options, std::shared_ptr<LiveMod
                         job->state.store(LiveState::complete);
                         continue;
                     }
+                    if (job->action == LiveAction::kick_status || job->action == LiveAction::ban_status) {
+                        read_operation(connection, *job, moderation_roles, now);
+                        job->state.store(LiveState::complete);
+                        continue;
+                    }
                     if(job->action==LiveAction::kick){
                         if(!security::actor_may(security::ModerationOperation::kick,job->actor_role,moderation_roles)){
                             job->succeeded=false;job->state.store(LiveState::complete);continue;
                         }
-                        job->record_id=audit.begin_kick(job->actor_account,job->target,now);
+                        const auto duty = bans::Repository(connection).duty(job->actor_account);
+                        if (duty && !duty->allows("adc",{}, {},now)) {
+                            job->succeeded=false;job->state.store(LiveState::complete);continue;
+                        }
+                        const audit::KickDetails details{"adc", moderation->instance(), {}, job->category, job->reason, {},
+                            job->subject.empty() ? "" : std::string(bans::kind_key(job->kind)), job->subject,
+                            job->category == "hub_rules" ? "1" : "", {}};
+                        job->record_id=audit.begin_kick(job->actor_account,job->target,now,details).first.id;
                         job->state.store(LiveState::prepared);
                         continue;
                     }
@@ -90,11 +141,26 @@ std::jthread start_moderation(database::Options options, std::shared_ptr<LiveMod
                         job->record_id=service.revoke_authenticated(*actor,*record,now).id;
                     }
                     job->succeeded=true;job->state.store(LiveState::complete);
-                }catch(const bans::Error& error){
-                    if(error.kind()==bans::ErrorKind::forbidden||error.kind()==bans::ErrorKind::invalid_input||
-                        error.kind()==bans::ErrorKind::stale||error.kind()==bans::ErrorKind::not_found){
-                        job->succeeded=false;job->state.store(LiveState::complete);
-                    }else{warning("Moderation storage unavailable");job->state.store(LiveState::failed);}
+                } catch (const bans::Error& error) {
+                    switch (error.kind()) {
+                    case bans::ErrorKind::approval_required:
+                        job->refusal = "Ban requires a second approval";
+                        break;
+                    case bans::ErrorKind::capacity:
+                        job->refusal = "Active ban catalog is full";
+                        break;
+                    case bans::ErrorKind::forbidden:
+                    case bans::ErrorKind::invalid_input:
+                    case bans::ErrorKind::stale:
+                    case bans::ErrorKind::not_found:
+                        break;
+                    default:
+                        warning("Moderation storage unavailable");
+                        job->state.store(LiveState::failed);
+                        continue;
+                    }
+                    job->succeeded = false;
+                    job->state.store(LiveState::complete);
                 }catch(...){
                     warning("Moderation result not confirmed; inspect audit");
                     job->state.store(LiveState::failed);

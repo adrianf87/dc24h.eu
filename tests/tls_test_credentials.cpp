@@ -25,6 +25,7 @@ TlsCredentials TlsTestCredentials::authority(std::string_view name, std::string_
              "-subj", "/CN=" + std::string(common_name), "-addext", "basicConstraints=critical,CA:TRUE,pathlen:1",
              "-addext", "keyUsage=critical,keyCertSign,cRLSign",
              "-keyout", result.key.string(), "-out", result.cert.string()}, folder);
+    backdate_tls_fixture_certificate(result.cert, result.key);
     return result;
 }
 
@@ -69,6 +70,7 @@ TlsCredentials TlsTestCredentials::issue(std::string_view name, const TlsCredent
     } else {
         command({"x509", "-req", "-in", request.string(), "-CA", issuer.cert.string(), "-CAkey", issuer.key.string(),
                  "-CAcreateserial", "-days", "1", "-extfile", extfile.string(), "-out", result.cert.string()}, folder);
+        backdate_tls_fixture_certificate(result.cert, issuer.key);
     }
     return result;
 }

@@ -1,6 +1,6 @@
 #include "hub.hpp"
 #include "deadlines.hpp"
-#include "../../api/server/status.hpp"
+#include "dc24h/api/server.hpp"
 #include "../../network/connection_diagnostics.hpp"
 #include "../../network/endpoint.hpp"
 #include "../../network/maxmind_location.hpp"
@@ -21,12 +21,14 @@
 #include "dc24h/adcs/tls.hpp"
 #include "dc24h/hublist/registration.hpp"
 
+#include <openssl/crypto.h>
 #include <psapi.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <condition_variable>
 #include <map>
+#include <new>
 #include <utility>
 
 namespace dc24h::windows {
@@ -37,6 +39,12 @@ using Id = adc::LoginHub::Id;
 using Io = adcs::IoStatus;
 using Event = logging::ConnectionEvent;
 using Cause = users::CloseCause;
+
+struct ClearInput {
+    char* data;
+    std::size_t size;
+    ~ClearInput() { OPENSSL_cleanse(data, size); }
+};
 
 struct Socket {
     SOCKET value{INVALID_SOCKET};
@@ -134,10 +142,17 @@ struct Peer {
           frames(limits.max_frames_per_second, limits.frame_burst) {
         if (context) { tls.emplace(*context); }
     }
+    ~Peer() { OPENSSL_cleanse(input.data(), input.size()); }
+
     bool alive() const { return socket.value != INVALID_SOCKET; }
     bool fail(Cause cause, int error = 0) noexcept {
         failure = cause;
         socket_error = error;
+        return false;
+    }
+    bool drain_tls_output() {
+        if (tls->drain(wire)) { return true; }
+        tls_error = {Io::error, 0, 0, 0, adcs::IoError::internal};
         return false;
     }
     bool receive() {
@@ -177,59 +192,42 @@ std::uint64_t time_ms(FILETIME time) noexcept {
 }
 
 adc::LoginLimits with_location(adc::LoginLimits login, network::MaxMindLocation& maxmind,
-    std::shared_ptr<admin::LiveHubCommands> owner_commands) {
+    std::shared_ptr<admin::LiveHubCommands> owner_commands, const hub::Profile& profile) {
     login.locate_user = [&maxmind](const std::string& address) { return maxmind.lookup(address); };
     login.hub_commands = std::move(owner_commands);
+    login.hub_profile = profile;
     return login;
 }
 
 #ifdef DC24H_WINDOWS_DATABASE
-std::string moderation_instance() {
-    std::array<unsigned char, 16> random{};
-    if (RAND_bytes(random.data(), static_cast<int>(random.size())) != 1) {
-        throw std::runtime_error("Cannot initialize Windows live moderation");
-    }
-    constexpr char hex[] = "0123456789abcdef";
-    std::string instance;
-    instance.reserve(2 * random.size());
-    for (const auto byte : random) {
-        instance += hex[byte >> 4];
-        instance += hex[byte & 15];
-    }
-    return instance;
-}
-
-class LiveKick final {
+class LiveModerationCall final {
 public:
-    std::optional<admin::KickError> request(admin::VerifiedKickActor actor, Id target, std::string_view reason,
-        std::stop_token stop) {
-        if (reason.size() > admin::max_kick_reason_bytes) { return admin::KickError::invalid_reason; }
+    bool request(std::function<void(adc::LoginHub&)> action, std::stop_token stop) {
         std::unique_lock lock(mutex_);
-        if (job_ || stop.stop_requested()) { return {}; }
+        if (job_ || stop.stop_requested()) { return false; }
         const auto deadline = Clock::now() + 1500ms;
-        job_.emplace(Job{actor, target, std::string(reason), deadline, {}});
+        job_.emplace(Job{std::move(action), deadline, {}});
         // Clear the slot under the same lock used for execution.
         struct ClearJob { std::optional<Job>& job; ~ClearJob() { job.reset(); } } clear{job_};
         const auto done = changed_.wait_until(lock, stop, deadline, [&] { return job_->result.has_value(); });
-        return done ? job_->result : std::nullopt;
+        return done && *job_->result;
     }
 
     void apply(adc::LoginHub& hub, std::stop_token stop) {
         std::lock_guard lock(mutex_);
         const auto now = Clock::now();
         if (job_ && !job_->result && !stop.stop_requested() && now < job_->deadline) {
-            job_->result = hub.kick_verified(job_->actor, job_->target, job_->reason, now);
+            try { job_->action(hub); job_->result = true; }
+            catch (...) { job_->result = false; }
             changed_.notify_one();
         }
     }
 
 private:
     struct Job {
-        admin::VerifiedKickActor actor;
-        Id target;
-        std::string reason;
+        std::function<void(adc::LoginHub&)> action;
         Clock::time_point deadline;
-        std::optional<admin::KickError> result;
+        std::optional<bool> result;
     };
     std::mutex mutex_;
     std::condition_variable_any changed_;
@@ -246,10 +244,11 @@ class Reactor {
     std::vector<Listener> listeners;
     std::size_t next_listener{};
     Clock::time_point accept_cooldown{};
+    users::CapacityAdmission admission_capacity;
     network::MaxMindLocation maxmind;
     std::shared_ptr<admin::LiveHubCommands> owner_commands;
-    adc::LoginHub hub;
     std::shared_ptr<const hub::Profile> active_profile;
+    adc::LoginHub hub;
     std::shared_ptr<const hublist::Settings> active_hublist;
     std::shared_ptr<const network::LiveSettings> active_preferences;
     std::chrono::seconds idle_timeout;
@@ -259,7 +258,7 @@ class Reactor {
     users::SessionIds session_ids;
     Totals counts;
     bans::RefreshStatistics ban_refresh;
-    bool database_reachable{true};
+    std::optional<api::DatabaseObservation> database_observation;
     bool draining{};
     bool accept_rate_paused{};
     std::optional<Clock::time_point> shutdown_started;
@@ -271,8 +270,8 @@ public:
     Reactor(const Settings& s, logging::Logger& sink, std::stop_token stop)
         : settings(s), limits(s.limits), logger(sink), maxmind(s.maxmind_directory),
           owner_commands(s.database.enabled && s.login.authentication ? std::make_shared<admin::LiveHubCommands>() : nullptr),
-          hub(with_location(s.login, maxmind, owner_commands), &sink),
           active_profile(s.editable_profile ? s.editable_profile->get() : std::make_shared<const hub::Profile>(s.login.hub_profile)),
+          hub(with_location(s.login, maxmind, owner_commands, *active_profile), &sink),
           active_hublist(s.editable_hublist ? s.editable_hublist->get() : s.login.hublist),
           idle_timeout(s.idle_timeout),
           limiter(limits, std::min(s.login.connections, hub.sessions().capacity())),
@@ -314,6 +313,7 @@ public:
 #endif
         stage4::maxmind::Databases geoip(settings.maxmind_directory);
         Status status;
+        status.profile = settings.editable_profile;
         if (!settings.gateway_token.empty()) {
             status.maxmind_status = [&] { return geoip.metadata_status().dump(); };
         }
@@ -346,12 +346,13 @@ public:
                 });
         }
 #ifdef DC24H_WINDOWS_DATABASE
-        LiveKick live_kick;
+        LiveModerationCall live_kick;
         std::jthread live_api;
         if (!settings.live_token.empty()) {
-            status.moderation_instance = moderation_instance();
+            status.moderation_instance = settings.login.moderation
+                ? settings.login.moderation->instance() : admin::make_moderation_instance();
             live_api = start_stage4_live_api(settings.live_token, live_principals(),
-                live_handler(registrar.get(), live_kick, status.moderation_instance, stop));
+                live_handler(registrar.get(), live_kick, status, stop));
         }
         OwnerCommandUpdates owner_updates;
         auto owner_worker = start_owner_commands(settings, owner_commands, read_settings, owner_updates, logger, stop);
@@ -369,6 +370,9 @@ public:
             const auto iteration_started = Clock::now();
 #ifdef DC24H_WINDOWS_DATABASE
             if (hub.poll_hub_commands()) { break; }
+#endif
+            update_live_settings();
+#ifdef DC24H_WINDOWS_DATABASE
             apply_policy_updates(changes);
             hub.poll_moderation();
             live_kick.apply(hub, stop);
@@ -378,11 +382,11 @@ public:
                 active_preferences = std::move(preferences);
             }
 #endif
-            update_live_settings();
             hub.poll_command_bot();
             const auto tls = std::atomic_load(&context);
             if (accept_cooldown != Clock::time_point{} && Clock::now() >= accept_cooldown) {
                 accept_cooldown = {};
+                admission_capacity.paused.reset();
                 logger.event_json(logging::JsonCategory::hub, "listeners_resumed");
             }
             int remaining_accepts = 64;
@@ -451,7 +455,7 @@ private:
     void apply_policy_updates(PolicyUpdates& changes) {
         const auto snapshot = changes.apply(hub);
         ban_refresh = snapshot.bans;
-        database_reachable = snapshot.database_reachable;
+        database_observation = snapshot.database_observation;
     }
 #endif
 
@@ -468,6 +472,7 @@ private:
 
     void pause_accepting(std::string_view reason, int error) {
         accept_cooldown = Clock::now() + 1s;
+        admission_capacity.pause(error == WSAEMFILE ? users::AdmissionPause::descriptors : users::AdmissionPause::resources);
         logger.event_json(logging::JsonCategory::hub, "listeners_paused", {
             {"reason", reason}, {"socket_error", static_cast<unsigned>(error)}, {"accept_pauses", ++counts.accept_pauses},
         });
@@ -526,8 +531,16 @@ private:
                 reject("invalid_peer_address", WSAGetLastError());
                 return;
             }
-            if (peers.size() >= connection_limit) { reject("connection_limit"); return; }
-            if (hub.ip_banned(ip)) { ++counts.security_rejected; reject("ip_banned"); return; }
+            if (peers.size() >= connection_limit) {
+                const bool connections_full = connection_limit == settings.login.connections;
+                using Gate = users::CapacityDenialTracker::Gate;
+                hub.note_capacity_denial(connections_full ? Gate::connection : Gate::session, now);
+                reject(connections_full ? "connection_limit" : "session_limit");
+                return;
+            }
+            const auto banned = hub.admission_ip_banned(ip, tls != nullptr);
+            hub.observe_ip_admission(ip, banned);
+            if (banned) { ++counts.security_rejected; reject("ip_banned"); return; }
             if (tls && !starts.available(now)) {
                 ++counts.transport.tls_rate_rejected;
                 ++counts.security_rejected;
@@ -535,14 +548,21 @@ private:
                 return;
             }
             const std::string peer_ip(ip);
-            const auto admission = limiter.admit(peer_ip, now, tls != nullptr, prefix);
+            const auto [admission, shared_limit] = limiter.admit_with_details(peer_ip, now, tls != nullptr, prefix);
             if (admission != Admission::accepted) {
+                using Gate = users::CapacityDenialTracker::Gate;
                 ++counts.security_rejected;
+                if (shared_limit) {
+                    hub.note_capacity_denial(admission == Admission::tls_handshake_limit ? Gate::tls_handshake : Gate::pending_login,
+                                             now);
+                }
                 if (admission == Admission::history_full) {
                     ++counts.transport.history_rejected;
                     reject("admission_history_full");
+                } else if (admission == Admission::tls_handshake_limit) {
+                    reject("tls_handshake_limit");
                 } else {
-                    reject(admission == Admission::tls_handshake_limit ? "tls_handshake_limit" : "admission_quota");
+                    reject("admission_quota");
                 }
                 return;
             }
@@ -821,6 +841,7 @@ private:
                 peer.diagnostic_event = Event::adc_parser_allocation;
                 return peer.fail(Cause::internal_error);
             }
+            const adc::PrivateParameterGuard private_parameters(result ? std::get_if<adc::Message>(&*result) : nullptr);
             const auto decoded_at = Clock::now();
             if (!check_deadline(id, peer, decoded_at)) { return false; }
             if (hub.closing(id)) { break; }
@@ -860,7 +881,9 @@ private:
     }
 
     bool input(Id id, Peer& peer, bool terminal = false) {
-        std::string_view bytes(peer.input.data(), std::exchange(peer.received, 0));
+        const auto size = std::exchange(peer.received, 0);
+        const ClearInput clear_read{peer.input.data(), size};
+        const std::string_view bytes(peer.input.data(), size);
         if (!peer.tls) { return decode(id, peer, bytes, peer.received_at); }
         if (std::exchange(peer.eof_pending, false)) { peer.tls->end_input(); }
         if (!bytes.empty() && !peer.tls->feed(bytes)) {
@@ -898,6 +921,7 @@ private:
                 if (terminal) { return false; }
                 return peer.fail(Cause::tls_read_error, result.system_error);
             }
+            const ClearInput clear_plaintext{clear.data(), result.bytes};
             if (terminal) {
                 // Drain TLS control messages through the peer's close alert.
                 // ADC dispatch has already stopped for this session.
@@ -908,7 +932,7 @@ private:
         return true;
     }
 
-    bool advance(Id id, Peer& peer) {
+    bool advance(Id id, Peer& peer) try {
         if (peer.writing) { return true; }
         if (!peer.wire.empty()) { return peer.send(); } // Partial completion.
         if (peer.notify_sent_at) {
@@ -921,7 +945,7 @@ private:
         }
         if ((peer.received || peer.eof_pending) && !hub.closing(id)) {
             if (!input(id, peer) || !check_deadline(id, peer, Clock::now())) { return false; }
-            if (peer.tls) { peer.wire = peer.tls->drain(); }
+            if (peer.tls && !peer.drain_tls_output()) { return peer.fail(Cause::write_error); }
         }
         if (peer.wire.empty() && !peer.handshake) {
             const auto frame = hub.output_for_write(id);
@@ -934,8 +958,7 @@ private:
                         peer.tls_error = result;
                         return peer.fail(Cause::write_error, result.system_error);
                     }
-                    peer.wire = peer.tls->drain();
-                    if (peer.wire.empty()) { return peer.fail(Cause::write_error); }
+                    if (!peer.drain_tls_output() || peer.wire.empty()) { return peer.fail(Cause::write_error); }
                 } else { peer.wire.assign(frame); }
             }
         }
@@ -947,8 +970,7 @@ private:
                 return false;
             }
             peer.notify_received = peer.notify_received || result.status == Io::closed;
-            peer.wire = peer.tls->drain();
-            if (peer.wire.empty()) { return false; }
+            if (!peer.drain_tls_output() || peer.wire.empty()) { return false; }
             peer.notify_queued = true;
         }
         if (!peer.wire.empty()) {
@@ -959,6 +981,9 @@ private:
         }
         if (peer.eof) { return peer.writing; }
         return hub.closing(id) || peer.reading || peer.receive();
+    } catch (const std::bad_alloc&) {
+        // Copying ADC output or draining TLS records can allocate.
+        return peer.fail(Cause::internal_error);
     }
 
     void sample_process(api::Snapshot& snapshot, Clock::time_point now) {
@@ -993,7 +1018,7 @@ private:
         return {authority, private_pipe::lookup_service_sid(L"NT SERVICE\\dc24h-stage4")};
     }
 
-    api::AccountHandler live_handler(const hublist::Registrar* registrar, LiveKick& kick, const std::string& instance,
+    api::AccountHandler live_handler(const hublist::Registrar* registrar, LiveModerationCall& kick, Status& status,
         std::stop_token stop) {
         auto options = settings.database;
         options.shutdown = stop;
@@ -1001,9 +1026,11 @@ private:
         auto hublist = settings.editable_hublist ? api::hublist_handler(settings.editable_hublist, options, [registrar] {
             return registrar ? registrar->status() : nullptr;
         }) : api::AccountHandler{};
-        auto moderation = api::stage4_kick_handler(options, instance,
-            [&kick, stop](admin::VerifiedKickActor actor, std::uint64_t target, std::string_view reason) {
-                return kick.request(actor, target, reason, stop);
+        auto moderation = api::stage4_kick_handler(options, status.moderation_instance,
+            [&kick, stop](auto action) { return kick.request(std::move(action), stop); },
+            [&status] {
+                std::lock_guard lock(status.mutex);
+                return status.ban_degraded;
             });
         return [profile = std::move(profile), hublist = std::move(hublist), moderation = std::move(moderation)]
             (const api::Request& request) {
@@ -1039,9 +1066,12 @@ private:
 
     void publish(Status& status) {
         const auto now = Clock::now();
+        const auto observed = std::chrono::system_clock::now();
         const auto users = hub.sessions().statistics();
         const auto& profile = *active_profile;
         api::Snapshot view;
+        view.observed_unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(observed.time_since_epoch()).count();
+        view.observed_at = now;
         view.core_running = true;
         view.uptime_seconds = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(now - started).count());
         view.active_connections = counts.accepted - counts.closed;
@@ -1090,7 +1120,7 @@ private:
         view.transport_security.tracked_ipv6_48 = limiter.tracked_ipv6_48();
         view.database_enabled = settings.database.enabled;
         view.ban_refresh = ban_refresh;
-        if (settings.database.enabled) { view.database_reachable = database_reachable; }
+        view.database_observation = database_observation;
         view.configuration = settings.configuration;
         view.hub_name = profile.name;
         view.hub_name_editable = !settings.live_token.empty() && settings.editable_profile && settings.editable_profile->editable();
@@ -1101,11 +1131,17 @@ private:
         view.bot_description = profile.bot_description;
         view.share_limits = profile.share_limits;
         view.user_capacity = profile.user_capacity;
+        view.user_limit_revision = profile.user_limit_revision;
+        view.user_capacity_status = hub.capacity_status(now, limiter, !settings.adcs_listeners.empty());
+        view.user_capacity_status->admission = admission_capacity;
+        if (now >= accept_cooldown) {
+            view.user_capacity_status->admission.paused = accept_rate_paused
+                ? std::optional{users::AdmissionPause::rate} : std::nullopt;
+        }
         view.hub_send_user_info = profile.send_user_info();
         sample_process(view, now);
 
-        auto json = api::server_detail::status_json(view);
-        if (json.ends_with('\n')) { json.pop_back(); }
+        auto snapshot = std::make_shared<const api::Snapshot>(std::move(view));
         const auto revision = hub.sessions().presence_revision();
         std::optional<users::PresenceDirectory> directory;
         if (revision != published_presence) { hub.sessions().export_presence(directory.emplace()); }
@@ -1114,10 +1150,11 @@ private:
             status.users = std::move(*directory);
             published_presence = revision;
         }
-        status.json = std::move(json);
+        status.snapshot = std::move(snapshot);
         status.hublist_statistics = hub.hublist_statistics(now);
         status.sampled_hublist = active_hublist;
-        status.ready = view.listeners_ready;
+        status.ready = status.snapshot->listeners_ready;
+        status.ban_degraded = status.snapshot->ban_refresh.degraded;
     }
 };
 } // namespace

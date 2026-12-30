@@ -1,5 +1,7 @@
 # CID/PID — alpha-0.2.7
 
+Build 96 clears `PD` values and password proofs after dispatch or rejection in the C++ TCP/TLS reactors. The decoder clears its partial-frame storage before releasing it, including when a fragmented frame grows. Standalone callers own the input they pass into the verifier and the parsed messages they retain.
+
 **Increment delivered in alpha-0.3.12:** [Limits](LIMITS.md) adds configurable session/user ceilings shared by ADC/ADCS, bounded by the connection cap. SessionManager checks capacity transactionally; LoginHub rejects a full user registry before welcome/list preparation with ISTA 211 and own IQUI. Closing reservations count until cleanup. Earlier descriptions retain their historical scope.
 
 **Increment delivered in alpha-0.3.5:** [User Core](USER_CORE.md) adds checked UTF-8/NFC Nickname values, shared ADC/User text validation, immutable rename candidates and explicit projection from validated ClientInfo/VerifiedIdentity. Users now links the neutral dc24h_text library using the existing utf8proc package. Manager ownership/uniqueness remains unchanged. Earlier descriptions retain their historical scope.
@@ -57,4 +59,4 @@ No HTTP schema/route, SQL migration, TLS policy, INI option or operator catalog 
 
 `adc.identity.failure` uses GNU-compatible `--wrap` in a dedicated executable to inject algorithm availability, context open, finalization and digest read failures. It checks that failures clear the output, close any opened context, preserve the pending SID and prevent an INF commit. It also checks that the session can retry successfully. `adc.identity.failure.initialization` uses a fresh process to simulate failure before the first Libgcrypt version check is cached.
 
-`adc.identity.ncdc` uses real ncdc with disposable loopback TCP and Python-owned TLS. The C++ driver completes module SUP/SID steps, first rejects a one-bit altered canonical CID without changing IDENTIFY state, then accepts the actual client's pair, checks the typed result and exports no PD. It deliberately remains in unapproved IDENTIFY and releases its SID on disconnect. Actual C++ TCP/OpenSSL transport tests and existing INF/SID/SUP fixtures remain separate. See [TESTING.md](TESTING.md).
+`adc.identity.ncdc` uses real ncdc over loopback TCP and OpenSSL TLS in a C++ fixture. The driver completes the SUP/SID steps, rejects a synthetic mismatched CID, then verifies the client's valid pair in IDENTIFY and checks that public INF omits PD. See [TESTING.md](TESTING.md).

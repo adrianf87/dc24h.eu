@@ -1,8 +1,16 @@
 #include "reactor.hpp"
 #include "../connection_diagnostics.hpp"
 
+#include <openssl/crypto.h>
+
 namespace dc24h::network {
 using namespace tcp_detail;
+
+tcp_detail::Connection::~Connection() { clear_input(input.size()); }
+
+void tcp_detail::Connection::clear_input(std::size_t bytes) noexcept {
+    OPENSSL_cleanse(input.data(), bytes);
+}
 
 void TcpServer::Reactor::disconnect(Iterator iterator, Cause cause, std::optional<Event> diagnostic) {
     const auto id = iterator->first;

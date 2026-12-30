@@ -20,6 +20,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 namespace dc24h::adcs {
 namespace {
@@ -139,7 +140,7 @@ void require_trust(SSL_CTX* context, std::string_view hostname) {
     }
 }
 
-void load_pem(const std::string& name, std::stop_token shutdown, const char* error, [[maybe_unused]] bool private_key, auto load) {
+void load_pem(const std::string& name, std::stop_token shutdown, const char* error, bool private_key, auto load) {
     check_running(shutdown);
 #ifdef _WIN32
     auto pem = windows::read_file(name, 1024 * 1024, private_key);
@@ -152,7 +153,8 @@ void load_pem(const std::string& name, std::stop_token shutdown, const char* err
     struct stat status{};
     constexpr off_t max_pem_bytes = 1024 * 1024;
     if (::fstat(fd, &status) != 0 || !S_ISREG(status.st_mode) || status.st_size <= 0 ||
-        status.st_size > max_pem_bytes) {
+        status.st_size > max_pem_bytes ||
+        (private_key && (status.st_mode & (S_IWGRP | S_IRWXO)) != 0)) {
         throw std::runtime_error(error);
     }
     std::string pem(static_cast<std::size_t>(status.st_size), '\0');
@@ -169,6 +171,11 @@ void load_pem(const std::string& name, std::stop_token shutdown, const char* err
         if (count < 0 && errno == EINTR) { continue; }
         if (count <= 0) { throw std::runtime_error(error); }
         offset += static_cast<std::size_t>(count);
+    }
+    struct stat after{};
+    if (::fstat(fd, &after) != 0 || after.st_mode != status.st_mode || after.st_size != status.st_size ||
+        after.st_mtim.tv_sec != status.st_mtim.tv_sec || after.st_mtim.tv_nsec != status.st_mtim.tv_nsec) {
+        throw std::runtime_error(error);
     }
 #endif
     check_running(shutdown);
@@ -290,15 +297,16 @@ void Connection::end_input() noexcept {
     BIO_set_mem_eof_return(SSL_get_rbio(ssl_), 0);
 }
 
-std::string Connection::drain() {
+bool Connection::drain(std::string& encrypted) {
     auto* output = SSL_get_wbio(ssl_);
     const auto size = BIO_ctrl_pending(output);
-    if (size > 2 * 1024 * 1024) { throw std::runtime_error("TLS output limit exceeded"); }
+    if (size > 2 * 1024 * 1024) { return false; }
     std::string result(size, 0);
     if (size && BIO_read(output, result.data(), static_cast<int>(size)) != static_cast<int>(size)) {
-        throw std::runtime_error("Cannot read TLS output");
+        return false;
     }
-    return result;
+    encrypted = std::move(result);
+    return true;
 }
 #else
 Connection::Connection(const Context& context, int fd) {

@@ -2,9 +2,9 @@ name: Check status
 
 on:
   pull_request:
-    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94']
+    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94', '0.9.20-rc.2\+build.95', '0.9.20-rc.2\+build.96']
   push:
-    branches: [main, feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49', '0.9.20-rc.2\+build.50', '0.9.20-rc.2\+build.51', '0.9.20-rc.2\+build.52', '0.9.20-rc.2\+build.53', '0.9.20-rc.2\+build.54', '0.9.20-rc.2\+build.55', '0.9.20-rc.2\+build.56', '0.9.20-rc.2\+build.57', '0.9.20-rc.2\+build.58', '0.9.20-rc.2\+build.88', '0.9.20-rc.2\+build.89', '0.9.20-rc.2\+build.90', '0.9.20-rc.2\+build.91', '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94']
+    branches: [main, feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49', '0.9.20-rc.2\+build.50', '0.9.20-rc.2\+build.51', '0.9.20-rc.2\+build.52', '0.9.20-rc.2\+build.53', '0.9.20-rc.2\+build.54', '0.9.20-rc.2\+build.55', '0.9.20-rc.2\+build.56', '0.9.20-rc.2\+build.57', '0.9.20-rc.2\+build.58', '0.9.20-rc.2\+build.88', '0.9.20-rc.2\+build.89', '0.9.20-rc.2\+build.90', '0.9.20-rc.2\+build.91', '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94', '0.9.20-rc.2\+build.95', '0.9.20-rc.2\+build.96']
   workflow_dispatch:
 
 permissions:
@@ -68,8 +68,10 @@ jobs:
         run: |
           cmake -S . -B "$RUNNER_TEMP/dc24h-no-database" -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON -DDC24H_ENABLE_DATABASE=OFF -DCMAKE_IGNORE_PATH=/usr/include/mariadb
-          cmake --build "$RUNNER_TEMP/dc24h-no-database" --parallel "$(nproc)" --target dc24h database_disabled_tests
-          ctest --test-dir "$RUNNER_TEMP/dc24h-no-database" --parallel "$(nproc)" --output-on-failure -R '^database\.disabled$'
+          cmake --build "$RUNNER_TEMP/dc24h-no-database" --parallel "$(nproc)" \
+            --target dc24h database_disabled_tests dependency_audit_tests shutdown_process_tests
+          ctest --test-dir "$RUNNER_TEMP/dc24h-no-database" --parallel "$(nproc)" --output-on-failure --no-tests=error \
+            -R '^(database\.disabled|dependencies\.audit|core\.shutdown\.process)$'
       - name: Qualify TLS renewal with a disposable CA and systemd
         run: |
           sudo -n systemctl disable --now certbot.timer

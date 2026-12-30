@@ -1,5 +1,9 @@
 # WebAdmin Users
 
+## RC.2 Build 96
+
+WebAdmin checks the directory age as soon as the tab resumes. A directory at least 15 seconds old expires along with its command previews, including when the browser paused the expiry timer.
+
 ## RC.2 Build 87
 
 The local Users page refreshes its directory after each status check. While the directory is loading, the page hides the previous rows and their command previews. A directory older than 15 seconds is replaced by a message asking for a refresh. The hub returns HTTP 503 for Users reads during shutdown. [Build 87 upgrade files](SERVER_UPGRADE.md#build-87-upgrade-metadata-and-path)

@@ -444,7 +444,9 @@ Json Config::api(std::string_view path, const Form& form, int status) const {
                   std::to_string(body.size()) + "\r\n\r\n" + body);
     }
     const auto reply = peer.read_all();
-    starts(reply, "HTTP/1.1 " + std::to_string(status) + " ");
+    require(reply.starts_with("HTTP/1.1 " + std::to_string(status) + " "),
+        "Expected HTTP " + std::to_string(status) + " for " + std::string(path) + ", got " +
+            reply.substr(0, reply.find("\r\n")));
     const auto body = reply.find("\r\n\r\n");
     require(body != reply.npos, "Incomplete fixture HTTP response");
     return Json::parse(reply.substr(body + 4), nullptr, false);
@@ -942,9 +944,10 @@ fs::path set_hublist(const Config& config) {
 }
 
 void user_limits(const Suite& suite) {
-    const Config config(suite.options, suite.database.config(), suite.key, true,
+    Config config(suite.options, suite.database.config(), suite.key, true,
                         "[users]\nmax_users=3\nmax_users_0=1\nmax_users_6=1\n");
     set_profile(config, "Limits Hub");
+    config.enable_api();
     Hub hub(suite.options, config);
     Peer guest(hub, config, false);
     guest.login("LimitGuest", 81);
@@ -1000,21 +1003,36 @@ void user_limits(const Suite& suite) {
     includes(newcomer.command("!hubinfo"), R"(Users:\s4\s/\s2)");
     Peer blocked(hub, config, false);
     refused(blocked, blocked.identify("GlobalLimit", 83), global_limit);
+    expect_equal(replacement.command("!webadmin set users.max_users default"), R"(Saved\susers.max_users)");
+    expect_equal(replacement.command("!webadmin get users.max_users"), "users.max_users=3");
+    expect_equal(replacement.command("!webadmin set users.max_users_0  default"), R"(Saved\susers.max_users_0)");
+    expect_equal(replacement.command("!webadmin get users.max_users_0"), "users.max_users_0=1");
+    const auto denials = config.api().at("user_capacity").at("denials");
+    expect_equal(denials.at("global").at("total"), "2");
+    expect_equal(denials.at("roles").at("guest").at("total"), "2");
+    expect_equal(denials.at("roles").at("owner").at("total"), "1");
+    expect_equal(denials.at("roles").at("administrator").at("total"), "0");
+    expect_equal(denials.at("role_changes").at("total"), "0");
     hub.stop();
 }
 
 void pinger(const Suite& suite) {
-    const Config config(suite.options, suite.database.config(), suite.key, true,
-                        "[hub]\nname=Pinger Hub\n[users]\nmax_users=1\nmin_share=1024\n"
-                        "[hublist.identity]\naddress=adcs://hub.example.test:1512\nowner=Test Owner\n");
+    Config config(suite.options, suite.database.config(), suite.key, true,
+                        "[hub]\nname=Pinger Hub\n[users]\nmax_sessions=2\nmax_users=1\nmin_share=1024\n"
+                        "[hublist.identity]\naddress=adcs://hub.example.test:1512\nowner=Test Owner\n", 8);
+    config.enable_api();
     Hub hub(suite.options, config, true);
     Peer member(hub, config);
     member.login("ListedGuest", 81, welcome, 1024);
     Peer ordinary(hub, config);
     includes(ordinary.identify("OwnerADC", 16), "ISTA 211 ");
+    ordinary.close();
+    const auto sessions_in_use = [&] { return config.api().at("user_capacity").at("sessions").at("reserved"); };
+    hub.wait_for([&] { return sessions_in_use() == 1; });
     Peer refused(hub, config);
     refused.answer(refused.challenge("PingerADC", 19), "Wrong fixture password!");
     refused.refused();
+    hub.wait_for([&] { return sessions_in_use() == 1; });
     Peer pinger_peer(hub, config);
     pinger_peer.answer(pinger_peer.challenge("PingerADC", 19));
     const auto info = pinger_peer.line();
@@ -1026,6 +1044,17 @@ void pinger(const Suite& suite) {
     }
     pinger_peer.terminal();
     includes(member.command("!hubinfo"), R"(Users:\s1\s/\s1)");
+    hub.wait_for([&] { return sessions_in_use() == 1; });
+    Peer occupied(hub, config, false);
+    occupied.handshake();
+    hub.wait_for([&] { return sessions_in_use() == 2; });
+    const auto blocked_pinger = Socket::tcp(hub.port(true), nullptr);
+    expect_equal(blocked_pinger.read_all(), "");
+    hub.wait_for([&] { return config.api().at("user_capacity").at("denials").at("sessions").at("total") == "1"; });
+    const auto denials = config.api().at("user_capacity").at("denials");
+    expect_equal(denials.at("global").at("total"), "1");
+    require(std::ranges::all_of(denials.at("roles"), [](const auto& role) { return role.at("total") == "0"; }),
+        "Pinger or a password refusal was counted as a role denial");
     hub.stop();
 }
 
@@ -1653,6 +1682,112 @@ void live_mute(const Suite& suite) {
     }
 }
 
+void stage4_kick_after_stale_instance(const Suite& suite) {
+    Config config(suite.options, suite.database.config(), suite.key, false);
+    config.enable_api();
+    Hub hub(suite.options, config);
+    Peer target(hub, config);
+    target.login("Stage4KickTarget", 104);
+    Json directory;
+    hub.wait_for([&] {
+        directory = config.api("/api/v1/users");
+        return directory.at("users").size() == 1;
+    });
+    const auto instance = directory.at("moderation_instance").get<std::string>();
+    auto stale = instance;
+    stale.at(0) = stale.at(0) == '0' ? '1' : '0';
+    constexpr std::string_view path = "/api/v1/stage4/kick";
+    Form kick{{"session_digest", std::string(64, 'a')}, {"instance", stale}, {"confirm", "KICK"},
+        {"target_session", directory.at("users").at(0).at("session").get<std::string>()}, {"reason", "Stage IV test"}};
+    expect_equal(config.api(path, kick, 409).at("error"), "stale_session");
+    kick["instance"] = instance;
+    expect_equal(config.api(path, kick), (Json{{"kicked", true}}));
+    expect_equal(target.line(), R"(ISTA 230 Stage\sIV\stest)");
+    expect_equal(target.line(), "IQUI " + target.sid + R"( TL0 MSStage\sIV\stest)");
+    target.terminal();
+    hub.stop();
+}
+
+void stage4_delayed_kick(const Suite& suite) {
+    Config config(suite.options, suite.database.config(), suite.key, false);
+    config.enable_api();
+    Hub hub(suite.options, config);
+    Peer target(hub, config);
+    target.login("DelayedKickTarget", 103);
+    Json directory;
+    hub.wait_for([&] {
+        directory = config.api("/api/v1/users");
+        return directory.at("users").size() == 1;
+    });
+
+    constexpr std::string_view path = "/api/v1/stage4/kick";
+    const std::string session(64, 'a');
+    const std::string requested = "5b78013a-5ec0-4860-822d-dd4765b4ac40";
+    const std::string rejected = "d48ed22a-4db4-4f4a-820d-bf1a41774f01";
+    const std::string retried = "0ea4667c-3a4d-441d-b6a1-376b43896f65";
+    const std::string executed = "9ecd05dd-42f3-4791-af57-497712bb67ad";
+    Form draft{{"operation", "kicks.delay"}, {"session_digest", session},
+        {"instance", directory.at("moderation_instance").get<std::string>()},
+        {"target_session", directory.at("users").at(0).at("session").get<std::string>()},
+        {"operation_id", requested}, {"reason", "Scheduled test"}, {"confirm", "KICK"},
+        {"category", "other"}, {"staff_note", ""}};
+    suite.database.sql("USE dc24h; CREATE TRIGGER slow_delayed_kick_audit BEFORE INSERT ON dc24h_live_kick_details "
+        "FOR EACH ROW DO SLEEP(IF(NEW.operation_id='" + requested + "',1.2,0));");
+    const auto scheduled = config.api(path, draft);
+    suite.database.sql("DROP TRIGGER dc24h.slow_delayed_kick_audit;");
+    const auto audit_started_at = std::stoll(suite.database.sql(
+        "SELECT a.occurred_at FROM dc24h.dc24h_live_kick_audit a JOIN dc24h.dc24h_live_kick_details d ON d.kick_id=a.id "
+        "WHERE d.operation_id='" + requested + "'"));
+    require(scheduled.at("due_at").get<std::int64_t>() >= audit_started_at + 21,
+        "The delayed kick deadline did not account for time spent saving the audit");
+    expect_equal(config.api(path, draft), scheduled);
+
+    draft["operation_id"] = rejected;
+    expect_equal(config.api(path, draft, 429).at("error"), "rate_limited");
+    expect_equal(config.api(path, draft, 429).at("error"), "rate_limited");
+
+    const Form cancel{{"operation", "kicks.cancel"}, {"session_digest", session},
+        {"id", scheduled.at("id").get<std::string>()}};
+    expect_equal(config.api(path, cancel).at("changed"), true);
+    expect_equal(config.api(path, cancel).at("changed"), true);
+    draft["operation_id"] = requested;
+    expect_equal(config.api(path, draft, 409).at("error"), "stale");
+    expect_equal(suite.database.sql("SELECT result FROM dc24h.dc24h_live_kick_details WHERE operation_id='" +
+        requested + "'"), "canceled");
+    expect_equal(config.api("/api/v1/users").at("users").at(0).at("session"),
+        directory.at("users").at(0).at("session"));
+
+    draft["operation_id"] = retried;
+    const auto pending = config.api(path, draft);
+    auto retry_cancel = cancel;
+    retry_cancel["id"] = pending.at("id").get<std::string>();
+    suite.database.sql("CREATE TRIGGER dc24h.delayed_kick_cancel_failure BEFORE UPDATE ON dc24h.dc24h_live_kick_details "
+        "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Fixture settlement unavailable';");
+    expect_equal(config.api(path, retry_cancel, 503).at("error"), "outcome_unknown");
+    expect_equal(config.api(path, draft, 503).at("error"), "outcome_unknown");
+    suite.database.sql("DROP TRIGGER dc24h.delayed_kick_cancel_failure;");
+    hub.wait_for([&] {
+        return suite.database.sql("SELECT result FROM dc24h.dc24h_live_kick_details WHERE kick_id=" +
+            retry_cancel.at("id")) == "canceled";
+    });
+    expect_equal(config.api(path, retry_cancel).at("changed"), true);
+
+    draft["operation_id"] = executed;
+    const auto submitted_at = std::chrono::steady_clock::now();
+    const auto execution = config.api(path, draft);
+    target.timeout(26s);
+    expect_equal(target.line(), R"(ISTA 230 Scheduled\stest)");
+    require(std::chrono::steady_clock::now() >= submitted_at + 20s, "A delayed kick closed the target early");
+    expect_equal(target.line(), "IQUI " + target.sid + R"( TL0 MSScheduled\stest)");
+    target.terminal();
+    hub.wait_for([&] {
+        return suite.database.sql("SELECT result FROM dc24h.dc24h_live_kick_details WHERE kick_id=" +
+            execution.at("id").get<std::string>()) == "closing";
+    });
+    expect_equal(config.api(path, draft, 409).at("error"), "already_closing");
+    hub.stop();
+}
+
 void live_kick(const Suite& suite) {
     for (const bool secure : {false, true}) {
         Config config(suite.options, suite.database.config(), suite.key, false);
@@ -1678,9 +1813,15 @@ void live_kick(const Suite& suite) {
         expect_equal(target.line(), "IQUI " + target.sid + " ID" + actor.sid + " TL0 MSPrivateKickReason");
         target.terminal();
         expect_equal(witness.line(), "IQUI " + target.sid);
-        expect_equal((std::set{actor.line(), actor.line(), actor.line()}),
-                     (std::set<std::string>{R"(ISTA 000 Kick\squeued;\sawaiting\saudit FCBMSG)",
-                                            R"(ISTA 000 User\skicked;\saudit\ssaved FCBMSG)", "IQUI " + target.sid}));
+        const std::set messages{actor.line(), actor.line(), actor.line()};
+        require(messages.size() == 3 && messages.contains(R"(ISTA 000 Kick\squeued;\sawaiting\saudit FCBMSG)") &&
+                messages.contains("IQUI " + target.sid), "Missing kick confirmation or roster update");
+        constexpr std::string_view receipt_prefix = R"(ISTA 000 User\skicked;\saudit\ssaved;\sID\s)";
+        const auto receipt = std::ranges::find_if(messages, [=](const auto& line) { return line.starts_with(receipt_prefix); });
+        require(receipt != messages.end(), "Missing durable kick receipt");
+        const auto kick_id = split(receipt->substr(receipt_prefix.size()), " ").front();
+        require(!kick_id.empty() && kick_id.find_first_not_of("0123456789") == kick_id.npos);
+        starts(actor.command("!modstatus kick " + kick_id), "Kick\\s" + kick_id + R"(\s|\sclosing\sstarted)");
         const auto status = config.api();
         expect_equal(status.at("kick").at("succeeded"), "1");
         expect_equal(status.at("kick").at("refused"), "1");
@@ -1730,9 +1871,74 @@ void live_ban(const Suite& suite) {
     }
 }
 
+void live_kick_duty(const Suite& suite) {
+    constexpr auto moderator = "(SELECT account_id FROM dc24h_account_identities WHERE nickname='ModeratorADC')";
+    suite.database.sql("USE dc24h; INSERT INTO dc24h_moderation_duties"
+        "(account_id,starts_at,ends_at,max_seconds,channels,scope) VALUES (" + std::string(moderator) +
+        ",UNIX_TIMESTAMP()-10,UNIX_TIMESTAMP()+3600,0,'webadmin','kick');");
+    for (const bool allowed : {false, true}) {
+        if (allowed) {
+            suite.database.sql("USE dc24h; UPDATE dc24h_moderation_duties SET channels='adc' WHERE account_id=" +
+                std::string(moderator) + ";");
+        }
+        const Config config(suite.options, suite.database.config(), suite.key, false);
+        Hub hub(suite.options, config);
+        Peer target(hub, config);
+        target.login("DutyTarget", 174);
+        Peer actor(hub, config);
+        actor.authenticate("ModeratorADC", 12);
+        joined(target, actor);
+        actor.chat("+warn DutyTarget DutyWarning");
+        if (allowed) {
+            expect_equal(actor.bot_reply(), R"(Private\swarning\squeued)");
+            expect_equal(target.bot_reply(), "DutyWarning");
+        } else {
+            constexpr auto refusal = R"(Moderation\sduty\sdoes\snot\spermit\sthis\saction)";
+            expect_equal(actor.bot_reply(), refusal);
+            expect_equal(actor.command("!kickwatch DutyTarget DutyWarning"), refusal);
+            expect_equal(actor.command("!kicklater DutyTarget DutyWarning"), refusal);
+            target.silence(200ms);
+        }
+        hub.stop();
+    }
+    suite.database.sql("USE dc24h; DELETE FROM dc24h_moderation_duties WHERE account_id=" + std::string(moderator));
+}
+
+void live_ban_refusals(const Suite& suite) {
+    const Config config(suite.options, suite.database.config(), suite.key, false);
+    Hub hub(suite.options, config);
+    Peer actor(hub, config);
+    actor.authenticate("OperatorADC", 15);
+
+    suite.database.sql("INSERT INTO dc24h.dc24h_moderation_settings(id,require_approval) VALUES (1,1) "
+        "ON DUPLICATE KEY UPDATE require_approval=1");
+    actor.chat("+ban ip:198.51.100.91 ApprovalTest");
+    starts(actor.line(), R"(ISTA 000 Moderation\squeued)");
+    starts(actor.line(), R"(ISTA 100 Ban\srequires\sa\ssecond\sapproval)");
+    suite.database.sql("UPDATE dc24h.dc24h_moderation_settings SET require_approval=0 WHERE id=1");
+
+    const auto active = std::stoul(suite.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_bans "
+        "WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at>UNIX_TIMESTAMP())"));
+    require(active < 4096, "The fixture ban catalog was already full");
+    const std::string digits = "(SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 "
+        "UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
+    suite.database.sql("USE dc24h; INSERT INTO dc24h_bans(kind,subject,reason,created_at,created_by) "
+        "SELECT 'ip','198.51.100.90','ModerationCapacityTest',UNIX_TIMESTAMP(),"
+        "(SELECT account_id FROM dc24h_account_identities WHERE nickname='OperatorADC') FROM " +
+        digits + " a CROSS JOIN " + digits + " b CROSS JOIN " + digits + " c CROSS JOIN " + digits +
+        " d LIMIT " + std::to_string(4096 - active));
+    actor.chat("+ban ip:198.51.100.92 CapacityTest");
+    starts(actor.line(), R"(ISTA 000 Moderation\squeued)");
+    starts(actor.line(), R"(ISTA 100 Active\sban\scatalog\sis\sfull)");
+    expect_equal(suite.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_bans WHERE reason IN "
+        "('ApprovalTest','CapacityTest')"), "0");
+    suite.database.sql("DELETE FROM dc24h.dc24h_bans WHERE reason='ModerationCapacityTest'");
+    hub.stop();
+}
+
 void ban_list(const Suite& suite) {
     constexpr auto owner = "(SELECT account_id FROM dc24h_account_identities WHERE nickname='OwnerADC')";
-    const std::string reason = "PagedBanListTest";
+    const std::string reason = "PagedBanListTest " + std::string(56, ' ') + "Łącze ADC";
     std::string insert = "USE dc24h; INSERT INTO dc24h_bans(kind,subject,reason,created_at,expires_at,created_by,"
                          "revoked_at,revoked_by,revision) VALUES ";
     const std::array expiries{"NULL", "UNIX_TIMESTAMP()+3600", "2", "NULL"};
@@ -1748,8 +1954,9 @@ void ban_list(const Suite& suite) {
                   (index % 4 == 3 ? std::string(",3,") + owner + ",2)" : ",NULL,NULL,1)");
     }
     suite.database.sql(insert);
-    {
-        const Config config(suite.options, suite.database.config(), suite.key);
+    for (const std::size_t output_limit : {1024, 256 * 1024}) {
+        const Config config(suite.options, suite.database.config(), suite.key, true,
+            "[network]\noutput_per_client_bytes=" + std::to_string(output_limit) + "\n");
         Hub hub(suite.options, config, true);
         Peer guest(hub, config);
         guest.login("BanListGuest", 171);
@@ -1759,6 +1966,7 @@ void ban_list(const Suite& suite) {
         expect_equal(guest.command("!banlist"), R"(Ban\slist\srequires\sthe\susers.ban\spermission)");
         auto page = actor.command("!banlist");
         std::string listing = page;
+        const auto wire_reason = replaced(reason, " ", R"(\s)");
         unsigned pages = 1;
         while (page.find(R"(End\sof\sban\slist.)") == page.npos) {
             require(pages < 10, "Ban list exceeded its page bound");
@@ -1771,14 +1979,14 @@ void ban_list(const Suite& suite) {
         for (std::size_t i = 0; i < subjects.size(); ++i) {
             const auto field = "ip:" + subjects[i] + R"(\s()" + states[i % 4];
             expect_equal(std::ranges::count_if(rows, [&](const auto& row) {
-                return row.find(field) != row.npos && row.find(reason) != row.npos;
+                return row.find(field) != row.npos && row.find(wire_reason) != row.npos;
             }), 1);
         }
         guest.silence(200ms);
         hub.stop();
         excludes(hub.log(), {reason});
     }
-    suite.database.sql("DELETE FROM dc24h.dc24h_bans WHERE reason='PagedBanListTest';");
+    suite.database.sql("DELETE FROM dc24h.dc24h_bans WHERE reason LIKE 'PagedBanListTest %';");
 }
 
 void publish_tcp4(const std::vector<Peer*>& peers) {
@@ -2010,7 +2218,7 @@ void live_accounts(const Suite& suite) {
     constexpr unsigned seed = 193;
     constexpr auto new_account_password = "Updated account password 73!";
     constexpr auto new_adc_password = "Updated ADC password 74!";
-    Config config(suite.options, suite.database.config(), suite.key, true, {}, 8);
+    Config config(suite.options, suite.database.config(), suite.key, true, "[users]\nmax_users_1=1\nmax_users_4=1\n", 8);
     config.enable_api();
     Hub hub(suite.options, config, true);
 
@@ -2072,12 +2280,12 @@ void live_accounts(const Suite& suite) {
 
     auto target = login_with_current_policy(password, true);
     joined(witness, *target);
-    const auto published = [&](std::string_view role) {
+    const auto published = [&](const Peer& peer, std::string_view role) {
         std::string session;
         hub.wait_for([&] {
             const auto directory = config.api("/api/v1/users");
             for (const auto& entry : directory.at("users")) {
-                if (entry.at("sid") == target->sid && entry.at("role") == role) {
+                if (entry.at("sid") == peer.sid && entry.at("role") == role) {
                     session = entry.at("session").get<std::string>();
                     return true;
                 }
@@ -2086,18 +2294,18 @@ void live_accounts(const Suite& suite) {
         });
         return session;
     };
-    const auto session = published("registered");
+    const auto session = published(*target, "registered");
     account = management.change_role(*owner, owner_password, account, Role::operator_, now());
     const auto promoted = "BINF " + target->sid + R"( CT6 DEHello\sworld)";
     expect_equal(witness.line(), promoted);
     expect_equal(target->line(), promoted);
-    expect_equal(published("operator"), session);
+    expect_equal(published(*target, "operator"), session);
 
     account = management.change_role(*owner, owner_password, account, Role::registered, now());
     const auto demoted = "BINF " + target->sid + R"( CT2 DE🔒\sHello\sworld)";
     expect_equal(witness.line(), demoted);
     expect_equal(target->line(), demoted);
-    expect_equal(published("registered"), session);
+    expect_equal(published(*target, "registered"), session);
     expect_equal(target->command("!banlist"), R"(Ban\slist\srequires\sthe\susers.ban\spermission)");
 
     target->close();
@@ -2120,6 +2328,61 @@ void live_accounts(const Suite& suite) {
     (void)management.disable_account(*owner, owner_password, account, now());
     updated->terminal();
     expect_equal(witness.line(), "IQUI " + updated->sid);
+
+    Peer operator_peer(hub, config);
+    const auto operator_info = operator_peer.authenticate("OperatorADC", 15);
+    expect_equal(witness.line(), operator_info);
+    Peer moving(hub, config);
+    const auto moving_info = moving.authenticate("RegisteredADC", 7);
+    expect_equal(witness.line(), moving_info);
+    expect_equal(operator_peer.line(), moving_info);
+    const auto operator_session = published(operator_peer, "operator");
+    const auto registered_session = published(moving, "registered");
+
+    // Both rows become visible in one database snapshot.
+    const auto swapped = database.execute_prepared(
+        "UPDATE dc24h_accounts SET role=CASE name WHEN 'RoleOperatorAccount' THEN 'registered' ELSE 'operator' END,"
+        "updated_at=?,revision=revision+1 WHERE name IN ('RoleOperatorAccount','AuthAccountOne')", {now()});
+    expect_equal(swapped.affected_rows, 2U);
+    const std::set exchanged{"BINF " + operator_peer.sid + R"( CT2 DE🔒\sHello\sworld)",
+        "BINF " + moving.sid + R"( CT6 DEHello\sworld)"};
+    for (auto* peer : {&operator_peer, &moving, &witness}) {
+        expect_equal((std::set{peer->line(), peer->line()}), exchanged);
+    }
+    expect_equal(published(operator_peer, "registered"), operator_session);
+    expect_equal(published(moving, "operator"), registered_session);
+    expect_equal(operator_peer.command("!banlist"), R"(Ban\slist\srequires\sthe\susers.ban\spermission)");
+    expect_equal(moving.command("!banlist"), R"(Ban\slist\sis\sempty.)");
+    const auto exchanged_capacity = config.api().at("user_capacity");
+    expect_equal(exchanged_capacity.at("roles").at("registered").at("reserved"), 1);
+    expect_equal(exchanged_capacity.at("roles").at("operator").at("reserved"), 1);
+    expect_equal(exchanged_capacity.at("denials").at("role_changes").at("total"), "0");
+
+    Peer newcomer(hub, config, false);
+    const auto roster = newcomer.login("RoleRosterObserver", 194);
+    const auto expect_public_role = [&](const Peer& peer, std::string_view type, std::string_view description) {
+        const auto prefix = "BINF " + peer.sid + ' ';
+        const auto frame = std::ranges::find_if(roster, [&](const auto& line) { return line.starts_with(prefix); });
+        require(frame != roster.end(), "Missing user in the roster after the role exchange");
+        const auto fields = split(*frame, " ");
+        has_field(fields, type);
+        has_field(fields, description);
+    };
+    expect_public_role(operator_peer, "CT2", R"(DE🔒\sHello\sworld)");
+    expect_public_role(moving, "CT6", R"(DEHello\sworld)");
+    for (auto* peer : {&operator_peer, &moving, &witness}) { joined(*peer, newcomer); }
+    newcomer.close();
+    for (auto* peer : {&operator_peer, &moving, &witness}) { expect_equal(peer->line(), "IQUI " + newcomer.sid); }
+
+    const auto former_operator = AccountRepository(database).find_by_name(*AccountName::create("RoleOperatorAccount"));
+    require(former_operator.has_value());
+    (void)management.change_role(*owner, owner_password, *former_operator, Role::operator_, now());
+    operator_peer.terminal();
+    expect_equal(witness.line(), "IQUI " + operator_peer.sid);
+    expect_equal(moving.line(), "IQUI " + operator_peer.sid);
+    const auto denied = config.api().at("user_capacity").at("denials");
+    expect_equal(denied.at("role_changes").at("total"), "1");
+    expect_equal(denied.at("roles").at("operator").at("total"), "0");
 
     hub.stop();
     expect_equal(count(hub.log(), "ADCS listening on "), 1U);
@@ -2232,6 +2495,14 @@ void run_adc(const Suite& suite, const std::string& seeder, bool live_only) {
         GRANT SELECT,INSERT,UPDATE ON dc24h.dc24h_bans TO 'adc_runtime'@'localhost';
         GRANT SELECT,INSERT,UPDATE ON dc24h.dc24h_audit_events TO 'adc_runtime'@'localhost';
         GRANT SELECT,INSERT,UPDATE (outcome) ON dc24h.dc24h_live_kick_audit TO 'adc_runtime'@'localhost';
+        GRANT SELECT,INSERT,UPDATE (result,resolved_at) ON dc24h.dc24h_live_kick_details TO 'adc_runtime'@'localhost';
+        GRANT SELECT ON dc24h.dc24h_account_restrictions TO 'adc_runtime'@'localhost';
+        GRANT SELECT ON dc24h.dc24h_ban_ip_exceptions TO 'adc_runtime'@'localhost';
+        GRANT SELECT ON dc24h.dc24h_moderation_duties TO 'adc_runtime'@'localhost';
+        GRANT SELECT ON dc24h.dc24h_moderation_settings TO 'adc_runtime'@'localhost';
+        GRANT SELECT ON dc24h.dc24h_ban_plans TO 'adc_runtime'@'localhost';
+        GRANT SELECT ON dc24h.dc24h_moderation_mail_preferences TO 'adc_runtime'@'localhost';
+        GRANT SELECT, INSERT ON dc24h.dc24h_moderation_mail TO 'adc_runtime'@'localhost';
         GRANT SELECT ON dc24h.dc24h_schema_migrations TO 'adc_runtime'@'localhost';
         GRANT SELECT ON dc24h.dc24h_accounts TO 'adc_runtime'@'localhost';
         GRANT SELECT ON dc24h.dc24h_account_identities TO 'adc_runtime'@'localhost';
@@ -2247,13 +2518,16 @@ void run_adc(const Suite& suite, const std::string& seeder, bool live_only) {
     }
     seed_web_sessions(suite);
     // Keep case names in CTest output without logging wire data or the terminal transcript.
-    for (const auto& [name, test] : {std::pair{"raw challenges", &raw_challenges},
+    for (const auto& [name, test] : {std::pair{"Stage IV direct kick after a stale instance", &stage4_kick_after_stale_instance},
+              {"Stage IV delayed kick", stage4_delayed_kick},
+              {"raw challenges", raw_challenges},
               {"shared Owner", shared_owner}, {"verified PID/CID", verified_identity},
               {"role and global user limits", user_limits}, {"pinger", pinger}, {"roster roles", roster_roles},
               {"public role policy", public_role_policy}, {"Owner WebAdmin commands", owner_webadmin},
               {"hub language", hub_language}, {"share limits", share_limits}, {"Owner reload", owner_reload},
               {"Owner restart and listener conflict", owner_restart}, {"SIGTERM during restart", sigterm_restart},
-              {"live mute", live_mute}, {"live kick", live_kick}, {"live ban", live_ban}, {"ban list", ban_list},
+              {"live mute", live_mute}, {"live kick", live_kick}, {"live kick duty", live_kick_duty}, {"live ban", live_ban},
+              {"live ban refusals", live_ban_refusals}, {"ban list", ban_list},
               {"role permissions and global switches", role_grants}, {"authentication attempt limits", attempt_limits},
               {"attempt configuration bounds", attempt_bounds}, {"fresh login after disconnect", fresh_login},
               {"revocation and restart", revocation}, {"wrong key and config validation", wrong_key}}) {

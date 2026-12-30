@@ -100,6 +100,27 @@
         "0014_separate_live_kick_audit_03.sql",
         "0014_separate_live_kick_audit_04.sql"
       ]
+    },
+    {
+      "version": 15,
+      "name": "moderation",
+      "files": [
+        "0015_moderation_01.sql",
+        "0015_moderation_02.sql",
+        "0015_moderation_03.sql",
+        "0015_moderation_04.sql",
+        "0015_moderation_05.sql",
+        "0015_moderation_06.sql",
+        "0015_moderation_07.sql",
+        "0015_moderation_08.sql",
+        "0015_moderation_09.sql",
+        "0015_moderation_10.sql",
+        "0015_moderation_11.sql",
+        "0015_moderation_12.sql",
+        "0015_moderation_13.sql",
+        "0015_moderation_14.sql",
+        "0015_moderation_15.sql"
+      ]
     }
   ]
 }

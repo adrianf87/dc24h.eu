@@ -3,6 +3,8 @@
 #include "dc24h/adc/identity_hash.hpp"
 #include "dc24h/version.hpp"
 
+#include <openssl/err.h>
+
 #include <algorithm>
 #include <cerrno>
 #include <iterator>
@@ -122,6 +124,7 @@ bool AdcPeer::input_ready(std::chrono::milliseconds timeout) const {
     int result = 0;
     for (;;) {
         char byte;
+        ERR_clear_error();
         const int size = SSL_peek(tls_.get(), &byte, 1);
         const int error = SSL_get_error(tls_.get(), size);
         if (error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) {
@@ -250,15 +253,19 @@ std::array<std::string, 5> AdcPeer::read_welcome(std::string_view nick, std::str
 
 std::size_t AdcPeer::receive(std::array<char, 4096>& buffer, bool allow_reset) {
     if (tls_) {
+        ERR_clear_error();
         errno = 0;
         const auto size = SSL_read(tls_.get(), buffer.data(), static_cast<int>(buffer.size()));
         if (size > 0) {
             return static_cast<std::size_t>(size);
         }
+        const auto system_error = errno;
         const auto error = SSL_get_error(tls_.get(), size);
-        require(error == SSL_ERROR_ZERO_RETURN ||
-                (allow_reset && error == SSL_ERROR_SYSCALL && errno == ECONNRESET),
-                "Fixture TLS read failed or timed out");
+        if (error != SSL_ERROR_ZERO_RETURN &&
+            !(allow_reset && error == SSL_ERROR_SYSCALL && system_error == ECONNRESET)) {
+            require(false, "Fixture TLS read failed with SSL error " + std::to_string(error) +
+                           " and errno " + std::to_string(system_error));
+        }
         return 0;
     }
 

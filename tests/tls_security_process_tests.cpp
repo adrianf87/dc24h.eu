@@ -3,6 +3,7 @@
 #include "tls_support.hpp"
 
 #include <cerrno>
+#include <ctime>
 #include <iostream>
 
 #include <sys/socket.h>
@@ -36,6 +37,7 @@ void negotiate(const AdcHub& hub, const TlsContext& context, int version) {
 void chain(const char* binary, const char* openssl) {
     const TestDirectory directory("dc24h-ca-chain");
     const TlsTestCredentials certs(openssl, directory.path);
+    const auto verification_time = std::time(nullptr) - 60;
     const auto trusted = certs.authority("trusted", "Disposable Stage I CA");
     const auto stale = certs.authority("untrusted", "Disposable Stage I CA");
     const auto leaf = certs.issue("leaf", trusted, "localhost",
@@ -45,6 +47,7 @@ void chain(const char* binary, const char* openssl) {
         .reload_tls = AdcHubOptions::ReloadTls{leaf, trusted.cert, "localhost"}});
     for (const auto version : versions) {
         const auto trust = versioned_tls_context(trusted.cert, version);
+        X509_VERIFY_PARAM_set_time(SSL_CTX_get0_param(trust.get()), verification_time);
         negotiate(hub, trust, version);
         for (const auto* hostname : {"untrusted.invalid", "127.0.0.1"}) {
             expect_certificate_refused(trust, hub.connect_socket(true), hostname);
@@ -169,6 +172,24 @@ void invalid_leaf_roles(const char* binary, const char* openssl) {
     }
 }
 
+void private_key_permissions(const char* binary, const char* openssl) {
+    const TestDirectory directory("dc24h-tls-key-mode");
+    const TlsCredentials credentials{directory.path / "hub.pem", directory.path / "hub.key"};
+    create_loopback_certificate(openssl, credentials.cert, credentials.key, directory.path / "openssl.log");
+    const auto link = directory.path / "managed.key";
+    fs::create_symlink(credentials.key, link);
+    const auto group_readable = fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read;
+    for (const auto extra : {fs::perms::group_write, fs::perms::others_read}) {
+        fs::permissions(credentials.key, group_readable | extra);
+        const auto result = check(binary, {credentials.cert, link});
+        result.expect(2);
+        contains(result.err, "Cannot load TLS private key");
+        excludes(result.err, "BEGIN PRIVATE KEY");
+    }
+    fs::permissions(credentials.key, group_readable);
+    check(binary, {credentials.cert, link}).expect(0);
+}
+
 void aead_without_resumption(const char* binary, const char* openssl) {
     AdcHub hub(binary, openssl, "dc24h-tls-aead", {.plain = false});
     check(binary, {hub.cert(), hub.key()}).expect(0);
@@ -227,6 +248,7 @@ int main(int argc, char** argv) try {
     cutover(argv[1], argv[2]);
     restart_rotation(argv[1], argv[2]);
     invalid_leaf_roles(argv[1], argv[2]);
+    private_key_permissions(argv[1], argv[2]);
     aead_without_resumption(argv[1], argv[2]);
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

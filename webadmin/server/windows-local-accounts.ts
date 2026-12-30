@@ -1,9 +1,8 @@
 import { X509Certificate } from "node:crypto";
 import { win32 } from "node:path";
 import type { AccountNativeCall } from "./account-api.ts";
-import { decodeJson, InvalidPrivateApiResponse } from "./private-api-json.ts";
+import { decodeJson, InvalidPrivateApiResponse, PublicUpstreamError } from "./private-api-json.ts";
 import { invokePrivateProgram } from "./private-native-program.ts";
-import { PublicUpstreamError } from "./public-backend.ts";
 import { isWindowsNativePath, parseWindowsStage4Response } from "./windows-stage4-transport.ts";
 
 const localOrigin = "https://localhost:5173";

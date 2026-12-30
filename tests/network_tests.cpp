@@ -49,6 +49,8 @@ struct FaultFixture {
 
 // Set only on the reactor thread for this executable's loopback fixtures.
 thread_local FaultFixture* faults = nullptr;
+// Set around a direct PeerLimiter admission on the test thread.
+thread_local int peer_allocations_before_failure = -1;
 } // namespace
 
 extern "C" int __real_epoll_ctl(int, int, int, epoll_event*);
@@ -131,6 +133,11 @@ extern "C" ssize_t __wrap_recv(int fd, void* buffer, std::size_t size, int flags
 // first matching allocation. libstdc++ and ASan keep their real allocators.
 extern "C" void* __real__Znwm(std::size_t);
 extern "C" void* __wrap__Znwm(std::size_t size) {
+    if (peer_allocations_before_failure == 0) {
+        peer_allocations_before_failure = -1;
+        throw std::bad_alloc();
+    }
+    if (peer_allocations_before_failure > 0) { --peer_allocations_before_failure; }
     auto* test = faults;
     if (test && test->fail_allocation) {
         // After the model, admission allocates the registry node and then the
@@ -158,6 +165,46 @@ extern "C" void* __wrap__Znwm(std::size_t size) {
 namespace {
 void require(bool condition, const char* message) {
     if (!condition) { throw std::runtime_error(message); }
+}
+
+void peer_reservation_allocation_rollback() {
+    using namespace dc24h::security;
+    constexpr std::string_view prefix("\x20\x01\x0d\xb8\0\x01\0\0", 8);
+    const std::string address = "6:2001:db8:1::1";
+    const Clock::time_point now{};
+    Limits limits;
+    limits.limit_ipv6_48 = true;
+    limits.max_accepts_per_minute = 1;
+    limits.ipv6_64.admissions = {60, 1};
+    limits.ipv6_48.admissions = {60, 1};
+
+    int failures = 0;
+    bool completed = false;
+    for (int budget = 0; budget < 32 && !completed; ++budget) {
+        PeerLimiter limiter(limits, 3);
+        const auto empty = [&] {
+            return limiter.tracked_peers() == 0 && limiter.tracked_ipv6_64() == 0 &&
+                   limiter.tracked_ipv6_48() == 0 && limiter.pending_logins() == 0 && limiter.tls_handshakes() == 0;
+        };
+        auto outcome = PeerLimiter::Admission::quota;
+        try {
+            peer_allocations_before_failure = budget;
+            outcome = limiter.admit(address, now, true, prefix);
+            peer_allocations_before_failure = -1;
+            completed = true;
+        } catch (const std::bad_alloc&) {
+            ++failures;
+            require(empty(), "Partial admission retained address or prefix state");
+            outcome = limiter.admit(address, now, true, prefix);
+        }
+        require(outcome == PeerLimiter::Admission::accepted && limiter.pending_logins() == 1 &&
+                limiter.tls_handshakes() == 1 && limiter.tracked_peers() == 1 &&
+                limiter.tracked_ipv6_64() == 1 && limiter.tracked_ipv6_48() == 1,
+                "Admission could not recover its address, prefix and handshake reservations");
+        limiter.cancel_admission(address, true);
+        require(empty(), "Canceling the retry retained a reservation or its history");
+    }
+    require(failures >= 3 && completed, "Allocation checks missed the address and prefix reservation stages");
 }
 
 template<class Action> void invalid(Action action) {
@@ -288,6 +335,11 @@ void admission_recovery(dc24h::logging::Logger& logger, Fault fault, bool stop_d
                 "Cooldown reported as ready or changed bound/capacity state");
         require(paused.active == 1 && paused.accepted == 1 && paused.rejected == 1 &&
                 paused.sessions_created == 1 && paused.sessions_completed == 0, "Failed admission changed committed counters");
+        wait_for([&] {
+            const auto capacity = server.statistics().user_capacity_status;
+            return capacity && capacity->admission.paused == dc24h::users::AdmissionPause::resources &&
+                capacity->admission.resource_pauses == 1 && capacity->admission.descriptor_pauses == 0;
+        }, "Resource pause was not visible in session capacity");
         if (fault == Fault::watch) {
             wait_for([&] { return fixture.rollback_count >= 1; }, "Missing partial listener rollback");
             require(!server.listeners_ready() && fixture.listener_mask == 0, "Partial listener set published readiness");
@@ -302,6 +354,10 @@ void admission_recovery(dc24h::logging::Logger& logger, Fault fault, bool stop_d
         if (!stop_during_retry) {
             wait_for([&] { return server.listeners_ready(); }, "Listener set did not recover");
             require(fixture.listener_mask == 3 && server.statistics().accept_pauses == 1, "Invalid recovery state");
+            wait_for([&] {
+                const auto capacity = server.statistics().user_capacity_status;
+                return capacity && !capacity->admission.paused && capacity->admission.resource_pauses == 1;
+            }, "Accept recovery did not clear the cause or retained repeated retries");
             for (std::size_t i = 0; i < addresses.size(); ++i) {
                 {
                     const LoopbackClient recovered(addresses[i]);
@@ -395,6 +451,8 @@ void global_admission_budget(dc24h::logging::Logger& logger) {
     std::exception_ptr error;
     auto worker = run_with_faults(server, fixture, error);
     wait_for([&] { return server.listeners_ready(); }, "Rate fixture listeners never became ready");
+    const auto initial_observation = server.statistics().observed_unix_ms;
+    require(initial_observation.has_value(), "Ready reactor must publish an observation timestamp");
     const LoopbackClient existing(fixture.addresses[0]);
     wait_for([&] { return server.statistics().transport_security.accept_rate_pauses == 1; }, "Rate pause was not observed");
     require(server.statistics().accept_cooldown && fixture.listener_mask == 0, "Rate pause left a listener watched");
@@ -403,6 +461,8 @@ void global_admission_budget(dc24h::logging::Logger& logger) {
     require(server.statistics().accepted == 1, "Second listener bypassed the global attempt budget");
     queued.negotiate();
     require(server.statistics().accepted == 2 && server.statistics().rejected == 0, "Queued client did not recover");
+    wait_for([&] { return server.statistics().observed_unix_ms > initial_observation; },
+             "Reactor observation timestamp never advanced");
     server.request_stop();
     worker.join();
     if (error) { std::rethrow_exception(error); }
@@ -660,6 +720,7 @@ int main() {
         dc24h::logging::Logger logger;
         parser();
         limits(logger);
+        peer_reservation_allocation_rollback();
         tcp_protection();
         half_close_interest();
         lifecycle_and_rollback(logger);
@@ -678,6 +739,7 @@ int main() {
         std::cout << "PASS: network lifecycle, admission recovery, pre-parser quotas, deadlines and HUP drain\n";
         return 0;
     } catch (const std::exception& error) {
+        peer_allocations_before_failure = -1;
         std::cerr << "FAIL: " << error.what() << '\n';
         return 1;
     }

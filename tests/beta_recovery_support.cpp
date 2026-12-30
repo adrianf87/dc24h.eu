@@ -177,7 +177,8 @@ void locked_offline_capture(bool database_ready, std::vector<std::string> client
 
 void record_offline_pair(const fs::path& manifest, const fs::path& dump, const fs::path& snapshot,
                          std::string_view sha, int version) {
-    require(hex_string(sha, 40) && version >= 11 && version <= 14, "Exact recovery identity required");
+    require(hex_string(sha, 40) && version >= min_recovery_migration_version &&
+            version <= max_recovery_migration_version, "Exact recovery identity required");
     // Validate before building the initializer list. On Ubuntu 22.04 the
     // compiler can leak JSON temporaries when an element throws during setup.
     auto dump_info = describe(private_contents(dump, max_dump));
@@ -218,7 +219,7 @@ RecoveryPair::RecoveryPair(const fs::path& manifest, const fs::path& dump, const
             "Recovery pair belongs to a different source commit");
     require(captured_.is_object() && captured_.size() == 5 && member(captured_, "schema") == 1 &&
             member(captured_, "migration_rows").is_number_integer() && member(captured_, "migration_rows") == version_ &&
-            version_ >= 11 && version_ <= 14,
+            version_ >= min_recovery_migration_version && version_ <= max_recovery_migration_version,
             "Malformed paired recovery manifest");
 }
 
