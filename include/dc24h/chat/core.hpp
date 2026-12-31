@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dc24h/chat/policy.hpp"
 #include "dc24h/users/session_manager.hpp"
 
 #include <functional>
@@ -10,7 +11,8 @@
 
 namespace dc24h::chat {
 namespace detail { struct RoutingDomain final {}; }
-enum class Error { missing_sender, sender_not_ready, wrong_source, invalid_text, missing_sink, recipient_unavailable, foreign_plan, muted, already_consumed };
+enum class Error { missing_sender, sender_not_ready, wrong_source, invalid_text, missing_sink, recipient_unavailable,
+                   foreign_plan, muted, already_consumed, text_limit, disabled };
 // Owned immutable admission snapshot. Lifetime IDs, never fd numbers or SIDs,
 // identify recipients; no nicknames, credentials or private metadata are copied.
 class Broadcast final {
@@ -93,16 +95,18 @@ public:
     [[nodiscard]] std::optional<Error> validate_sender(users::SessionId sender, std::string_view source) const noexcept;
     [[nodiscard]] std::variant<Broadcast, Error> prepare(users::SessionId sender,
         std::string_view source, std::string_view text, std::optional<bool> third_person = {}) const;
-    // Rechecks the sender and each recipient lifetime before calling the sink.
+    // Checks the supplied policy, sender and each recipient lifetime before calling the sink.
     // False means queue refusal, not transport delivery. Trusted sinks may close
     // sessions but must not throw; an exception propagates after possible partial
     // delivery, so callers must never blindly retry a plan.
-    [[nodiscard]] std::variant<DispatchReport, Error> dispatch(const Broadcast& message, const Sink& sink) const;
+    [[nodiscard]] std::variant<DispatchReport, Error> dispatch(const Broadcast& message, const Sink& sink,
+        const Policy& policy = {}) const;
     [[nodiscard]] std::variant<Directed, Error> prepare_direct(users::SessionId sender,
         std::string_view source, std::string_view target, std::string_view text,
         std::optional<bool> third_person = {}, bool echo = false) const;
     // Copies share one attempt. A foreign Core or missing sink cannot consume it.
-    [[nodiscard]] std::variant<DispatchReport, Error> dispatch(const Directed& message, const DirectedSink& sink) const;
+    [[nodiscard]] std::variant<DispatchReport, Error> dispatch(const Directed& message, const DirectedSink& sink,
+        const Policy& policy = {}) const;
 private:
     const users::SessionManager& sessions_;
     // A retained token prevents cross-engine dispatch, even after an old Core

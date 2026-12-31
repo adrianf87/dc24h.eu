@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { dashboardSnapshot, snapshot, transferConfiguration } from "./fixtures.ts";
+import { chatConfiguration, dashboardSnapshot, snapshot, transferConfiguration } from "./fixtures.ts";
 import { TRANSFER_COUNTERS } from "../src/lib/transfer-status.ts";
 import { MAXMINDDB_EDITIONS } from "../src/lib/maxminddb.ts";
 import type { HublistEntry } from "../src/lib/hublist.ts";
@@ -581,7 +581,12 @@ test("Stage IV Chat refreshes and exports validated counters, then clears them o
   let status = 200;
   const chat = { received: 12, public_dispatches: 5, private_dispatches: 3, rejected: 2,
     flood_limited: 1, errors: 1, queued: 12345, unavailable: 2, refused: 7 };
-  let current: unknown = { ...snapshot, chat: { ...chat, text: "PrivateChatFixture" }, token: "PrivateChatFixture" };
+  let current: unknown = {
+    ...snapshot,
+    chat: { ...chat, text: "PrivateChatFixture" },
+    chat_configuration: { ...chatConfiguration, motd: "PrivateChatFixture" },
+    token: "PrivateChatFixture",
+  };
   await page.clock.install({ time: new Date("2026-12-12T12:00:00Z") });
   await page.clock.pauseAt(new Date("2026-12-12T12:00:01Z"));
   await page.route("**/stage4/v1/**", route => {
@@ -600,17 +605,22 @@ test("Stage IV Chat refreshes and exports validated counters, then clears them o
   await expect(page.getByRole("link", { name: "Czat", exact: true })).toHaveAttribute("aria-current", "page");
   const values = page.getByTestId("chat-details").locator(".metric-value");
   await expect(values).toHaveText(["12", "5", "3", "2", "1", "1", new Intl.NumberFormat("pl-PL").format(12345), "2", "7"]);
+  const settings = page.getByTestId("chat-configuration");
+  await expect(settings.getByRole("heading", { name: "Obowiązujące ustawienia czatu" })).toBeVisible();
+  await expect(settings.getByText(new Intl.NumberFormat("pl-PL").format(4096), { exact: true })).toBeVisible();
   const exportButton = page.getByRole("button", { name: "Eksportuj stan" });
   const download = page.waitForEvent("download");
   await exportButton.click();
   const exported = JSON.parse(await readFile((await (await download).path())!, "utf8"));
   expect(exported.chat).toEqual(chat);
+  expect(exported.chat_configuration).toEqual(chatConfiguration);
   expect(JSON.stringify(exported)).not.toContain("PrivateChatFixture");
 
   const zero = Object.fromEntries(Object.keys(chat).map(key => [key, 0]));
   current = { ...snapshot, server: { ...snapshot.server, uptime_seconds: 1 }, chat: zero };
   await page.clock.runFor(5_000);
   await expect(values).toHaveText(Array(9).fill("0"));
+  await expect(settings.getByText("Ustawienia czatu są niedostępne.")).toBeVisible();
   expect(polls).toEqual([undefined, "1"]);
   await expect(exportButton).toBeEnabled();
 
@@ -618,6 +628,7 @@ test("Stage IV Chat refreshes and exports validated counters, then clears them o
   await page.clock.runFor(5_000);
   await expect(page.getByText("Utracono połączenie", { exact: true })).toBeVisible();
   await expect(values).toHaveText(Array(9).fill("—"));
+  await expect(settings).toHaveCount(0);
   await expect(exportButton).toBeDisabled();
   await page.getByRole("checkbox", { name: /Auto-odświeżanie/ }).uncheck();
   status = 200;

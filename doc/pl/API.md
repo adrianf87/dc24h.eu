@@ -241,6 +241,8 @@ Build 54 zwraca w `monitoring` ciągi dziesiętne `tracked_ips`, `tracked_ipv6_6
 }
 ```
 
+Opcjonalny obiekt `chat_configuration` w `/api/v1/status` opisuje ustawienia zastosowane w migawce reaktora. `max_text_bytes` jest liczbą całkowitą. Pola `public_enabled`, `private_enabled`, `actions_enabled`, `welcome_enabled` i `motd_enabled` mają wartości logiczne. `anti_flood` zawiera cztery liczbowe klucze budżetów z `[chat]` lub `null`, gdy limiter jest wyłączony. [Konfiguracja czatu](CHAT_CONFIGURATION.md)
+
 Lokalne API Unix przyjmuje `application/x-www-form-urlencoded` z polem `name` przy zmianie nazwy lub ze wszystkimi trzema polami przy zmianie profilu. Nazwa może mieć do 64 bajtów UTF-8. Pola `description` i `topic` przyjmują po 256 bajtów UTF-8 w jednym wierszu i mogą zostać puste. Hub zapisuje i rozsyła zmianę połączonym klientom ADC i ADCS.
 
 WebAdmin etapu IV wysyła `POST /stage4/v1/admin` z operacją `hub.profile.set` i trzema polami profilu. Operacja `hub.name.set` przyjmuje pole `name`. Obie wymagają sesji WebAdmina, tokena CSRF i uprawnienia do konfiguracji.

@@ -4,7 +4,7 @@ import { parseSnapshot, parseRemoteSummary, duration, UnsupportedStatusContract 
 import { parseRemoteSummaryResponse } from "../src/lib/remote-status.ts";
 import { ROLE_KEYS } from "../src/lib/roles.ts";
 import { parseUserCapacityUsage, parseUserLimits, previewUserLimit } from "../src/lib/user-limits.ts";
-import { snapshot } from "./fixtures.ts";
+import { chatConfiguration, snapshot } from "./fixtures.ts";
 test("accepts the C++ status contract and strips unrecognized fields", () => {
   assert.deepEqual(
     parseSnapshot({
@@ -35,6 +35,28 @@ test("the local panel can read MariaDB reachability from new hub versions", () =
   assert.throws(() => parseSnapshot({ ...snapshot, database: {
     enabled: true, reachable: true, checked_unix_ms: Number.MAX_SAFE_INTEGER,
   } }));
+});
+test("the status projection preserves effective chat limits and strips message content", () => {
+  const candidate = { ...snapshot, chat_configuration: {
+    ...chatConfiguration,
+    welcome_message: "private fixture",
+    motd: "private fixture",
+    anti_flood: { ...chatConfiguration.anti_flood, peer: "private fixture" },
+  } };
+  const projected = parseSnapshot(candidate);
+  assert.deepEqual(projected.chat_configuration, chatConfiguration);
+  assert.deepEqual(parseSnapshot(projected), projected);
+  assert.deepEqual(parseRemoteSummary(candidate), parseRemoteSummary(snapshot));
+  assert.equal(parseSnapshot(snapshot).chat_configuration, undefined);
+  assert.equal(parseSnapshot({ ...snapshot, chat_configuration: { ...chatConfiguration, anti_flood: null } })
+    .chat_configuration?.anti_flood, null);
+  for (const invalid of [
+    { max_text_bytes: 0 }, { max_text_bytes: 16385 }, { private_enabled: "off" }, { welcome_enabled: undefined },
+    { anti_flood: undefined }, { anti_flood: [] },
+    { anti_flood: { ...chatConfiguration.anti_flood, message_burst: 1_000_001 } },
+    { anti_flood: { ...chatConfiguration.anti_flood, max_bytes_per_second: 16_777_217 } },
+    { anti_flood: { ...chatConfiguration.anti_flood, byte_burst: 16383 } },
+  ]) assert.throws(() => parseSnapshot({ ...snapshot, chat_configuration: { ...chatConfiguration, ...invalid } }));
 });
 test("the local adapter measures source age with the server clock", () => {
   const observation = { schema: 1, observed_unix_ms: 12_000 };

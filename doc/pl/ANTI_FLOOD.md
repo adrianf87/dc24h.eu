@@ -27,7 +27,7 @@ Dotychczasowe limity wszystkich ramek, błędnego wejścia, terminów i maszyna 
 
 Dla poprawnego B/D/E gotowej sesji LoginHub sprawdza guard przed przygotowaniem routingu, migawką odbiorców i prywatnym echem. Liczy to także poprawne próby B/D/E, które następnie nie przejdą polityki PM/grupy/celu; ponawiane niedostępne cele lub odmowy PM nie omijają limitu. Odmowa nie publikuje czatu nikomu, także źródłu EMSG. Nie tworzy zaległej kolejki ani zadania ponowienia.
 
-Pierwsza odmowa kolejkuje do źródła stałe `ISTA 100 Chat\smessage\srate\slimit\sexceeded FC<FOURCC>`. Kolejne odmowy tworzą najwyżej jeden taki komunikat na sekundę łącznie dla B/D/E; sukces nie resetuje tego okna. Kod 100 używa odwracalnej powagi i kategorii ogólnej z [ADC STA](https://adc.sourceforge.io/ADC.html). Opis nie zawiera tekstu klienta, SID, nicka ani adresu. Powiadomienie korzysta z ograniczonej kolejki; błędy alokacji/limitu zachowują zwykłe zamknięcie źródła.
+Przy pierwszej odmowie hub próbuje dodać do kolejki nadawcy stałe `ISTA 100 Chat\smessage\srate\slimit\sexceeded FC<FOURCC>`. Przy kolejnych odmowach podejmuje najwyżej jedną próbę na sekundę łącznie dla B/D/E. Przyjęta wiadomość nie zeruje tego okna. Powiadomienie ma odwracalny kod 100 i stały opis. Brak miejsca w kolejce lub błąd alokacji może pominąć powiadomienie przy zachowaniu gotowości sesji. [ADC STA](https://adc.sourceforge.io/ADC.html)
 
 Sama odmowa tempa pozostawia połączenie NORMAL i gotowe. Po odnowieniu późniejsze wiadomości mogą przejść. Odrzucone wiadomości są tracone, a nie automatycznie ponawiane. Ogólne limity wejścia/wyjścia nadal mogą zamknąć nadużywające lub wolne połączenie. Odmowy kolejek odbiorców i przypięte wyjście TCP/TLS pozostają bez zmian.
 

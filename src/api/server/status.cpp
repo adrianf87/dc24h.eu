@@ -22,6 +22,31 @@ std::string api_security_json(const ApiCounters& value) {
         ",\"token_reload_failures\":" + std::to_string(value.token_reload_failures) + "}";
 }
 
+std::string chat_configuration_json(const chat::EffectiveSettings& settings) {
+    std::string json = "{\"max_text_bytes\":" + std::to_string(settings.policy.max_text_bytes);
+    const auto flag = [&](std::string_view key, bool enabled) {
+        json += ",\"";
+        json += key;
+        json += enabled ? "\":true" : "\":false";
+    };
+    flag("public_enabled", settings.policy.public_enabled);
+    flag("private_enabled", settings.policy.private_enabled);
+    flag("actions_enabled", settings.policy.actions_enabled);
+    flag("welcome_enabled", settings.welcome_enabled);
+    flag("motd_enabled", settings.motd_enabled);
+    json += ",\"anti_flood\":";
+    if (const auto& flood = settings.anti_flood) {
+        json += "{\"max_messages_per_second\":" + std::to_string(flood->messages_per_second) +
+            ",\"message_burst\":" + std::to_string(flood->message_burst) +
+            ",\"max_bytes_per_second\":" + std::to_string(flood->bytes_per_second) +
+            ",\"byte_burst\":" + std::to_string(flood->byte_burst) + '}';
+    } else {
+        json += "null";
+    }
+    json += '}';
+    return json;
+}
+
 std::string search_json(const Snapshot& value) {
     std::string json{"{\"statistics\":{"};
     for(std::size_t i=0;i<search::statistic_names.size();++i){
@@ -120,6 +145,9 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
             // Keep the existing observation object readable by older adapters.
             json += ",\"observation_age_ms\":" + std::to_string(std::max(age, decltype(age){0}));
         }
+    }
+    if (value.chat_settings) {
+        json += ",\"chat_configuration\":" + chat_configuration_json(*value.chat_settings);
     }
     std::string database_json = std::string("{\"enabled\":") + (value.database_enabled ? "true" : "false");
     if (value.database_observation) {

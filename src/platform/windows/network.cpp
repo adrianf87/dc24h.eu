@@ -862,17 +862,9 @@ private:
                 if (hub.needs_identity_check(id, *message) && !limiter.identity_check(peer.ip, decoded_at)) {
                     return deny_input(id, peer, adc::CloseReason::identity_limit, "adc_frame_dropped", frame_bytes, "identity_limit");
                 }
-                const auto before_chat = hub.chat_statistics();
-                hub.receive(id, *message, decoded_at, frame_bytes);
+                const auto chat_event = hub.receive(id, *message, decoded_at, frame_bytes);
                 if (hub.closing(id)) { log_peer("closing", id, peer); }
-                if (settings.logging.chat) {
-                    const auto after_chat = hub.chat_statistics();
-                    for (std::size_t i = 0; i < chat::event_names.size(); ++i) {
-                        if (before_chat.values[i + 1] != after_chat.values[i + 1]) {
-                            logger.chat_event(static_cast<chat::Event>(i));
-                        }
-                    }
-                }
+                if (chat_event) { logger.chat_event(*chat_event); }
             } else if (const auto* error = std::get_if<adc::ParseError>(&*result)) {
                 log_invalid(id, peer, frame_bytes, *error);
                 if (peer.invalid >= limits.max_invalid_frames) {
@@ -1131,6 +1123,7 @@ private:
         view.reactor_last_ms = counts.reactor_last_ms;
         view.reactor_max_ms = counts.reactor_max_ms;
         view.chat = hub.chat_statistics();
+        view.chat_settings = hub.chat_settings();
         view.search = hub.search_statistics();
         view.search_settings = settings.login.search;
         view.transfers = hub.transfer_statistics();

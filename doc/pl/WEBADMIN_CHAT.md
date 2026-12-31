@@ -24,13 +24,17 @@ Opis zakresu wyjaśnia liczenie od startu, zerowanie po restarcie i pomijanie po
 
 Przegląd zachowuje cztery liczniki podsumowania i prowadzi do pełnego widoku. Wspólny komponent Metric utrzymuje dotychczasowy wygląd. Osobna strona rozdziela sześć liczników prób od trzech liczników odbiorców, dopasowuje siatkę do komputerów/tabletów/telefonów i zawija duże wartości bez przepełnienia strony. Rzeczywiste zero jest pokazywane jako `0`; brak danych jako `—`.
 
+## Obowiązujące ustawienia
+
+Oba widoki czatu pokazują limit bajtów po dekodowaniu, stan czatu publicznego i prywatnego, akcji, powitania i MOTD oraz limity Anti-Flood dla połączenia. Wartości pochodzą z tej samej migawki reaktora co liczniki. Gdy w odpowiedzi huba brakuje `chat_configuration`, WebAdmin pokazuje, że ustawienia są niedostępne. [Konfiguracja czatu](CHAT_CONFIGURATION.md)
+
 ## Odświeżanie, błędy i eksport
 
 Zarówno lokalny WebAdmin, jak i uwierzytelniony panel Stage IV udostępniają ręczne odświeżanie czatu oraz automatyczne odświeżanie co pięć sekund. Wyłączenie automatycznego odświeżania pozostawia przycisk ręczny. Odświeżanie w tle w Stage IV respektuje limit bezczynności sesji. Każda poprawna migawka zastępuje sumy, także gdy po restarcie są niższe lub wynoszą zero.
 
-Czytnik API z limitem rozmiaru odpowiedzi i funkcja `parseSnapshot` sprawdzają dziewięć liczników. Brakujące lub niepoprawne pola oraz nieudane żądania API powodują odrzucenie migawki. Widok pokazuje stan połączenia, zastępuje wartości kreskami i wyłącza eksport do otrzymania poprawnej odpowiedzi. Poprawna migawka z samymi zerami nadal jest dostępna do eksportu. Dla liczb powyżej bezpiecznego zakresu całkowitego JavaScript odpowiadający im zapis dziesiętny w sekcji `dashboard` API zachowuje dokładną wartość do maksimum `uint64`. Eksport zapisuje takie liczby jako ciągi cyfr. API odczytuje pola atomowe niezależnie, więc widok pokazuje odczytane sumy bez sprawdzania zależności arytmetycznych między licznikami.
+Czytnik API z limitem rozmiaru odpowiedzi i funkcja `parseSnapshot` sprawdzają dziewięć liczników. Brakujące lub niepoprawne liczniki oraz nieudane żądania API powodują odrzucenie migawki. Widok pokazuje stan połączenia, zastępuje wartości kreskami i wyłącza eksport do otrzymania poprawnej odpowiedzi. Poprawna migawka z samymi zerami nadal jest dostępna do eksportu. Dla liczb powyżej bezpiecznego zakresu całkowitego JavaScript odpowiadający im zapis dziesiętny w sekcji `dashboard` API zachowuje dokładną wartość do maksimum `uint64`. Eksport zapisuje takie liczby jako ciągi cyfr.
 
-**Eksportuj stan** pobiera znormalizowany stan zawierający wszystkie dziewięć nazwanych liczników `chat` oraz czas odebrania migawki. Eksport oznacza migawki z wstrzymanego odświeżania i nieaktualne migawki jako historyczne. Parser wybiera pola dozwolone w pliku i odrzuca treści wiadomości, dane odbiorców oraz tożsamości. Lokalny adapter przechowuje konfigurację gniazda i token API po stronie serwera. [WebAdmin](WEBADMIN.md)
+**Eksportuj stan** pobiera znormalizowaną migawkę zawierającą dziewięć liczników `chat`, dostępne ustawienia oraz czas odbioru. Eksport oznacza migawki z wstrzymanego odświeżania i nieaktualne migawki jako historyczne. Parser zachowuje dozwolone pola i odrzuca treści powitań i wiadomości, dane odbiorców oraz tożsamości. Lokalny adapter przechowuje konfigurację gniazda i token API po stronie serwera. [WebAdmin](WEBADMIN.md)
 
 ## Weryfikacja i odtworzenie
 

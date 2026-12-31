@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { MAX_STATUS_RESPONSE_BYTES } from "../src/lib/status.ts";
-import { snapshot as base, dashboardSnapshot as full } from "./fixtures.ts";
+import { chatConfiguration, snapshot as base, dashboardSnapshot as full } from "./fixtures.ts";
 
 const { dashboard } = full;
 
@@ -100,18 +100,27 @@ test("Chat displays and exports a saturated queue counter in both locales", asyn
   await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
     ...full,
     chat: { ...base.chat, queued: Number(queued) },
+    chat_configuration: chatConfiguration,
     dashboard: { ...dashboard, chat_queued: queued },
   } }));
   await page.goto("/#chat");
   const value = page.getByTestId("chat-queue-statistics").locator(".metric-value").first();
   await expect(value).toHaveText("18,446,744,073,709,551,615");
+  const configuration = page.getByTestId("chat-configuration");
+  await expect(configuration.getByRole("heading", { name: "Effective chat settings" })).toBeVisible();
+  await expect(configuration.getByText("4,096", { exact: true })).toBeVisible();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export snapshot", exact: true }).click();
   const exported = JSON.parse(await readFile((await (await download).path())!, "utf8"));
   expect(exported.chat.queued).toBe(queued);
+  expect(exported.chat_configuration).toEqual(chatConfiguration);
 
   await page.getByRole("combobox").selectOption("pl");
   await expect(value).toHaveText(new Intl.NumberFormat("pl-PL").format(BigInt(queued)));
+  await expect(configuration.getByRole("heading", { name: "Obowiązujące ustawienia czatu" })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 780 });
+  await expect(configuration.getByText("Pojemność limitu bajtów po dekodowaniu")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await page.goto("/#dashboard");
   const dashboardChat = page.getByTestId("dashboard-chat");
   await expect(dashboardChat.getByText("Kopie w kolejce", { exact: true })).toBeVisible();

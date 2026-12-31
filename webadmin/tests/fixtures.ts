@@ -29,6 +29,16 @@ export const snapshot = {
   database: { enabled: false },
 };
 
+export const chatConfiguration = {
+  max_text_bytes: 4096,
+  public_enabled: true,
+  private_enabled: false,
+  actions_enabled: true,
+  welcome_enabled: false,
+  motd_enabled: true,
+  anti_flood: { max_messages_per_second: 5, message_burst: 10, max_bytes_per_second: 32768, byte_burst: 131072 },
+};
+
 export const searchSnapshot = {
   statistics: { queries_received: 1, queries_routed: 2, queries_rejected: 3, queries_rate_limited: 4, queries_ignored: 5, query_errors: 6,
     query_queued: 7, query_unavailable: 8, query_refused: 9, query_canceled: 10,

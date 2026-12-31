@@ -11,6 +11,8 @@ import { parseSearch } from "./search-status.ts";
 import type { SearchSnapshot } from "./search-status.ts";
 import { parseConfiguration } from "./configuration.ts";
 import type { StartupConfiguration } from "./configuration.ts";
+import { parseChatConfiguration } from "./chat-configuration.ts";
+import type { ChatConfiguration } from "./chat-configuration.ts";
 import { isHubDescription, isHubName, isHubProfileField, isSendUserInfo, parseBotProfile } from "./hub-name.ts";
 import { parseShareLimits, parseUserCapacityUsage, parseUserLimitConfiguration, parseUserLimitOverrides, parseUserLimits } from "./user-limits.ts";
 import type { ShareLimits, UserCapacityUsage, UserLimitConfiguration, UserLimitOverrides, UserLimits } from "./user-limits.ts";
@@ -69,6 +71,7 @@ export interface HubSnapshot {
     unavailable: StatusCounter;
     refused: StatusCounter;
   };
+  chat_configuration?: ChatConfiguration;
   kick?: KickSnapshot;
   ban_refresh?: BanRefreshSnapshot;
   mute?: MuteSnapshot;
@@ -280,6 +283,7 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
     throw new Error("Invalid API schema");
   }
   const configuration = root.configuration === undefined ? undefined : parseConfiguration(root.configuration);
+  const chatConfiguration = root.chat_configuration === undefined ? undefined : parseChatConfiguration(root.chat_configuration);
   if(configuration && configuration.database.enabled !== database.enabled) throw new Error("Inconsistent database configuration");
   const kick = root.kick === undefined ? undefined : parseKick(root.kick);
   const ban_refresh = root.ban_refresh === undefined ? undefined : parseBanRefresh(root.ban_refresh);
@@ -375,6 +379,7 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
     users: userValues,
     ...(root.user_capacity === undefined ? {} : { user_capacity: parseUserCapacityUsage(root.user_capacity) }),
     chat: chatValues,
+    ...(chatConfiguration === undefined ? {} : { chat_configuration: chatConfiguration }),
     database: { enabled: database.enabled,
       ...(database.enabled && database.reachable !== undefined ? { reachable: database.reachable } : {}),
       ...(database.checked_unix_ms === undefined ? {} : { checked_unix_ms: database.checked_unix_ms }) },

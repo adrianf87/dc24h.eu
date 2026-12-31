@@ -139,6 +139,7 @@ struct Statistics {
     std::optional<users::CapacityStatus> user_capacity_status{};
     std::optional<std::int64_t> observed_unix_ms{};
     std::optional<std::chrono::steady_clock::time_point> observed_at{};
+    std::optional<chat::EffectiveSettings> chat_settings{};
 };
 
 class TcpServer final {

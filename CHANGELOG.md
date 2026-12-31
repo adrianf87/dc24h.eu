@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Publish active chat modes, decoded text and Anti-Flood limits, and greeting switches in the authenticated status API and both WebAdmin Chat views.
+- Check the current chat policy before dispatching a prepared message. Preserve flood observations across reloads that change only greetings or other hub settings.
+- Keep Anti-Flood notices optional when queue space or memory is tight. Pass each fixed chat outcome directly to the rate-limited log even after its aggregate counter saturates.
+
 ## dc24h.eu RC.2 Build 96
 
 - Preserve the UTF-8 BOM, existing translations and line endings when the Linux installer adds missing language entries during an upgrade.

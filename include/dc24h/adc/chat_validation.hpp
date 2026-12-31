@@ -2,7 +2,7 @@
 
 #include "dc24h/adc/msg.hpp"
 #include "dc24h/chat/core.hpp"
-#include "dc24h/chat/settings.hpp"
+#include "dc24h/chat/policy.hpp"
 
 namespace dc24h::adc {
 enum class ChatValidationError {

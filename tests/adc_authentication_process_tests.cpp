@@ -1555,15 +1555,19 @@ void owner_reload(const Suite& suite) {
     includes(host, R"(System:\sLinux)");
     includes(host, R"(Architecture:\s)");
 
+    const auto original_chat = config.api().at("chat_configuration");
+    expect_equal(original_chat.at("public_enabled"), true);
+    expect_equal(original_chat.at("motd_enabled"), false);
     write_private_file(profile, "name=Reloaded\ndescription=Direct Connect\ntopic=\n");
-    write_private_file(hublist, "[hublist]\nregistration_interval=31536001\n");
-    includes(owner.command("!reload"), R"(Configuration\sreload\srefused)");
-    expect_equal(config.api().at("server").at("hub_name"), "Original");
-
-    write_private_file(hublist, "[hublist]\nregistration_interval=3600\n");
     write_private_file(config.directory.path / "motd.txt", "Reloaded MOTD\n");
     write_private_file(config.ini, replaced(read_file(config.ini), "welcome_message=Authentication ready.",
                                             "welcome_message=New welcome.\nmotd_file=motd.txt\npublic_enabled=off"));
+    write_private_file(hublist, "[hublist]\nregistration_interval=31536001\n");
+    includes(owner.command("!reload"), R"(Configuration\sreload\srefused)");
+    expect_equal(config.api().at("server").at("hub_name"), "Original");
+    expect_equal(config.api().at("chat_configuration"), original_chat);
+
+    write_private_file(hublist, "[hublist]\nregistration_interval=3600\n");
     owner.chat("!reload");
     const std::vector<std::string> replies{owner.line(), owner.line()};
     expect_equal(owner.bot_reply(pick_prefix(replies, "DMSG ")), R"(Hub\sconfiguration\sreloaded)");
@@ -1573,6 +1577,11 @@ void owner_reload(const Suite& suite) {
     }
     expect_equal(config.api(hublist_api).at("registration_interval"), 3600);
     includes(guest.command("Regular chat"), R"(ISTA 125 Chat\soperation\sis\sdisabled)");
+    auto active_chat = original_chat;
+    active_chat["public_enabled"] = false;
+    active_chat["motd_enabled"] = true;
+    hub.wait_for([&] { return config.api().at("chat_configuration") == active_chat; });
+    excludes(config.api().dump(), {"New welcome.", "Reloaded MOTD"});
     includes(guest.command("!hubinfo"), R"(Hub:\sReloaded)");
     Peer newcomer(hub, config);
     newcomer.login("ReloadNewcomer", 82, R"(IMSG New\swelcome.)");

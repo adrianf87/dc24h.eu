@@ -42,11 +42,11 @@ Nie są liczone surowe ramki odrzucone przez parser, odmowy transportu/bezpiecze
 
 ## Network, API i WebAdmin
 
-Network publikuje dziewięć sum przez niezależne liczniki atomowe w dotychczasowym cyklu i przy wyjściu. Wątki API nie odczytują zmiennych modeli sesji/czatu. `/api/v1/status` otrzymuje stały obiekt liczbowy `chat`; nadal wymagane są prywatne gniazdo Unix i token bearer. Pola API są próbkowane niezależnie i mogą przejściowo pochodzić z różnych aktualizacji; podana równość nie jest gwarancją transakcyjnej migawki HTTP. Rozłączenia nie zerują sum procesu; restart je zeruje.
+Reaktor publikuje dziewięć sum w jednej migawce. Wątki API odczytują ją i po uwierzytelnieniu zwracają obiekt liczbowy `chat` w `/api/v1/status`. Sumy są zachowywane między rozłączeniami i zerują się po restarcie procesu.
 
 WebAdmin waliduje wszystkie dziewięć pól i zachowuje tylko pola z listy kontraktu. Do granicy bezpiecznych liczb całkowitych JavaScript używa liczb, a dla większych wartości wymaga zgodnych zapisów dziesiętnych z `dashboard`. Panel formatuje te wartości dokładnie aż do `UINT64_MAX` i zachowuje je jako ciągi znaków w eksporcie. Starsze odpowiedzi działają dla bezpiecznych liczb całkowitych. Podgląd pokazuje próby publiczne i prywatne, odmowy oraz Anti-Flood w US/PL. Przyjęcie do kolejki nie oznacza dostarczenia.
 
-Statystyki działają również przy wyłączonym lub niesprawnym logowaniu. Network wysyła stałe zdarzenie tylko po wzroście właściwego licznika wyniku; licznik nasycony na maksimum uint64 nie emituje kolejnych zdarzeń. Hub/Core nie wykonują I/O loggera, plików ani bazy.
+Statystyki i log korzystają z tego samego wyniku obsługi ramki. Po nasyceniu licznika kolejne zdarzenia nadal trafiają do modułu logowania. Zliczanie działa również przy wyłączonym logowaniu i błędach zapisu.
 
 ## Weryfikacja
 

@@ -4,7 +4,7 @@ Etap bazuje bezpośrednio na main `6d61edfdd2057a77f8c4722a1495cfa37bea7b19`, po
 
 ## Ustawienia startowe
 
-`chat::Settings` w `chat/settings.hpp` grupuje dotychczasowe FloodLimits, sprawdzoną `Policy` klienta i powitanie. Parser, walidacja po scaleniu ustawień i start Network korzystają z jednego modelu. Network kopiuje wartości do LoginHub; adaptery posiadają własne niemutowalne kopie polityki. Ustawienia są startowe: zmień INI i uruchom serwer ponownie. Nie dodano flag CLI, przeładowania, mutacji HTTP ani edycji ustawień przez WebAdmin.
+`chat::Settings` w `chat/settings.hpp` grupuje FloodLimits, sprawdzoną `Policy` klienta i ustawienia powitania. Hub waliduje te wartości podczas uruchamiania. Owner może zastosować zmiany polityki, powitania i MOTD poleceniem `!reload`. Zmiany tempa i pojemności limitów Anti-Flood obowiązują po restarcie. [Polecenia huba](HUB_COMMANDS.md)
 
 | Klucz `[chat]` | Domyślnie | Wartość / znaczenie |
 | --- | --- | --- |
@@ -48,6 +48,8 @@ Puste powitanie jest dozwolone tylko przy `welcome_enabled=off`. Inne niepuste w
 Limit tekstu liczy odkodowane bajty UTF-8, nie punkty kodowe, grafemy, nagłówki ani flagi. Emoji w czterech bajtach mieści się w limicie czterech bajtów; dodanie znaku ASCII przekracza limit. Białe znaki są zachowane. Pełny limit zakodowanej treści ADC 16384 bajtów plus LF nadal jest osobny i nie można go zwiększyć konfiguracją; rozwinięcia escape i metadane są do niego wliczane.
 
 Bezpośrednie adaptery publiczny/prywatny i MessageRouter używają polityki we wspólnym `validate_chat`. Pełna walidacja tekstu/SID/flag oraz gotowość i własność nadawcy pozostają pierwsze. Następnie limit skonfigurowanej długości poprzedza uprawnienia kanału/akcji. Legalna wiadomość ponad limit otrzymuje typowany `text_limit`; wyłączona operacja `disabled`. Polityka dotyczy wszystkich przyjętych klientów, bez ufania CT i tworzenia wyjątków dla operatorów/kont.
+
+Przed dodaniem do kolejki hub sprawdza długość, zakres i flagę akcji przygotowanej wiadomości według bieżącej polityki. Odmowa wyczerpuje jedyną próbę prywatnej wysyłki. Przeładowanie z tą samą polityką klienta zachowuje trwające obserwacje zalewania czatu.
 
 | Próba | Odpowiedź / dostarczenie |
 | --- | --- |

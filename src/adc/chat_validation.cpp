@@ -35,10 +35,10 @@ ChatValidationResult validate_chat(const chat::Core& core, users::SessionId send
         if (!directed) { return ChatValidationError::private_broadcast; }
         if (view->private_group != source) { return ChatValidationError::unsupported_group; }
     }
-    if (view->text.size() > policy.max_text_bytes) { return ChatValidationError::text_limit; }
-    if ((message.type == MessageType::broadcast && !policy.public_enabled) ||
-        (directed && !policy.private_enabled) ||
-        (view->third_person.value_or(false) && !policy.actions_enabled)) { return ChatValidationError::disabled; }
+    const auto scope = directed ? chat::Scope::private_chat : chat::Scope::public_chat;
+    if (const auto error = policy.check(scope, view->text.size(), view->third_person.value_or(false))) {
+        return *error == chat::PolicyError::text_limit ? ChatValidationError::text_limit : ChatValidationError::disabled;
+    }
     return *view;
 }
 } // namespace dc24h::adc

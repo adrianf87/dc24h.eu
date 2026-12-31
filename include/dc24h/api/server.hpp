@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dc24h/chat/policy.hpp"
 #include "dc24h/chat/statistics.hpp"
 #include "dc24h/admin/kick.hpp"
 #include "dc24h/bans/bans.hpp"
@@ -89,6 +90,7 @@ struct Snapshot {
     std::uint64_t user_limit_revision{};
     std::optional<std::int64_t> observed_unix_ms{};
     std::optional<std::chrono::steady_clock::time_point> observed_at{};
+    std::optional<chat::EffectiveSettings> chat_settings{};
 };
 // Fixed read-only summary of counters already stored on Snapshot. Decimal
 // strings keep the full uint64 range. No SQL, secrets, names or derived rates.

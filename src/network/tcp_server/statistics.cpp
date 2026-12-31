@@ -70,6 +70,7 @@ void TcpServer::Reactor::publish_statistics(std::optional<Clock::time_point> wor
     totals.login_last_ms = sessions.login_last_ms;
     totals.login_max_ms = sessions.login_max_ms;
     totals.chat = login.chat_statistics();
+    totals.chat_settings = login.chat_settings();
     totals.search = login.search_statistics();
     totals.transfers = login.transfer_statistics();
     totals.kick = login.kick_statistics();

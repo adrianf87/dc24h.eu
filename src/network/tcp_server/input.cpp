@@ -14,20 +14,14 @@ void TcpServer::Reactor::record_frame(Iterator found, std::uint64_t token, std::
             log_adc_input(server.logger_, "adc_frame_dropped", token, connection, frame_input_bytes, "identity_limit");
             return; // No INF validation/Tiger work on a denied attempt.
         }
-        const auto before_chat = login.chat_statistics();
         const bool was_closing = login.closing(token);
-        login.receive(token, *message, chat::FloodClock::now(), frame_input_bytes);
+        const auto chat_event = login.receive(token, *message, chat::FloodClock::now(), frame_input_bytes);
         if (!was_closing && login.closing(token)) { log_peer("closing", token, connection); }
         if (!was_closing && login.session_model(token).terminal_cause() == Cause::authentication_limit) {
             count_security_close(connection);
             warn_once(Warning::authentication_limit,"Authentication attempt limit reached; connection closed");
         }
-        const auto after_chat = login.chat_statistics();
-        for (std::size_t i = 0; i < chat::event_names.size(); ++i) {
-            if (before_chat.values[i+1] != after_chat.values[i+1]) {
-                server.logger_.chat_event(static_cast<chat::Event>(i));
-            }
-        }
+        if (chat_event) { server.logger_.chat_event(*chat_event); }
     } else if (std::holds_alternative<adc::KeepAlive>(result)) {
         ++totals.adc_keepalives;
         ++connection.keepalives;

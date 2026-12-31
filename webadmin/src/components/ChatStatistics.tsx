@@ -9,6 +9,24 @@ export function ChatStatistics({ snapshot, t, number }: {
   number: (value: number | string | undefined) => string;
 }) {
   const chat = snapshot?.chat;
+  const settings = snapshot?.chat_configuration;
+  const flood = settings?.anti_flood;
+  const switchLabel = (enabled: boolean) => enabled ? t.enabled : t.disabled;
+  const fields = settings ? [
+    [t.chatTextLimit, number(settings.max_text_bytes)],
+    [t.publicChat, switchLabel(settings.public_enabled)],
+    [t.privateChat, switchLabel(settings.private_enabled)],
+    [t.chatActions, switchLabel(settings.actions_enabled)],
+    [t.chatWelcome, switchLabel(settings.welcome_enabled)],
+    [t.chatMotd, switchLabel(settings.motd_enabled)],
+    [t.chatAntiFlood, switchLabel(Boolean(flood))],
+    ...(flood ? [
+      [t.chatMessagesPerSecond, number(flood.max_messages_per_second)],
+      [t.chatMessageBurst, number(flood.message_burst)],
+      [t.chatBytesPerSecond, number(flood.max_bytes_per_second)],
+      [t.chatByteBurst, number(flood.byte_burst)],
+    ] : []),
+  ] : [];
   return (
     <div className="chat-statistics" data-testid="chat-details">
       <p className="chat-scope">{t.chatScope}</p>
@@ -32,6 +50,15 @@ export function ChatStatistics({ snapshot, t, number }: {
           <Metric icon={ShieldCheck} label={t.chatRefused} value={number(chat?.refused)} hint={t.chatRefusedHint} color="amber" />
         </div>
       </section>
+      {snapshot && <section aria-labelledby="chat-settings-title" data-testid="chat-configuration">
+        <div className="section-heading"><h2 id="chat-settings-title">{t.chatSettingsTitle}</h2></div>
+        {settings ? <div className="card search-configuration">
+          {flood && <p className="chat-scope">{t.chatFloodSettingsNote}</p>}
+          <dl>{fields.map(([label, value]) => <div className="search-setting" key={label}>
+            <dt>{label}</dt><dd>{value}</dd>
+          </div>)}</dl>
+        </div> : <p>{t.chatSettingsUnavailable}</p>}
+      </section>}
     </div>
   );
 }

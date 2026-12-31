@@ -48,7 +48,7 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
             profile->send_user_info(), stats.listeners_started, stats.accept_cooldown,
             stats.connection_capacity_available, stats.accept_pauses, stats.transport_security,
             database_reachability.read(), stats.user_capacity_status,
-            profile->user_limit_revision, stats.observed_unix_ms, stats.observed_at};
+            profile->user_limit_revision, stats.observed_unix_ms, stats.observed_at, stats.chat_settings};
     }, dc24h::api::FailureHandler{},
     database_enabled && stage4_private_auth
         ? dc24h::api::public_account_access_handler(database_options)

@@ -156,8 +156,13 @@ export async function exercise(executable: string, directory: string) {
     throw new Error("Hub user directory did not converge");
   }
   try {
-    const [health] = await Promise.all([fetch(url + "health"), status(0)]);
+    const [health, initial] = await Promise.all([fetch(url + "health"), status(0)]);
     assert.equal(health.status, 200);
+    assert.deepEqual(initial.chat_configuration, {
+      max_text_bytes: 16384, public_enabled: true, private_enabled: true, actions_enabled: true,
+      welcome_enabled: true, motd_enabled: false,
+      anti_flood: { max_messages_per_second: 5, message_burst: 10, max_bytes_per_second: 32768, byte_burst: 131072 },
+    });
     const readiness = execFileSync(executable, ["--ready", tokenFile], { encoding: "utf8", timeout: 5000 });
     assert.deepEqual(JSON.parse(readiness), { status: "ready" });
     assert.deepEqual(await users(0), { schema: 1, truncated: false, users: [] });
@@ -186,6 +191,13 @@ export async function exercise(executable: string, directory: string) {
           await second.until(`BMSG ${first.sid} test${round}`);
           second.socket.write(`BMSG ${second.sid} reply${round}\n`);
           await first.until(`BMSG ${second.sid} reply${round}`);
+          const direct = `DMSG ${first.sid} ${second.sid} direct${round} PM${first.sid}`;
+          first.socket.write(direct + "\n");
+          assert.equal(await second.until(`DMSG ${first.sid}`), direct);
+          const echo = `EMSG ${first.sid} ${second.sid} action${round} PM${first.sid} ME1`;
+          first.socket.write(echo + "\n");
+          const echoes = await Promise.all([first.until(`EMSG ${first.sid}`), second.until(`EMSG ${first.sid}`)]);
+          assert.deepEqual(echoes, [echo, echo]);
           const query = `DSCH ${first.sid} ${second.sid} ANWinSearch TOWinSearch${round}`;
           first.socket.write(query + "\n");
           assert.equal(await second.until(`DSCH ${first.sid}`), query);
@@ -220,7 +232,11 @@ export async function exercise(executable: string, directory: string) {
         await users(0);
       }
     }
-    assert.equal((await status(0)).chat.public_dispatches, 8);
+    const chat = (await status(0)).chat;
+    assert.deepEqual(chat, {
+      received: 16, public_dispatches: 8, private_dispatches: 8, rejected: 0, flood_limited: 0, errors: 0,
+      queued: 28, unavailable: 0, refused: 0,
+    });
     await reloadTls(executable, directory, listener, config.adcs_port);
     await rotateApiToken(executable, directory);
     console.log("ADC + ADCS login, chat, search, transfer, TLS reload, status and users passed");

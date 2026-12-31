@@ -287,6 +287,13 @@ void moderation_lifetimes() {
     require(hub.warn_verified(staff,8,"Private warning")==admin::KickError::none);
     require(drain(hub,8).find("Private\\swarning")!=std::string::npos && hub.last_warning(8));
     require(drain(hub,2).empty());
+    require(hub.observe_flood(staff, 8, "Flood observation") == admin::KickError::none);
+    hub.update_chat({}, std::nullopt, std::string("Updated MOTD"));
+    require(hub.observed_flood(staff, 8).has_value());
+    chat::Policy policy;
+    policy.actions_enabled = false;
+    hub.update_chat(policy, std::nullopt, std::string("Updated MOTD"));
+    require(!hub.observed_flood(staff, 8));
     hub.receive(2,parse("BMSG "+moderator+" !kickcheck\\sGuest88"));
     require(drain(hub,2).find("!kickconfirm\\s8")!=std::string::npos);
     hub.disconnect(8);

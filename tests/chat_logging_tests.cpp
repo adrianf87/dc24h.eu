@@ -47,20 +47,27 @@ void saturation() {
     stats.values.fill(std::numeric_limits<std::uint64_t>::max()-1);
     fail_allocations=true;
     { chat::Attempt a(&stats); a.dispatched(false,5,5,5); }
-    { chat::Attempt a(&stats); a.dispatched(false,5,5,5); }
+    std::optional<chat::Event> saturated_event;
+    {
+        chat::Attempt a(&stats);
+        a.dispatched(false,5,5,5);
+        saturated_event = a.counted_event();
+    }
     fail_allocations=false;
     require(stats.values[0]==UINT64_MAX && stats.values[2]==UINT64_MAX && stats.values[6]==UINT64_MAX &&
         stats.values[7]==UINT64_MAX && stats.values[8]==UINT64_MAX,"Chat totals wrapped");
+    require(saturated_event == chat::Event::private_dispatch, "A saturated counter hid a chat event");
 }
 void lifecycle() {
     LoginHub hub; std::string welcome;
     const auto source=join(hub,1,welcome), target=join(hub,2,welcome); (void)drain(hub,1);
     require(hub.chat_statistics()==chat::Statistics{},"Login/system welcome counted as client chat");
-    hub.receive(1,parse("BMSG "+source+" Secret ME1"));
-    hub.receive(1,parse("DMSG "+source+" "+target+" Secret PM"+source));
+    require(hub.receive(1,parse("BMSG "+source+" Secret ME1")) == chat::Event::public_dispatch, "Missing public outcome");
+    require(hub.receive(1,parse("DMSG "+source+" "+target+" Secret PM"+source)) == chat::Event::private_dispatch,
+        "Missing private outcome");
     hub.receive(1,parse("EMSG "+source+" "+target+" Secret PM"+source));
     hub.receive(1,parse("EMSG "+source+" "+source+" Secret PM"+source));
-    hub.receive(1,parse("DMSG "+source+" ZZZZ Secret"));
+    require(hub.receive(1,parse("DMSG "+source+" ZZZZ Secret")) == chat::Event::rejected, "Missing rejection outcome");
     require(hub.chat_statistics().values==std::array<std::uint64_t,9>{5,1,3,1,0,0,6,0,0},"Public/direct/echo/self or unavailable counters differ");
     (void)drain(hub,1); (void)drain(hub,2);
     const auto before=hub.chat_statistics();
@@ -68,7 +75,8 @@ void lifecycle() {
     require(hub.chat_statistics()==before,"Trusted IMSG counted as client chat");
     hub.receive(1,parse("BMSG "+target+" ForgedSecret"));
     require(hub.chat_statistics().values[0]==6 && hub.chat_statistics().values[3]==2,"Forged MSG missing rejection");
-    const auto closed=hub.chat_statistics(); hub.receive(1,parse("BMSG "+source+" ClosedSecret"));
+    const auto closed=hub.chat_statistics();
+    require(!hub.receive(1,parse("BMSG "+source+" ClosedSecret")), "Closing input reported a chat outcome");
     hub.disconnect(1,false); hub.disconnect(2,false);
     require(hub.chat_statistics()==closed && LoginHub{}.chat_statistics()==chat::Statistics{},"Cleanup changed totals or counters leaked between hubs");
 }
@@ -99,7 +107,7 @@ void command_classification() {
     std::string welcome;
     const auto source = join(hub, 1, welcome);
     const auto other = join(hub, 2, welcome);
-    hub.receive(1, parse("BMSG " + source + " !help"));
+    require(!hub.receive(1, parse("BMSG " + source + " !help")), "Allowed hub command reported a chat outcome");
     require(hub.chat_statistics() == chat::Statistics{}, "A valid hub command entered chat counters");
     hub.receive(1, parse("BMSG " + other + " !help"));
     require(hub.chat_statistics() == rejected, "Rejected source bypassed chat accounting in a command-shaped MSG");
