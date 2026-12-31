@@ -122,6 +122,7 @@ struct Peer {
     Clock::time_point accepted, last, received_at{}, output_deadline{Clock::time_point::max()};
     std::optional<Clock::time_point> eof, notify_sent_at;
     bool eof_pending{}, read_after_notify{};
+    bool tcp_send_closed{};
     std::optional<Cause> failure;
     std::optional<Event> diagnostic_event;
     adcs::IoResult tls_error{Io::complete};
@@ -614,7 +615,8 @@ private:
 
     void disconnect(Id id, Peer& peer) {
         const auto session_cause = hub.session_model(id).terminal_cause();
-        const auto cause = peer.failure.value_or(session_cause.value_or(Cause::peer_closed));
+        // After the final TCP reply has drained, retain the ADC close cause.
+        const auto cause = peer.failure && !peer.tcp_send_closed ? *peer.failure : session_cause.value_or(Cause::peer_closed);
         if (session_cause == Cause::output_limit || session_cause == Cause::authentication_limit) {
             count_security_close(peer);
         }
@@ -682,9 +684,26 @@ private:
         auto& peer = peers.at(id);
         const bool read = operation == &peer.rx;
         (read ? peer.reading : peer.writing) = false;
+        // Count completed I/O even if the session deadline or a close prevents
+        // further ADC processing. An ADCS write counts its plaintext only once
+        // every byte in the corresponding TLS output has completed.
+        if (ok && read) {
+            peer.wire_received += size;
+            if (!peer.tls) {
+                counts.received += size;
+                peer.received_bytes += size;
+            }
+        } else if (ok) {
+            peer.wire_sent += size;
+            const bool frame_sent = peer.commit != 0 && size == peer.wire.size() - peer.sent;
+            std::size_t application_bytes = size;
+            if (peer.tls) { application_bytes = frame_sent ? peer.commit : 0; }
+            counts.sent += application_bytes;
+            peer.sent_bytes += application_bytes;
+            if (frame_sent) { ++peer.sent_frames; }
+        }
         if (!peer.alive()) { return true; }
         const auto now = Clock::now();
-        if (ok) { (read ? peer.wire_received : peer.wire_sent) += size; }
         // Check before consuming a completion that could publish login readiness.
         if (!check_deadline(id, peer, now)) { disconnect(id, peer); return true; }
         if (!ok || (!read && !size)) {
@@ -700,10 +719,6 @@ private:
             }
         } else {
             peer.sent += size;
-            if (!peer.tls) {
-                counts.sent += size;
-                peer.sent_bytes += size;
-            }
             peer.output_deadline = now + limits.output_timeout;
             if (peer.sent == peer.wire.size()) {
                 peer.wire.clear();
@@ -712,11 +727,6 @@ private:
                 // Commit protocol state only after the whole frame (including
                 // its encrypted records) has completed, never at WSASend.
                 if (peer.commit) {
-                    if (peer.tls) {
-                        counts.sent += peer.commit;
-                        peer.sent_bytes += peer.commit;
-                    }
-                    ++peer.sent_frames;
                     if (!hub.must_close(id) && hub.consume(id, peer.commit, now)) {
                         peer.negotiating = false;
                         limiter.complete_login(peer.ip);
@@ -758,7 +768,7 @@ private:
         case Deadline::none: return true;
         case Deadline::immediate: return false;
         case Deadline::terminal:
-            return peer.notify_sent_at ? false : peer.fail(Cause::close_timeout);
+            return (peer.notify_sent_at || peer.tcp_send_closed) ? false : peer.fail(Cause::close_timeout);
         case Deadline::handshake:
             count_security_close(peer);
             return peer.fail(Cause::handshake_timeout);
@@ -795,8 +805,6 @@ private:
     }
 
     bool decode(Id id, Peer& peer, std::string_view input, Clock::time_point read_at) {
-        peer.received_bytes += input.size();
-        counts.received += input.size();
         if (!check_deadline(id, peer, Clock::now())) { return false; }
         if (hub.closing(id)) { return true; }
         peer.last = std::max(peer.last, read_at);
@@ -922,19 +930,33 @@ private:
                 return peer.fail(Cause::tls_read_error, result.system_error);
             }
             const ClearInput clear_plaintext{clear.data(), result.bytes};
-            if (terminal) {
-                // Drain TLS control messages through the peer's close alert.
-                // ADC dispatch has already stopped for this session.
-                peer.received_bytes += result.bytes;
-                counts.received += result.bytes;
-            } else if (!decode(id, peer, {clear.data(), result.bytes}, peer.received_at)) { return false; }
+            peer.received_bytes += result.bytes;
+            counts.received += result.bytes;
+            if (!terminal && !decode(id, peer, {clear.data(), result.bytes}, peer.received_at)) { return false; }
         }
         return true;
+    }
+
+    bool drain_tcp(Peer& peer) {
+        if (!peer.tcp_send_closed) {
+            // Let Winsock deliver the final ADC reply before releasing the
+            // socket. The existing close deadline bounds the wait for peer FIN.
+            if (::shutdown(peer.socket.value, SD_SEND) == SOCKET_ERROR) {
+                peer.socket_error = WSAGetLastError();
+                return false;
+            }
+            peer.tcp_send_closed = true;
+        }
+        if (peer.received) {
+            OPENSSL_cleanse(peer.input.data(), std::exchange(peer.received, 0));
+        }
+        return !peer.eof && (peer.reading || peer.receive());
     }
 
     bool advance(Id id, Peer& peer) try {
         if (peer.writing) { return true; }
         if (!peer.wire.empty()) { return peer.send(); } // Partial completion.
+        if (peer.tcp_send_closed) { return drain_tcp(peer); }
         if (peer.notify_sent_at) {
             if (peer.notify_received) { return false; }
             if (std::exchange(peer.read_after_notify, false) || peer.received || peer.eof_pending) {
@@ -963,7 +985,8 @@ private:
             }
         }
         if (peer.wire.empty() && hub.must_close(id)) {
-            if (!peer.tls || peer.handshake) { return false; }
+            if (!peer.tls) { return drain_tcp(peer); }
+            if (peer.handshake) { return false; }
             const auto result = peer.tls->send_close_notify();
             if (result.status != Io::complete && result.status != Io::closed) {
                 peer.tls_error = result;

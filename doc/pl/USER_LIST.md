@@ -12,7 +12,7 @@ Etap powstał z main `b191141ad1cfa5a6a915945b5a934fe82640340e` po scaleniu alph
 
 `SessionManager::public_users(after, limit)` zwraca tylko identyfikatory identified/ready w kolejności rosnącej, ściśle za kursorem. Nie kopiuje User/profilu. Limit wynosi 1–256 (domyślnie 64); błędny rzuca invalid_argument. Pomija accepted/negotiating/closing/closed. UserRegistry nadal rezerwuje klucze closing/closed do usunięcia; publiczne członkostwo i liczba rezerwacji są różne. Strony są niezależnymi odczytami jednego właściciela, nie transakcją między wątkami.
 
-UserList odczytuje strony po 256 ID aż do końca listy. Indeks członkostwa wskazuje modele w fazach identified i ready według rosnących identyfikatorów sesji. Odczyt strony zaczyna się bezpośrednio za kursorem i przegląda tylko publiczne sesje. Hub dodaje wpis podczas identyfikacji i usuwa go, gdy sesja opuszcza publiczną listę. Rezerwacje SID, CID i nicka zwalnia później, podczas sprzątania.
+UserList odczytuje strony po 256 ID aż do końca listy. Każda strona scala indeksy sesji zidentyfikowanych i gotowych według rosnących ID, zaczynając tuż za kursorem. Hub tworzy wpis podczas identyfikacji, przenosi ten sam węzeł do indeksu gotowych sesji po zakończeniu powitania i usuwa go przy zamykaniu. Lista administracyjna odczytuje bezpośrednio indeks gotowych sesji. Hub zwalnia rezerwacje SID, CID i nicka później, podczas sprzątania.
 
 ## Walidacja i limity
 

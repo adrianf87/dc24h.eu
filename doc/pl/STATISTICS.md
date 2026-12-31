@@ -54,6 +54,8 @@ Pola w JSON API mają postać liczb. Dostęp do nich wymaga zgodności UID dla g
 
 ## WebAdmin i zgodność
 
+Lokalny WebAdmin stosuje limit odpowiedzi statusu 24 KiB dla gniazda uniksowego, interfejsu Windows i odczytu w przeglądarce. W limicie mieszczą się pełne dane konfiguracji i pojemności wraz z licznikami łącznymi.
+
 Przegląd pokazuje online, szczyt, poprawne logowania i zamknięte połączenia. Połączenia pokazują szczyt gniazd, wszystkie odmowy i sumy bajtów. Domyślny język to EN/US, dostępny jest PL. Dotychczasowy monitoring, nawigacja i wykres pozostają dostępne. Nieznane pola są usuwane przed wyświetleniem/eksportem. Brak lub błędna wartość licznika unieważnia odczyt, usuwa stare wartości i wyłącza eksport.
 
 Starsze klienty v1 mogą ignorować nowe pola. Ten WebAdmin należy uruchamiać z alpha-0.3.13 lub późniejszym serwerem implementującym te pola; parser nie zastępuje brakujących danych zerami. Bez nowych opcji konfiguracji, zależności, migracji SQL i poleceń ADC. Konta, trwałe metryki, szybkości, histogramy, statystyki poszczególnych użytkowników i zdalna administracja pozostają planami.

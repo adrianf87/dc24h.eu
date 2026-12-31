@@ -248,6 +248,8 @@ The Stage IV WebAdmin uses `POST /stage4/v1/admin` with operation `hub.profile.s
 
 Both profile APIs accept `bot_nickname` and `bot_description` together with the hub fields. These settings are stored in `[hub] profile_file` and appear in the `server` object of the status response.
 
+The bot nickname can contain up to 256 UTF-8 bytes. Names and descriptions must remain NFC when combined with their ADC field names (`NI` and `DE`). Invalid values are rejected before the profile is saved.
+
 Both profile APIs also accept an optional `send_user_info` field alongside `name`, `description` and `topic`. Send the string `"0"` to disable the private login message or `"1"` to enable it. The saved value is returned as a number in `send_user_info` and in `server.hub_send_user_info` on status reads. Omitting the field preserves the saved value.
 
 The share limits endpoint accepts form fields `scope`, `min_share` and `max_share`. Use `global` or a role key as the scope. It returns byte counts as decimal strings in `limits` and the edit capability in `editable`. The status response includes the same bounds under `server.share_limits`. The panel sends `hub.share.set` to `POST /stage4/v1/admin` with byte counts and a CSRF token. Writes require `configuration.manage`. HTTP 400 `invalid_share_limits` indicates an invalid value or conflicting bounds.

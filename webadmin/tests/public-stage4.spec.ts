@@ -945,6 +945,7 @@ test("the TLS panel displays the timer result and only Owners can change it", as
 
 test("WebAdmin saves the hub profile, bot profile and login message setting", async ({ page }) => {
   const csrf = "a".repeat(64);
+  const botNickname = "Ż".repeat(128);
   const language = { code: "us", available: ["us", "pl"], editable: true };
   const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect",
     hub_topic: "", hub_name_editable: true, hub_profile_editable: true,
@@ -970,28 +971,35 @@ test("WebAdmin saves the hub profile, bot profile and login message setting", as
     if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.profile.set") {
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
       expect(request.postDataJSON()).toEqual({ operation: "hub.profile.set", name: "Polska",
-        description: "Polska Północ", topic: "Środowe rozmowy", bot_nickname: "PanelBot",
+        description: "Polska Północ", topic: "Środowe rozmowy", bot_nickname: botNickname,
         bot_description: "Odpowiedzi huba", send_user_info: "1" });
       server.hub_send_user_info = 1;
       return route.fulfill({ json: { schema: 1, data: { name: "Polska", description: "Polska Północ",
-        topic: "Środowe rozmowy", bot_nickname: "PanelBot", bot_description: "Odpowiedzi huba",
+        topic: "Środowe rozmowy", bot_nickname: botNickname, bot_description: "Odpowiedzi huba",
         send_user_info: 1, editable: true } } });
     }
     return route.fulfill({ status: 404, json: { error: "not_found" } });
   });
   await page.goto("/public-stage4/index.html");
   await page.getByRole("link", { name: "Profil huba", exact: true }).click();
-  await page.getByLabel("Edytuj opis huba").fill("Polska Północ");
+  const description = page.getByLabel("Edytuj opis huba");
+  const save = page.getByRole("button", { name: "Zapisz profil huba" });
+  await description.fill("\u0301Opis");
+  await save.click();
+  await expect(description).toHaveJSProperty("validationMessage",
+    "Wpisz jeden wiersz tekstu w formie NFC zgodnej z ADC, do 256 bajtów UTF-8.");
+  await description.fill("Polska Północ");
   await page.getByLabel("Edytuj temat huba").fill("Środowe rozmowy");
   await expect(page.getByLabel("Nick bota")).toHaveValue("dc24h.eu");
-  await page.getByLabel("Nick bota").fill("PanelBot");
+  await page.getByLabel("Nick bota").fill(botNickname);
   await page.getByLabel("Opis bota").fill("Odpowiedzi huba");
   const sendUserInfo = page.getByRole("checkbox", { name: "Wysyłaj użytkownikowi dane po zalogowaniu" });
   await expect(sendUserInfo).not.toBeChecked();
   await sendUserInfo.check();
-  await page.getByRole("button", { name: "Zapisz profil huba" }).click();
+  await save.click();
+  await expect(page.getByText("Zapisano zmianę.", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Edytuj temat huba")).toHaveValue("Środowe rozmowy");
-  await expect(page.getByLabel("Nick bota")).toHaveValue("PanelBot");
+  await expect(page.getByLabel("Nick bota")).toHaveValue(botNickname);
   await expect(sendUserInfo).toBeChecked();
   const languageSelect = page.getByLabel("Język komunikatów");
   await expect(languageSelect).toHaveValue("us");

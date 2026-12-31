@@ -133,11 +133,15 @@ void contract() {
 }
 void pagination() {
     Fixture fixture;
-    for (std::uint64_t number = 1; number <= 260; ++number) { fixture.add(number); }
+    for (std::uint64_t number = 1; number <= 260; ++number) {
+        fixture.add(number);
+        if (number % 2 == 0) { fixture.complete_welcome(number); }
+    }
     auto& joining = fixture.add(261,false);
     const auto result = fixture.prepare(261);
     const auto& plan = std::get<adc::InitialUserList>(result);
     require(plan.frames().size() == 262 && plan.frames().back()->message.source == joining.sid(), "User list truncated at a page boundary");
+    require(plan.online_users() == 131, "Welcome summary counted synchronizing members as ready");
     for (std::size_t index = 1; index <= 260; ++index) {
         require(plan.frames()[index]->message.source == fixture.clients.at(index)->sid(), "User order changed across membership pages");
         require(plan.frames()[index]->wire == std::get<std::string>(adc::serialize(plan.frames()[index]->message)), "Paged welcome encoding drifted");

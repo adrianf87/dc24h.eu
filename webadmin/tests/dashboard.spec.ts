@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { MAX_STATUS_RESPONSE_BYTES } from "../src/lib/status.ts";
 import { snapshot as base, dashboardSnapshot as full } from "./fixtures.ts";
 
 const { dashboard } = full;
@@ -65,12 +66,14 @@ test("a malformed dashboard clears the snapshot", async ({ page }) => {
 test("Connections displays and exports exact application byte totals in both locales", async ({ page }) => {
   const received = "9007199254740993";
   const sent = "18446744073709551615";
+  const json = JSON.stringify({
+    ...full,
+    network: { ...base.network, received_bytes: received, sent_bytes: sent },
+    dashboard: { ...dashboard, bytes_received: received, bytes_sent: sent },
+  });
+  let body = json + " ".repeat(MAX_STATUS_RESPONSE_BYTES - Buffer.byteLength(json));
   await page.route("**/admin-api/v1/status", (route) => route.fulfill({
-    json: {
-      ...full,
-      network: { ...base.network, received_bytes: received, sent_bytes: sent },
-      dashboard: { ...dashboard, bytes_received: received, bytes_sent: sent },
-    },
+    contentType: "application/json", body,
   }));
   await page.goto("/#connections");
   const counters = page.getByTestId("connection-statistics").locator(".metric-value");
@@ -85,6 +88,11 @@ test("Connections displays and exports exact application byte totals in both loc
   await expect(page.getByText("Odebrane bajty", { exact: true })).toBeVisible();
   await expect(counters.nth(2)).toHaveText(new Intl.NumberFormat("pl-PL").format(BigInt(received)));
   await expect(counters.nth(3)).toHaveText(new Intl.NumberFormat("pl-PL").format(BigInt(sent)));
+
+  body += " ";
+  await page.getByRole("button", { name: "Odśwież teraz" }).click();
+  await expect(page.getByText("Nieprawidłowa odpowiedź API", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Eksportuj stan" })).toBeDisabled();
 });
 
 test("Chat displays and exports a saturated queue counter in both locales", async ({ page }) => {

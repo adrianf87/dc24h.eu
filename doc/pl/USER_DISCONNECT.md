@@ -32,6 +32,8 @@ Po zwolnieniu źródła LoginHub przechwytuje bad_alloc przy tworzeniu publiczne
 
 Dotychczasowy protokół końcowy pozostaje: ograniczone własne ISTA → własne IQUI → zamknięcie przy odpowiednich odrzuceniach, z zachowaniem częściowego początku kolejki i dotychczasowego terminu opróżnienia. Po zakończeniu źródła publiczne odejście podlega opisanej sekwencji. EOF, reset, błąd TLS, odrzucenie protokołu/statusu, timeout i limity zasobów używają wspólnego sprzątania. Wyłączenie serwera jawnie wyłącza publiczne ogłoszenia podczas zamykania wszystkich połączeń, unikając zbędnego rozsyłania QUI. Nie dodano wymiany TLS close_notify ani nieograniczonego oczekiwania na wyjście.
 
+Po zapisaniu ostatniej odpowiedzi ADC hub na Windows zamyka kierunek wysyłania. Odrzuca dalsze dane wejściowe i czeka na EOF od klienta w granicach dotychczasowego terminu zamknięcia, po czym zwalnia sesję.
+
 Nie dodano zależności, ustawień konfiguracji, kontraktu SQL/API, funkcji WebAdmin ani klucza tłumaczeń. Domyślny pozostaje EN/US UTF-8 z istniejącymi katalogami languages/us i languages/pl. Trwałe konta, czat, wyszukiwanie i transfery pozostają planem.
 
 ## Weryfikacja

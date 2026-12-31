@@ -6,7 +6,7 @@ import { CERTIFICATE_TARGETS, isCertbotDirectory, isWindowsAcmeDirectory, parseC
 import { EDITABLE_SETTINGS, validSetting } from "../src/lib/configuration-editor.ts";
 import type { EditableSetting } from "../src/lib/configuration-editor.ts";
 import { parseHubServiceResult } from "../src/lib/hub-service.ts";
-import { isBotNickname, isHubName, isHubProfileField, parseHubName, parseHubProfile } from "../src/lib/hub-name.ts";
+import { isBotNickname, isHubDescription, isHubName, isHubProfileField, parseHubName, parseHubProfile } from "../src/lib/hub-name.ts";
 import {
   HUBLIST_INTERVAL_MAX, isHublistAddress, isHublistEntryAddress, isHublistEntryNumber, isHublistMetadata,
   isHublistPort, isHublistPublished, isHublistTargets, isHublistWebsite, parseHublistSettings,
@@ -83,11 +83,12 @@ function parseHubLanguage(value: unknown) {
 const hublistSettingsFields = {
   enabled: switchValue, ping_enabled: switchValue, register_on_startup: switchValue,
   registration_interval: (value: string) => decimal(value) && Number(value) <= HUBLIST_INTERVAL_MAX,
-  address: isHublistAddress, website: isHublistWebsite, network: isHublistMetadata, owner: isHublistMetadata,
+  address: isHublistAddress, website: isHublistWebsite,
+  network: (value: string) => isHublistMetadata(value, "NE"), owner: (value: string) => isHublistMetadata(value, "OW"),
   published: isHublistPublished,
 };
 const hublistEntryValue = { entry: (value: string) => value === "", address: isHublistEntryAddress, port: isHublistPort };
-const botFields = { bot_nickname: isBotNickname, bot_description: isHubProfileField };
+const botFields = { bot_nickname: isBotNickname, bot_description: isHubDescription };
 const sendUserInfoField = { send_user_info: (value: string) => value === "0" || value === "1" };
 
 const operations = {
@@ -96,7 +97,7 @@ const operations = {
   "session.idle.set": { writes: true, fields: { seconds: value => id(value) && Number(value) <= maxStage4SessionIdleSeconds },
     parse: parseSessionIdle },
   "hub.name.set": { writes: true, fields: { name: isHubName }, parse: parseHubName },
-  "hub.profile.set": { writes: true, fields: { name: isHubName, description: isHubProfileField, topic: isHubProfileField },
+  "hub.profile.set": { writes: true, fields: { name: isHubName, description: isHubDescription, topic: isHubProfileField },
     parse: parseHubProfile },
   "hub.language.get": { fields: {}, parse: parseHubLanguage },
   "hub.language.set": { writes: true, fields: { code: languageCode }, parse: parseHubLanguage },

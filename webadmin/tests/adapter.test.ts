@@ -241,7 +241,7 @@ test("response byte cap, deadline and upstream truncation release slots", async 
       res.write("{", () => res.destroy());
       return;
     }
-    const size = behavior === "exact" ? 16_384 : 16_385;
+    const size = 24 * 1024 + (behavior === "exact" ? 0 : 1);
     res.end(base.slice(0, -2) + "x".repeat(size - Buffer.byteLength(base)) + '"}');
   });
   assert.equal((await get()).status, 200);

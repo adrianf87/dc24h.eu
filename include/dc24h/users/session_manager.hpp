@@ -173,9 +173,10 @@ private:
     NearLimitTime sessions_near_limit_, users_near_limit_;
     std::uint64_t greatest_id_{};
     std::map<std::uint64_t, std::unique_ptr<Session>> sessions_;
-    // Visible membership in lifetime order, independent of SID/CID reservations.
-    // Pointers are valid while the corresponding model remains in sessions_.
-    std::map<std::uint64_t, const Session*> public_members_;
+    // Both indexes hold public members in lifetime order. Moving a node to
+    // ready_members_ keeps readiness allocation-free and bounds ready-only reads.
+    std::map<std::uint64_t, const Session*> identified_members_;
+    std::map<std::uint64_t, const Session*> ready_members_;
     UserRegistry users_;
     NickManager nicknames_;
 };

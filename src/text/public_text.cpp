@@ -1,6 +1,7 @@
 #include "dc24h/text/public_text.hpp"
 #include "dc24h/text/nfc.hpp"
 
+#include <string>
 #include <utf8proc.h>
 
 namespace dc24h::text {
@@ -31,7 +32,8 @@ bool valid_hub_name(std::string_view value) {
             static_cast<utf8proc_ssize_t>(value.size() - offset), &codepoint));
         if (codepoint != ' ' && utf8proc_category(codepoint) == UTF8PROC_CATEGORY_ZS) { return false; }
     }
-    return true;
+    // The ADC encoder checks the whole NI parameter, including its field name.
+    return check_nfc(std::string("NI").append(value)) == NfcCheck::valid;
 }
 bool valid_chat_text(std::string_view value) {
     if (value.empty() || value.size()>max_chat_text_bytes) { return false; }

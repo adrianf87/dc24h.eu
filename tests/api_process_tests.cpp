@@ -230,6 +230,8 @@ void hub_name(const Programs& programs) {
     require(fx.get(name_route) == Json{{"name", "Polska"}, {"editable", true}});
     fx.post(name_route, {{"name", "Europe"}}, 401, false);
     fx.post(name_route, {{"name", "Europe\nNowa linia"}}, 400);
+    // A standalone combining acute accent is NFC. Following the I in NI it is not.
+    fx.post(name_route, {{"name", "\u0301Polska"}}, 400);
     require(read_file(file) == "Polska\n");
     constexpr auto updated = "Europe Północ";
     constexpr auto inf = R"( NIEurope\sPółnoc )";
@@ -262,6 +264,11 @@ void hub_profile(const Programs& programs) {
     expected.update(Json{{"name", "Polska"}, {"description", "Direct Connect Polska"}, {"topic", "Rozmowy"}});
     require(fx.get(profile_route) == expected);
     fx.post(profile_route, {{"name", "Polska"}, {"description", "Zażółć\ntest"}, {"topic", "Środa"}}, 400);
+    fx.post(profile_route, {{"name", "Polska"}, {"description", "\u0301Opis"}, {"topic", "Środa"}}, 400);
+    fx.post(profile_route, {{"name", "Polska"}, {"description", "Opis"}, {"topic", "Środa"},
+        {"bot_nickname", "\u0301Pomoc"}, {"bot_description", "Pomoc huba"}}, 400);
+    fx.post(profile_route, {{"name", "Polska"}, {"description", "Opis"}, {"topic", "Środa"},
+        {"bot_nickname", "Pomoc"}, {"bot_description", "\u0301Pomoc huba"}}, 400);
     std::string long_topic;
     for (int i = 0; i < 129; ++i) {
         long_topic += "ę";
@@ -540,6 +547,8 @@ void hublist_settings(const Programs& programs) {
         return fx.post(hublist_route, body, code);
     };
     save({{"targets", "https://owner:secret@hub.example.test/register"}}, 400);
+    save({{"network", "\u0301Europe Network"}}, 400);
+    save({{"owner", "\u0300Public Owner"}}, 400);
     require(read_file(settings) == "[hublist]\nenabled=off\n");
     require(save().at("registration").is_null());
     no_registration();

@@ -54,6 +54,8 @@ The additive fields use numeric JSON values and are protected by the same-UID Un
 
 ## WebAdmin and compatibility
 
+The local WebAdmin uses a 24 KiB status response limit for the Unix socket, Windows bridge, and browser polling. This leaves room for complete configuration and capacity data alongside cumulative counters.
+
 Overview shows online, peak online, successful logins and closed connections. Connections shows peak peers, all admission refusals and raw received/sent byte totals. Labels and hints are EN/US by default with PL available. Existing monitoring/navigation/chart behavior stays available. Unknown response fields are stripped before browser rendering/export. Missing/invalid counters make the snapshot unavailable, clear stale values and disable export.
 
 Older v1 consumers can ignore the added fields. Deploy this WebAdmin with alpha-0.3.13 or later implementing these fields; the stricter new parser intentionally does not invent zero statistics for an older backend. There are no new configuration options, dependencies, SQL migrations or ADC wire commands. Accounts, long-term metrics storage, rates, histograms, per-user statistics and remote administrative access remain future work.

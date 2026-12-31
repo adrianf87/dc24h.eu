@@ -247,6 +247,8 @@ WebAdmin etapu IV wysyła `POST /stage4/v1/admin` z operacją `hub.profile.set` 
 
 Do zapisu profilu można dołączyć jednocześnie `bot_nickname` i `bot_description` w obu interfejsach API. Pola zapisują się w `[hub] profile_file` i są dostępne w obiekcie `server` odpowiedzi statusu.
 
+Nick bota może mieć do 256 bajtów UTF-8. Nazwy i opisy muszą zachować formę NFC po połączeniu z nazwą pola ADC (`NI` lub `DE`). Błędne wartości są odrzucane przed zapisem profilu.
+
 Oba interfejsy API profilu przyjmują też opcjonalne pole `send_user_info` obok `name`, `description` i `topic`. Wartość tekstowa `"0"` wyłącza prywatną wiadomość po zalogowaniu, a `"1"` ją włącza. API zwraca zapisaną wartość jako liczbę w `send_user_info` oraz w `server.hub_send_user_info` odpowiedzi statusu. Pominięcie pola zachowuje zapisaną wartość.
 
 Limit udziału zapisuje się formularzem z polami `scope`, `min_share` i `max_share`. Zakres to `global` lub klucz rangi. Odczyt zwraca bajty jako ciągi dziesiętne w `limits` i dostępność zapisu w `editable`. Te same granice udostępnia `server.share_limits` w statusie. Panel wysyła `hub.share.set` do `POST /stage4/v1/admin` z granicami w bajtach i tokenem CSRF. Zapis wymaga `configuration.manage`. Odpowiedź 400 `invalid_share_limits` oznacza nieprawidłową wartość lub sprzeczne granice.

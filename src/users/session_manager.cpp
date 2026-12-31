@@ -196,7 +196,7 @@ MutationResult SessionManager::identify(SessionId id, User user, TimePoint now, 
     if (nicknames_.owner(identity.nickname())) { return RegistryError::duplicate_nickname; }
     if (const auto error = user_capacity_error(role)) { return *error; }
     // Allocate the public membership node before committing any reservations.
-    decltype(public_members_) staged;
+    decltype(identified_members_) staged;
     const auto member = staged.emplace(id.value(), model).first;
     // Each index rolls back its own failed insertion. Only undo reservations
     // that this admission acquired before the next step failed.
@@ -215,7 +215,7 @@ MutationResult SessionManager::identify(SessionId id, User user, TimePoint now, 
         erase_identity(id);
         return error;
     }
-    public_members_.insert(staged.extract(member));
+    identified_members_.insert(staged.extract(member));
     model->admission_rank_ = *rank;
     ++users_by_rank_[*rank];
     users_near_limit_.observe(identified_users(), user_capacity(), now);
@@ -283,35 +283,33 @@ std::vector<Snapshot> SessionManager::page(std::uint64_t after, std::size_t limi
 }
 std::vector<SessionId> SessionManager::public_users(std::uint64_t after, std::size_t limit) const {
     if (limit == 0 || limit > max_page_size) { throw std::invalid_argument("Invalid public user page size"); }
-    auto it = public_members_.upper_bound(after);
+    auto identified = identified_members_.upper_bound(after);
+    auto ready = ready_members_.upper_bound(after);
+    const auto identified_end = identified_members_.end();
+    const auto ready_end = ready_members_.end();
     std::vector<SessionId> result;
-    if (it == public_members_.end()) { return result; }
-    result.reserve(std::min(limit, public_members_.size()));
-    for (; it != public_members_.end() && result.size() < limit; ++it) {
-        result.push_back(*SessionId::from_value(it->first));
+    if (identified == identified_end && ready == ready_end) { return result; }
+    result.reserve(std::min(limit, identified_members_.size() + ready_members_.size()));
+    while (result.size() < limit && (identified != identified_end || ready != ready_end)) {
+        const bool take_ready = identified == identified_end || (ready != ready_end && ready->first < identified->first);
+        auto& next = take_ready ? ready : identified;
+        result.push_back(*SessionId::from_value(next->first));
+        ++next;
     }
     return result;
 }
 std::vector<SessionId> SessionManager::ready_users() const {
     std::vector<SessionId> result;
-    const auto online = statistics_.online();
-    if (online == 0) { return result; }
-    result.reserve(online);
-    const bool all_ready = online == public_members_.size();
-    for (const auto& [id, session] : public_members_) {
-        if (all_ready || session->ready()) {
-            result.push_back(*SessionId::from_value(id));
-            if (result.size() == online) { break; }
-        }
+    result.reserve(ready_members_.size());
+    for (const auto& entry : ready_members_) {
+        result.push_back(*SessionId::from_value(entry.first));
     }
     return result;
 }
 void SessionManager::export_presence(PresenceDirectory& out) const noexcept {
     out = {};
-    if (statistics_.online() == 0) { return; }
-    for (const auto& entry : public_members_) {
+    for (const auto& entry : ready_members_) {
         const auto& model = *entry.second;
-        if (!model.ready() || !model.identity()) { continue; }
         const auto& sid = model.identity()->sid();
         const auto& nickname = model.identity()->nickname();
         bool bad = sid.size() != 4 || nickname.empty() || nickname.size() > out.users[0].nickname.size();
@@ -342,8 +340,13 @@ void SessionManager::export_presence(PresenceDirectory& out) const noexcept {
 void SessionManager::record_transition(Phase before, const Session& model) noexcept {
     const auto after = model.phase();
     if (before == after) { return; }
-    if (before == Phase::ready || (before == Phase::identified && after != Phase::ready)) {
-        public_members_.erase(model.id().value());
+    const auto owner = model.id().value();
+    if (after == Phase::ready) {
+        ready_members_.insert(identified_members_.extract(owner));
+    } else if (before == Phase::ready) {
+        ready_members_.erase(owner);
+    } else if (before == Phase::identified) {
+        identified_members_.erase(owner);
     }
     if (before == Phase::ready || after == Phase::ready) { ++presence_revision_; }
     --phase_count(statistics_.sessions, before);

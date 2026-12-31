@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readBoundedJson } from "./read-bounded-json";
-import { parseSnapshot, UnsupportedStatusContract } from "./status";
+import { MAX_STATUS_RESPONSE_BYTES, parseSnapshot, UnsupportedStatusContract } from "./status";
 import type { HubSnapshot } from "./status";
 import { observeSearch } from "./search-monitoring";
 import type { SearchObservation } from "./search-monitoring";
@@ -54,7 +54,7 @@ async function readLocalStatus(signal: AbortSignal): Promise<StatusResult> {
   });
   if (!response.ok) return { failure: await adapterFailure(response) };
   try {
-    return { snapshot: parseSnapshot(await readBoundedJson(response)) };
+    return { snapshot: parseSnapshot(await readBoundedJson(response, MAX_STATUS_RESPONSE_BYTES)) };
   } catch (error) {
     return { failure: error instanceof UnsupportedStatusContract ? "incompatible" : "invalid" };
   }

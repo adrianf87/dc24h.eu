@@ -3,7 +3,8 @@ import type { FormEvent } from "react";
 import { RefreshCw } from "lucide-react";
 import type { PublicAdminResult } from "../../../server/public-admin.ts";
 import {
-  isBotNickname, isHubName, isHubProfileField, MAX_HUB_NAME_BYTES, MAX_HUB_PROFILE_FIELD_BYTES,
+  isBotNickname, isHubDescription, isHubName, isHubProfileField, MAX_BOT_NICKNAME_BYTES,
+  MAX_HUB_NAME_BYTES, MAX_HUB_PROFILE_FIELD_BYTES,
 } from "../../lib/hub-name.ts";
 import { admissionNotice, isLimitScope, isShareBytes, isUserLimitCount, LIMIT_SCOPES, previewUserLimit } from "../../lib/user-limits.ts";
 import type {
@@ -285,7 +286,8 @@ export function HubProfilePanel({ csrf }: { csrf: string }) {
     const form = event.currentTarget;
     const input = form.elements.namedItem("hub_name") as HTMLInputElement;
     if (!isHubName(input.value)) {
-      input.setCustomValidity(local("Enter a name of at most 64 UTF-8 bytes.", "Podaj nazwę o długości do 64 bajtów UTF-8."));
+      input.setCustomValidity(local("Enter a name of up to 64 UTF-8 bytes in ADC-compatible NFC.",
+        "Podaj nazwę do 64 bajtów UTF-8 w formie NFC zgodnej z ADC."));
       input.reportValidity();
       return;
     }
@@ -296,14 +298,15 @@ export function HubProfilePanel({ csrf }: { csrf: string }) {
     const botDescription = form.elements.namedItem("bot_description") as HTMLInputElement | null;
     const sendUserInfo = form.elements.namedItem("send_user_info") as HTMLInputElement | null;
     if (botNickname && !isBotNickname(botNickname.value)) {
-      botNickname.setCustomValidity(local("Enter a nickname of at most 64 UTF-8 bytes without spaces.",
-        "Podaj nick bez spacji o długości do 64 bajtów UTF-8."));
+      botNickname.setCustomValidity(local("Enter a nickname without spaces, up to 256 UTF-8 bytes in ADC-compatible NFC.",
+        "Podaj nick bez spacji, do 256 bajtów UTF-8 w formie NFC zgodnej z ADC."));
       botNickname.reportValidity();
       return;
     }
-    for (const field of [description, topic, botDescription]) {
-      if (field && !isHubProfileField(field.value)) {
-        field.setCustomValidity(local("Enter at most 256 UTF-8 bytes on one line.", "Wpisz do 256 bajtów UTF-8 w jednym wierszu."));
+    for (const [field, valid] of [[description, isHubDescription], [topic, isHubProfileField], [botDescription, isHubDescription]] as const) {
+      if (field && !valid(field.value)) {
+        field.setCustomValidity(local("Enter one line of ADC-compatible NFC text, up to 256 UTF-8 bytes.",
+          "Wpisz jeden wiersz tekstu w formie NFC zgodnej z ADC, do 256 bajtów UTF-8."));
         field.reportValidity();
         return;
       }
@@ -364,7 +367,7 @@ export function HubProfilePanel({ csrf }: { csrf: string }) {
             onInput={event => event.currentTarget.setCustomValidity("")}/></label>
           {server.bot_nickname !== undefined && <>
             <label>{local("Bot nickname", "Nick bota")}<input name="bot_nickname" required
-              defaultValue={server.bot_nickname} maxLength={MAX_HUB_NAME_BYTES}
+              defaultValue={server.bot_nickname} maxLength={MAX_BOT_NICKNAME_BYTES}
               onInput={event => event.currentTarget.setCustomValidity("")}/></label>
             <label>{local("Bot description", "Opis bota")}<input name="bot_description"
               defaultValue={server.bot_description} maxLength={MAX_HUB_PROFILE_FIELD_BYTES}

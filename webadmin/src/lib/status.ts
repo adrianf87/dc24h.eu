@@ -11,12 +11,13 @@ import { parseSearch } from "./search-status.ts";
 import type { SearchSnapshot } from "./search-status.ts";
 import { parseConfiguration } from "./configuration.ts";
 import type { StartupConfiguration } from "./configuration.ts";
-import { isHubName, isHubProfileField, isSendUserInfo, parseBotProfile } from "./hub-name.ts";
+import { isHubDescription, isHubName, isHubProfileField, isSendUserInfo, parseBotProfile } from "./hub-name.ts";
 import { parseShareLimits, parseUserCapacityUsage, parseUserLimitConfiguration, parseUserLimitOverrides, parseUserLimits } from "./user-limits.ts";
 import type { ShareLimits, UserCapacityUsage, UserLimitConfiguration, UserLimitOverrides, UserLimits } from "./user-limits.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
 const LOCAL_CLOCK_TOLERANCE_MS = 100;
+export const MAX_STATUS_RESPONSE_BYTES = 24 * 1024;
 export const WEBADMIN_VERSION = "0.9.20-rc.2+build.96";
 export const WEBADMIN_RELEASE_NAME = "RC.2 Build 96";
 export interface HubSnapshot {
@@ -262,7 +263,7 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
     (server.hub_name !== undefined && !isHubName(server.hub_name)) ||
     (server.hub_name_editable !== undefined &&
       (typeof server.hub_name_editable !== "boolean" || server.hub_name === undefined)) ||
-    (server.hub_description !== undefined && !isHubProfileField(server.hub_description)) ||
+    (server.hub_description !== undefined && !isHubDescription(server.hub_description)) ||
     (server.hub_topic !== undefined && !isHubProfileField(server.hub_topic)) ||
     (server.hub_profile_editable !== undefined &&
       (typeof server.hub_profile_editable !== "boolean" || server.hub_name === undefined ||

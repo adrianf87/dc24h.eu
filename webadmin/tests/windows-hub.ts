@@ -272,6 +272,9 @@ tls_handshake_timeout = 1
 partial_frame_timeout = 1
 [logging]
 connection_json_file = transport-logs/connections.jsonl
+[api]
+enabled = on
+token_file = api.token
 `);
   const hub = spawn(executable, ["--config", ini, "--stop-on-stdin"], { stdio: ["pipe", "pipe", "inherit"] });
   const exit = once(hub, "exit");
@@ -285,6 +288,9 @@ connection_json_file = transport-logs/connections.jsonl
     clients.push(stalled);
     await expectSocketClose(stalled);
 
+    const input = "\nmalformed-test-frame\nHSUP ADBASE";
+    const receivedBytes = Buffer.byteLength(input);
+    const sentBytes = { ADC: 0, ADCS: 0 };
     for (const secure of [false, true]) {
       const socket = secure
         ? secureConnect({ host, port: 16128, ca: readFileSync(join(directory, "server.pem")), servername: "localhost" })
@@ -292,12 +298,45 @@ connection_json_file = transport-logs/connections.jsonl
       clients.push(socket);
       const closed = expectSocketClose(socket);
       let output = "";
+      let receivedFin = false;
+      socket.once("end", () => { receivedFin = true; });
       socket.setEncoding("utf8").on("data", data => { output += data; });
       await once(socket, secure ? "secureConnect" : "connect");
-      socket.write("\nmalformed-test-frame\nHSUP ADBASE");
+      socket.write(input);
       await closed;
       assert.match(output, /(?:^|\n)ISTA 240 /);
+      if (!secure) assert(receivedFin, "ADC terminal output was followed by a reset");
+      sentBytes[secure ? "ADCS" : "ADC"] = Buffer.byteLength(output);
     }
+
+    const status = () => parseSnapshot(JSON.parse(execFileSync(executable,
+      ["--status", join(directory, "api.token")], { encoding: "utf8", timeout: 5000 })));
+    async function waitForClosed(count: number) {
+      let snapshot = status();
+      for (let attempt = 0; snapshot.network.closed_connections !== count && attempt < 30; ++attempt) {
+        await pause(100);
+        snapshot = status();
+      }
+      assert.equal(snapshot.network.closed_connections, count);
+      return snapshot;
+    }
+    const sample = await waitForClosed(3);
+    assert.equal(sample.network.accepted_connections, 3);
+    assert.equal(sample.network.active_connections, 0);
+    assert.equal(sample.network.received_bytes, receivedBytes * 2);
+    assert.equal(sample.network.sent_bytes, sentBytes.ADC + sentBytes.ADCS);
+    assert.equal(sample.users.successful_logins, 0);
+
+    const halfOpen = connect({ host, port: 16127, allowHalfOpen: true });
+    clients.push(halfOpen);
+    await once(halfOpen, "connect");
+    const fin = once(halfOpen, "end", { signal: AbortSignal.timeout(6000) });
+    halfOpen.resume();
+    halfOpen.write(input);
+    await fin;
+    assert.equal(status().user_capacity?.sessions.reserved, 1);
+    assert.equal((await waitForClosed(4)).user_capacity?.sessions.reserved, 0);
+    halfOpen.destroy();
 
     hub.stdin.end("stop\n");
     const [code] = await exit;
@@ -308,13 +347,15 @@ connection_json_file = transport-logs/connections.jsonl
     const timeout = events.find(record => record.event === "handshake_timeout");
     assert.equal(timeout?.tls_timeout_stage, "no_tls_bytes_read");
     assert.equal(timeout?.transport, "ADCS");
-    for (const transport of ["ADC", "ADCS"]) {
+    for (const transport of ["ADC", "ADCS"] as const) {
       const terminal = events.find(record => record.event === "partial_frame_timeout" && record.transport === transport);
       assert.equal(terminal?.terminal_cause, "partial_frame_timeout");
       assert.equal(terminal.adc_status, 240);
       assert.ok(terminal.peer_port > 0);
       assert.match(terminal.local_endpoint, /^127\.0\.0\.1:1612[78]$/);
-      assert.ok(terminal.received_bytes > 0 && terminal.sent_bytes > 0 && terminal.sent_frames > 0);
+      assert.equal(terminal.received_bytes, receivedBytes);
+      assert.equal(terminal.sent_bytes, sentBytes[transport]);
+      assert.ok(terminal.sent_frames > 0);
       assert.equal(terminal.keepalives, 1);
       assert.ok(terminal.invalid_frames >= 1);
       if (transport === "ADCS") {

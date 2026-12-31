@@ -2,6 +2,7 @@
 #include "private_pipe.hpp"
 #include "../../api/server/status.hpp"
 
+#include <algorithm>
 #include <openssl/crypto.h>
 
 namespace dc24h::windows {
@@ -10,10 +11,10 @@ using namespace private_pipe;
 constexpr wchar_t endpoint[] = LR"(\\.\pipe\dc24h-status-v1)";
 constexpr wchar_t gateway_endpoint[] = LR"(\\.\pipe\dc24h-gateway-status-v1)";
 constexpr wchar_t remote_endpoint[] = LR"(\\.\pipe\dc24h-remote-status-v1)";
-constexpr DWORD max_status_body = 16 * 1024;
+constexpr DWORD max_status_body = 24 * 1024;
 constexpr DWORD max_users_body = 20 * 1024;
 constexpr DWORD max_maxmind_body = 4 * 1024;
-constexpr DWORD max_message = max_users_body + digest_size;
+constexpr DWORD max_message = (std::max)({max_status_body, max_users_body, max_maxmind_body}) + digest_size;
 
 enum class Scope { operator_, gateway, remote };
 

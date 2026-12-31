@@ -32,6 +32,8 @@ After source release, LoginHub catches bad_alloc while constructing the public Q
 
 The existing terminal protocol remains: bounded own ISTA → own IQUI → close for applicable rejections, with partial-front preservation and the existing drain deadline. Once terminal input or transport failure ends the source, its public departure follows the sequence above. Ordinary EOF, reset, TLS failure, protocol/status rejection, timeout and resource-limit paths use the same final cleanup. Server shutdown explicitly disables public announcements while closing all connections, avoiding useless QUI storms. No implicit TLS close_notify exchange or unbounded graceful drain is introduced.
 
+On Windows, the hub shuts down the ADC send direction after the final reply is written. It discards further input and waits for the peer's EOF within the existing close deadline before releasing the session.
+
 No dependency, configuration setting, SQL/API contract, WebAdmin function or runtime translation key is added. EN/US UTF-8 remains the default, with existing languages/us and languages/pl catalogs. Account persistence, chat, search and transfers remain future work.
 
 ## Verification

@@ -98,8 +98,17 @@ test("accepts bounded alpha, beta, RC and stable product versions with API v1", 
 test("the public hub name is independent of the software identity", () => {
   const server = { ...snapshot.server, hub_name: "Polska Północ", hub_name_editable: true };
   assert.deepEqual(parseSnapshot({ ...snapshot, server }).server, server);
-  for (const hub_name of ["", "Polska\nEurope", "Po\u200blska", "ą".repeat(33)]) {
+  for (const hub_name of ["", "Polska\nEurope", "Po\u200blska", "ą".repeat(33), "\u0301Polska"]) {
     assert.throws(() => parseSnapshot({ ...snapshot, server: { ...server, hub_name } }));
+  }
+});
+test("profile status preserves the native bot nickname range and requires NFC ADC parameters", () => {
+  const server = { ...snapshot.server, hub_description: "Północ", hub_topic: "\u0301Rozmowy",
+    bot_nickname: "Ż".repeat(128), bot_description: "Pomoc" };
+  assert.deepEqual(parseSnapshot({ ...snapshot, server }).server, server);
+  for (const invalid of [{ hub_description: "\u0301Opis" }, { bot_nickname: "\u0301Pomoc" },
+    { bot_description: "\u0301Pomoc" }, { bot_nickname: `${server.bot_nickname}x` }]) {
+    assert.throws(() => parseSnapshot({ ...snapshot, server: { ...server, ...invalid } }));
   }
 });
 test("local status preserves reservations above a newly lowered limit", () => {
