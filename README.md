@@ -8,7 +8,9 @@ dc24h.eu is a Direct Connect hub with IPv4 and IPv6 support for both ADC (`adc:/
 
 The Build 84 source update makes Search Core hold the original recipient plan and token generation throughout dispatch. [Search Core (EN)](doc/us/SEARCH_CORE.md) · [PL](doc/pl/SEARCH_CORE.md)
 
-The Build 59–64 acceptance checklist tracks installation, recovery and release evidence. [EN](doc/us/RC2_ACCEPTANCE.md) · [PL](doc/pl/RC2_ACCEPTANCE.md)
+The Build 96 checklist covers Owner approval and rollback for the private Remote WebAdmin pilot. [EN](doc/us/SERVER_UPGRADE.md#build-96-manual-approval-and-rollback) · [PL](doc/pl/SERVER_UPGRADE.md#build-96-i-ręczna-zgoda-na-uruchomienie-oraz-wycofanie)
+
+The Build 59–64 acceptance checklist records earlier installation, recovery and release evidence. [EN](doc/us/RC2_ACCEPTANCE.md) · [PL](doc/pl/RC2_ACCEPTANCE.md)
 
 - **Hub** — C++20, OpenSSL, and MariaDB for persistent account data.
 - **WebAdmin** — React and TypeScript with Vite tooling, backed by a loopback Node.js/TypeScript gateway and Apache2 HTTPS.

@@ -12,6 +12,45 @@ levels. Use the Build 96 inventory, hub, installer, account service, and
 WebAdmin bundles. The target migration levels are 15 for the hub and 11 for
 WebAdmin. [Linux manifest](../../config/upgrades/0.9.20-rc.2+build.96.json) · [Windows profile](../../packaging/windows/profile.json)
 
+### Build 96 manual approval and rollback
+
+Before the Owner approves the exact Build 96 revision for the private Remote
+WebAdmin pilot, record the target platform, commit SHA, CI run IDs and attempts,
+package digest, and the isolation and recovery results below.
+
+- [ ] Check the required CI jobs for that SHA. On the candidate build, run
+  `ctest --test-dir build --output-on-failure --no-tests=error -R '^(project[.]metadata|beta[.]release[.]gate|remote[.]gateway[.]config|remote[.]pilot[.]preflight|apache2[.]remote[.]gateway)$'`.
+  Confirm each named test ran when its platform applies and check the WebAdmin
+  test results. Confirm the native binaries, inventory and WebAdmin assets were
+  built from the same commit, with migration levels 15 and 11. [CI guide](GITHUB_CI.md)
+- [ ] Review the installation inventory. On Linux, verify `remote-main.mjs`,
+  `remote-private-init.mjs`, `remote-mfa-tool.mjs` and
+  `remote-passkey-recovery.mjs` under `/opt/dc24h/webadmin/dist` and both
+  private configuration examples under `/opt/dc24h/config`. Update a separately
+  installed portal from the same commit using the CMake `WebAdmin` component.
+  On Windows, verify the tested ZIP, inventory and manual
+  `dc24h-remote` service. Keep the listener on loopback and confirm that the
+  private routes are absent from the public Stage IV vhost. [Gateway guide](REMOTE_GATEWAY.md)
+- [ ] In isolation, verify the server certificate and the credential-free
+  preflight with `dc24h-remote-pilot-check --ca-file FILE`. Check MFA login,
+  logout, live permission revocation and the event-only audit records. Exercise
+  private API interruption and recovery. Confirm metrics disappear during the
+  fault and return only on a fresh authorized read. An SSH pilot requires a
+  verified server host key and a workstation loopback bind. [Pilot procedure](REMOTE_PILOT.md)
+- [ ] Rehearse rollback and record the Owner's explicit GO/NO-GO decision for
+  this revision and environment. Keep the pilot stopped while any applicable
+  check is pending or fails.
+
+To roll back, stop the private gateway and close the SSH forward. Restore the
+reviewed matching binaries, WebAdmin assets, configuration and service state.
+If the hub upgrade changed SQL, use the matching database and grants from
+the verified recovery set. Retain the newest TOTP replay history for every
+retained secret, the current passkey revocations, rate-limit state and the
+private audit chain. If only stale security state is available, keep the gateway
+stopped for operator recovery. Verify certificate trust, MFA, permission checks
+and audit continuity before the Owner approves a restart.
+[Linux recovery](#upgrade-stages) · [Windows recovery](WINDOWS.md)
+
 ## Build 95 upgrade metadata and path
 
 Build 95 supports a direct upgrade from Build 94. Use the Build 95 inventory
@@ -135,12 +174,6 @@ Plan reads the installed version and verifies the files the upgrade will replace
 3. Replace verified managed code and service files. Retire only old recorded non-secret code absent from the new allowlisted manifest. Preserve unknown files outside npm and protected state; modified managed files refuse. npm is a replaceable dependency tree, now inventoried including symlinks (link-target digest). OS packages and external certificates remain operator-managed.
 4. Only after successful rehearsal drop/recreate production SQL using the qualified clean-schema dump and compare restored data before reconciling grants with bootstrap. Preserve installation ID, Owners, private keys, data and version history. A changed Git SHA records an upgrade even with the same label. No activation.
 5. On handled failure after publication starts, attempt recovery of original SQL and file archive, quarantine failed installed files and restore the exact saved grants and verify the previous hub's database status. SIGKILL, host failure or failed recovery require manual matched restore. A journal status is not service-health proof. Never restart on partial state.
-
-## Build 88 Remote WebAdmin approval and rollback
-
-1. Review the exact Git SHA and CI results before the Owner approves activation. Confirm the upgrade inventory includes `remote-main.mjs`, `remote-private-init.mjs`, `remote-mfa-tool.mjs` and `remote-passkey-recovery.mjs` in `/opt/dc24h/webadmin/dist` and both examples in `/opt/dc24h/config`. Refresh any separately installed portal from the same checkout with the CMake `WebAdmin` component.
-2. Verify TLS and the fixed routes with `dc24h-remote-pilot-check --ca-file FILE` on the isolated workstation. Confirm MFA login, logout, and audit records. In a disposable test, confirm that a private API failure hides metrics and a new authorized read recovers once the API is healthy. [Private pilot](REMOTE_PILOT.md)
-3. If any check fails, keep the gateway stopped and close the SSH forward. For a hub rollback, restore the matching pre-upgrade files, database and service configuration. Preserve the current private audit and TOTP replay history. Verify authorization and certificate trust again before the Owner approves restarting the gateway.
 
 ## Qualification limits
 

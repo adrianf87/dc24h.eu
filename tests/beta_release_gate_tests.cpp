@@ -1,6 +1,9 @@
 #include "beta_source_checks.hpp"
+#include "dc24h/version.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <sstream>
 
 namespace {
 using namespace beta_test;
@@ -24,6 +27,7 @@ void check_upgrade(SourceChecks& sources, const std::string& version) {
     }
     const auto windows = Json::parse(sources.check("packaging/windows/profile.json"));
     sources.expect(windows.at("schema") == 1 && windows.at("platform") == "windows-x64" &&
+                   windows.at("builds") == Json::array({"17763", "20348", "26100"}) &&
                    windows.at("version") == version &&
                    windows.at("from") == Json::array({previous, version}) &&
                    windows.at("hub_migration") == manifest.at("hub_migration") &&
@@ -34,10 +38,85 @@ void check_upgrade(SourceChecks& sources, const std::string& version) {
                    "persist-credentials: false", "security.unit", "security.negotiation",
                    "panel.spec.ts", "DC24H_ENABLE_DATABASE=OFF", "windows-native.ps1",
                    "path: windows-build95", "--build build-win95"});
+    sources.check(".github/workflows/windows-2019-qualification.yml",
+                  {"windows-2019-full-qualification-", "Verify complete exact-head evidence"});
+    sources.check(".github/scripts/windows-native.ps1", {"node --import tsx --test tests/remote-windows-http.test.ts"});
     sources.expect(manifest.at("hub_migration") == 15 && sources.sql_file_count("database/migrations") == 32,
                    "Build 96 native migration level differs from its manifest");
     sources.expect(manifest.at("webadmin_migration") == 11 && sources.sql_file_count("database/stage4") == 11,
                    "Build 96 WebAdmin migration level differs from its manifest");
+}
+
+std::vector<std::string> apache_directives(const std::string& config,
+                                           std::initializer_list<std::string_view> names) {
+    std::istringstream lines(config);
+    std::vector<std::string> directives;
+    for (std::string line; std::getline(lines, line);) {
+        line = trim(line);
+        const std::string_view text(line);
+        const auto name = text.substr(0, text.find_first_of(" \t"));
+        const auto selected = std::ranges::find_if(names, [name](std::string_view candidate) {
+            return std::ranges::equal(name, candidate, [](unsigned char left, unsigned char right) {
+                return std::tolower(left) == std::tolower(right);
+            });
+        });
+        if (selected == names.end()) {
+            continue;
+        }
+        directives.emplace_back(*selected);
+        const auto arguments = trim(text.substr(name.size()));
+        if (!arguments.empty()) {
+            directives.back() += ' ';
+            directives.back() += arguments;
+        }
+    }
+    return directives;
+}
+
+void check_apache_scope(SourceChecks& sources) {
+    const std::initializer_list<std::string_view> proxy{
+        "ProxyPass", "ProxyPassInherit", "ProxyPassMatch", "ProxyPassReverse", "ProxyRequests",
+    };
+    const auto remote = sources.check("config/apache2-webadmin-remote.conf.example", {"Require local"});
+    const std::vector<std::string> remote_listeners{"Listen 127.0.0.1:8443", "<VirtualHost 127.0.0.1:8443>"};
+    sources.expect(apache_directives(remote, {"Listen", "<VirtualHost"}) == remote_listeners,
+                   "Remote Apache must listen only on 127.0.0.1:8443");
+    const std::vector<std::string> remote_proxy{
+        "<VirtualHost 127.0.0.1:8443>",
+        "ProxyPassInherit Off",
+        "ProxyRequests Off",
+        "ProxyPreserveHost Off",
+        "ProxyAddHeaders Off",
+        "TraceEnable Off",
+        R"(ProxyPass "!")",
+        R"(ProxyPassMatch "http://127.0.0.1:4182$1")",
+        R"(ProxyPassReverse "/remote/v1/" "http://127.0.0.1:4182/remote/v1/")",
+        "</VirtualHost>",
+    };
+    sources.expect(apache_directives(remote, {"<VirtualHost", "</VirtualHost>", "ProxyPass", "ProxyPassInherit",
+                                             "ProxyPassMatch", "ProxyPassReverse", "ProxyRequests",
+                                             "ProxyPreserveHost", "ProxyAddHeaders", "TraceEnable"}) == remote_proxy,
+                   "Remote Apache must scope its proxy settings and approved routes to the loopback vhost");
+    const auto locations = apache_directives(remote, {"<Location", "</Location>", "<LocationMatch", "</LocationMatch>",
+                                                      "ProxyPass", "ProxyPassMatch"});
+    const std::vector<std::string> fallback{R"(<Location "/">)", R"(ProxyPass "!")", "</Location>"};
+    const std::vector<std::string> routes{
+        R"scope(<LocationMatch "^(/remote/v1/(?:challenge|login|session|summary|logout|passkey/devices|passkey/(?:login/(?:options|finish)|enroll/(?:options|finish)|device/(?:rename|revoke))))$">)scope",
+        R"(ProxyPassMatch "http://127.0.0.1:4182$1")",
+        "</LocationMatch>",
+    };
+    sources.expect(!std::ranges::search(locations, fallback).empty() && !std::ranges::search(locations, routes).empty(),
+                   "Remote Apache must keep the fallback exclusion and exact route mapping in their own locations");
+
+    const auto preview = sources.check("config/apache2-webadmin-https.conf.example", {}, {"/remote/v1/", "127.0.0.1:4182"});
+    sources.expect(apache_directives(preview, proxy) == std::vector<std::string>{"ProxyRequests Off", "ProxyPassInherit Off"},
+                   "The static HTTPS preview must not proxy requests");
+    const auto public_site = sources.check("config/apache2-webadmin-public.conf.example", {}, {"/remote/v1/", "127.0.0.1:4182"});
+    const auto public_proxy = apache_directives(public_site, proxy);
+    sources.expect(public_proxy.size() == 2 && public_proxy[0] == "ProxyRequests Off" &&
+                   public_proxy[1].starts_with(R"(ProxyPassMatch "^(/stage4/v1/(?:)") &&
+                   public_proxy[1].ends_with(R"($" "http://127.0.0.1:4278$1")"),
+                   "The public Stage IV vhost must forward only its own namespace to its dedicated backend");
 }
 } // namespace
 
@@ -47,12 +126,16 @@ int main(int argc, char** argv) {
         require(argc == 2, "Expected the project source directory");
         SourceChecks sources(argv[1]);
         const std::string version = "0.9.20-rc.2+build.96";
+        const std::string release_name = "RC.2 Build 96";
+        sources.expect(dc24h::version == version && dc24h::release_name == release_name,
+                       "The compiled native build identity differs from the release under review");
         sources.check("CMakeLists.txt", {"set(DC24H_VERSION \"" + version + "\")",
             "add_beta_fixture_test(beta.baseline ", "add_test(NAME beta.release.gate COMMAND beta_release_gate_tests ",
             "add_subdirectory(cmake/source-policy)", "add_test(NAME remote.pilot.preflight "});
         sources.check("cmake/source-policy/CMakeLists.txt",
             {"add_dc24h_source_policy_test(remote_gateway_config_tests remote.gateway.config"});
-        sources.check("webadmin/src/lib/status.ts", {"WEBADMIN_VERSION = \"" + version + '"'});
+        sources.check("webadmin/src/lib/status.ts", {"WEBADMIN_VERSION = \"" + version + '"',
+                                                    "WEBADMIN_RELEASE_NAME = \"" + release_name + '"'});
         sources.check("webadmin/tests/fixtures.ts", {"version: \"" + version + '"'});
         sources.check("README.md", {"Current code version: " + version,
             "Release and production activation require Owner approval", "High Starter v0.9.20-rc.1 pre-release"});
@@ -69,9 +152,8 @@ int main(int argc, char** argv) {
         sources.check("webadmin/server/remote-main.ts",
             {R"(app.listen(port, "127.0.0.1")", "Public remote gateway is disabled", "mfaVerify: mfa.verify",
              "remoteAuditRecord(event, now)"});
-        sources.check("config/apache2-webadmin-remote.conf.example",
-            {"Listen 127.0.0.1:8443", "ProxyRequests Off", "Require local"}, {"0.0.0.0:8443"});
-        sources.check("config/apache2-webadmin-https.conf.example", {}, {"/remote/v1/", "ProxyPass /remote"});
+        sources.check("webadmin/server/windows-remote.ts",
+            {R"(app.listen({ host: "127.0.0.1", port: 8443, exclusive: true)", "OWNER_REMOTE_WEBADMIN_ACTIVATION_GO"});
         sources.check("webadmin/server/remote-mfa.ts", {"openPrivateLeaf", "0o600", "fsyncSync", "lastUsed", "timingSafeEqual"});
         sources.check("webadmin/server/remote-private-path.ts",
             {"flags | constants.O_NOFOLLOW", "constants.O_DIRECTORY | constants.O_NOFOLLOW"});
@@ -81,9 +163,17 @@ int main(int argc, char** argv) {
             {"actor_id:", "password:"});
         sources.check("doc/us/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "rollback", "manual"});
         sources.check("doc/pl/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "wycofanie", "ręczna"});
+        for (const auto* guide : {"doc/us/REMOTE_GATEWAY.md", "doc/pl/REMOTE_GATEWAY.md"}) {
+            sources.check(guide, {release_name, version, "ChaCha20-Poly1305"});
+        }
+        sources.check("doc/us/SERVER_UPGRADE.md", {"Build 96 manual approval and rollback",
+            "GO/NO-GO", "TOTP replay history", "passkey revocations", "private audit chain"});
+        sources.check("doc/pl/SERVER_UPGRADE.md", {"Build 96 i ręczna zgoda na uruchomienie oraz wycofanie",
+            "GO/NO-GO", "zużytych kroków TOTP", "unieważnienia", "łańcuch prywatnego audytu"});
         sources.check("src/operations/remote_pilot_main.cpp", {"--ca-file"});
         sources.check("src/operations/installer/install_upgrade.cpp", {"prepare_stage4_release(source, build.path, settings.node)"});
         check_upgrade(sources, version);
+        check_apache_scope(sources);
         sources.finish();
     });
 }

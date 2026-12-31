@@ -20,7 +20,7 @@ struct Request {
 
 struct Response {
     long status = 0;
-    std::map<std::string, std::string> headers;
+    std::multimap<std::string, std::string> headers;
 };
 
 using Connector = std::function<Response(const Request&)>;

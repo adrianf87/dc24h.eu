@@ -1,5 +1,5 @@
 import { win32 } from "node:path";
-import { decodeJson } from "./private-api-json.ts";
+import { decodeJson, PublicUpstreamError } from "./private-api-json.ts";
 import { invokePrivateProgram } from "./private-native-program.ts";
 import type { RemoteTransport, RemoteUpstreamGrant } from "./remote-gateway.ts";
 import { isWindowsNativePath, isWindowsServiceSid, parseWindowsStage4Response } from "./windows-stage4-transport.ts";
@@ -27,11 +27,16 @@ export function remoteWindowsBackend(bin: string, config: {
   if (!isWindowsNativePath(bin) || !isWindowsNativePath(config.accountTokenFile) ||
       !isWindowsNativePath(config.hubTokenFile) || !isWindowsServiceSid(config.accountAuthoritySid)) throw unavailable();
   const account = async (input: Buffer) => {
-    const result = await invokePrivateProgram(win32.join(bin, "dc24h-account-admin.exe"),
-      ["--remote-request", config.accountTokenFile, "--authority-sid", config.accountAuthoritySid],
-      input, 4000, maxNativeResponse + 1024);
-    try { return parseWindowsStage4Response(result); }
-    finally { result.fill(0); }
+    let result: Buffer | undefined;
+    try {
+      result = await invokePrivateProgram(win32.join(bin, "dc24h-account-admin.exe"),
+        ["--remote-request", config.accountTokenFile, "--authority-sid", config.accountAuthoritySid],
+        input, 4000, maxNativeResponse + 1024);
+      return parseWindowsStage4Response(result);
+    } catch (error) {
+      if (error instanceof PublicUpstreamError) throw error;
+      throw unavailable();
+    } finally { result?.fill(0); }
   };
   const hub = async (selector: "status" | "ready") => {
     const result = await invokePrivateProgram(win32.join(bin, "dc24h.exe"),

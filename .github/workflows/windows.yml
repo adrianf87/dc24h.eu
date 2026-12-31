@@ -18,6 +18,9 @@ jobs:
     name: Native hub and WebAdmin / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
     strategy:
       fail-fast: false
       matrix:
@@ -60,7 +63,15 @@ jobs:
           node-version: '24'
       - name: Install WebAdmin dependencies
         working-directory: webadmin
-        run: npm ci --no-audit --no-fund
+        run: |
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            npm ci --include=optional --no-audit --no-fund
+            if ($LASTEXITCODE) { throw 'WebAdmin dependency installation failed' }
+            node --input-type=module --eval "await import('rolldown')"
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 2) { throw 'Rolldown failed to load after a clean dependency reinstall' }
+            Write-Warning 'Rolldown failed to load. Reinstalling from the same package lock once.'
+          }
       - name: Build React, Vite and service bundles
         working-directory: webadmin
         run: |

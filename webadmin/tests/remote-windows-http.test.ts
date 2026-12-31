@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { get } from "node:https";
+import type { RequestOptions } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { WEBADMIN_VERSION } from "../src/lib/status.ts";
-import { encodeRemoteWindowsRequest } from "../server/remote-windows-backend.ts";
+import { encodeRemoteWindowsRequest, remoteWindowsBackend } from "../server/remote-windows-backend.ts";
 import { readRemoteWindowsAssets, remoteWindowsHttps } from "../server/remote-windows-http.ts";
 
 test("Windows Remote WebAdmin builds only the fixed password, grant recheck and account health requests", () => {
@@ -23,6 +24,17 @@ test("Windows Remote WebAdmin builds only the fixed password, grant recheck and 
   assert.throws(() => encodeRemoteWindowsRequest("/api/v1/admin/access", "POST", "actor_id=7&proof=injected&extra=1"));
   assert.throws(() => encodeRemoteWindowsRequest("/api/v1/status", "GET", "", grant));
   assert.throws(() => encodeRemoteWindowsRequest("/api/v1/management", "GET", "", { ...grant, apiCsrf: "x\r\n" }));
+});
+
+test("Windows Remote WebAdmin reports a missing native password authority as unavailable", async () => {
+  const root = `C:\\dc24h-fixture-${randomUUID()}`;
+  const backend = remoteWindowsBackend(root + "\\bin", {
+    accountTokenFile: root + "\\account.token", accountAuthoritySid: "S-1-5-80-1-2-3-4-5",
+    hubTokenFile: root + "\\hub.token",
+  });
+  await assert.rejects(backend.call("/api/v1/admin/access", "POST", "actor_id=7&proof=test"), {
+    message: "unavailable", status: 503,
+  });
 });
 
 test("Windows Remote WebAdmin serves only its checksummed Vite dependency tree", t => {
@@ -60,15 +72,26 @@ test("Windows Remote WebAdmin requires trusted HTTPS, exact SNI and Host on the 
   t.after(() => { app.closeAllConnections(); app.close(); });
   await new Promise<void>(resolve => app.listen(0, "127.0.0.1", resolve));
   const port = (app.address() as AddressInfo).port;
-  const request = (path: string, host = "localhost:8443", servername = "localhost", ca?: string) =>
+  const request = (path: string, host = "localhost:8443", servername = "localhost", ca?: string,
+    tls?: Pick<RequestOptions, "minVersion" | "maxVersion" | "ciphers">) =>
     new Promise<number>((resolve, reject) => get({ agent: false, hostname: "localhost", family: 4, port, path, servername,
-      headers: { Host: host }, ...(ca ? { ca } : {}) }, response => {
+      headers: { Host: host }, ...(ca ? { ca } : {}), ...tls }, response => {
       response.resume(); resolve(response.statusCode ?? 0);
     }).on("error", reject));
   await assert.rejects(request("/"));
   assert.equal(await request("/", "localhost:8443", "", certificate), 403);
   assert.equal(await request("/", "127.0.0.1:8443", "localhost", certificate), 403);
   assert.equal(await request("/", "localhost:8443", "localhost", certificate), 200);
+  const tls12 = { minVersion: "TLSv1.2", maxVersion: "TLSv1.2" } as const;
+  assert.equal(await request("/", "localhost:8443", "localhost", certificate, {
+    ...tls12, ciphers: "ECDHE-RSA-AES128-GCM-SHA256",
+  }), 200);
+  assert.equal(await request("/", "localhost:8443", "localhost", certificate, {
+    minVersion: "TLSv1.3", maxVersion: "TLSv1.3", ciphers: "TLS_AES_128_GCM_SHA256",
+  }), 200);
+  for (const ciphers of ["ECDHE-RSA-AES128-SHA256", "AES128-GCM-SHA256"])
+    await assert.rejects(request("/", "localhost:8443", "localhost", certificate, { ...tls12, ciphers }),
+      /alert handshake failure/i);
   assert.equal(await request("/remote/v1/challenge", "localhost:8443", "localhost", certificate), 204);
   for (const path of ["/index.html", "/api/v1/status", "/.dc24h-vite.json", "/remote.html?x=1"])
     assert.equal(await request(path, "localhost:8443", "localhost", certificate), 404);

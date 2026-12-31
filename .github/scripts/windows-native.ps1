@@ -7,6 +7,105 @@ $ErrorActionPreference = 'Stop'
 if ((!$StagedPackages -and $env:RUNNER_ENVIRONMENT -ne 'github-hosted') -or !$env:RUNNER_TEMP -or !$IsWindows) {
     throw 'Windows integration requires an empty, disposable server'
 }
+
+function Test-QualificationFixtureStage([IO.FileSystemInfo]$Stage) {
+    return $Stage -is [IO.DirectoryInfo] -and !($Stage.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+        $Stage.Name -cmatch '\Adc24h\.stage-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z'
+}
+
+function Remove-Build95FixtureStage([IO.DirectoryInfo]$Stage) {
+    $parent = Get-Item -LiteralPath $env:ProgramFiles -Force
+    if ($parent -isnot [IO.DirectoryInfo] -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $Stage.Parent.FullName -ine $parent.FullName -or !(Test-QualificationFixtureStage $Stage)) {
+        throw 'Unexpected Build 95 fixture staging directory'
+    }
+
+    for ($attempt = 1; ; ++$attempt) {
+        try {
+            # Inspect the entire tree before deleting anything. Never enumerate
+            # through a reparse point or perform a recursive deletion.
+            $directories = [Collections.Generic.List[IO.DirectoryInfo]]::new()
+            $files = [Collections.Generic.List[IO.FileInfo]]::new()
+            $directories.Add($Stage)
+            for ($index = 0; $index -lt $directories.Count; ++$index) {
+                $directory = $directories[$index]
+                $directory.Refresh()
+                if (!$directory.Exists -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw 'Unsafe Build 95 fixture staging directory'
+                }
+                foreach ($entry in $directory.EnumerateFileSystemInfos()) {
+                    if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                        throw 'Unsafe Build 95 fixture staging entry'
+                    }
+                    if ($entry -is [IO.DirectoryInfo]) { $directories.Add($entry) }
+                    else { $files.Add($entry) }
+                }
+            }
+            foreach ($file in $files) {
+                Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
+            }
+            for ($index = $directories.Count - 1; $index -ge 0; --$index) {
+                $directories[$index].Delete()
+            }
+            return
+        } catch {
+            $win32Error = $_.Exception.GetBaseException().HResult -band 0xffff
+            if ($attempt -ge 3 -or $win32Error -notin 5, 32, 33, 145) { throw }
+            Start-Sleep -Seconds $attempt
+        }
+    }
+}
+
+function Install-Build95Fixture([string]$Installer, [string]$Program, [string]$State, [string[]]$PreservedStages = @()) {
+    $programFiles = Get-Item -LiteralPath $env:ProgramFiles -Force
+    if ($programFiles -isnot [IO.DirectoryInfo] -or ($programFiles.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected Program Files directory on qualification guest'
+    }
+    # The pinned installer takes the same mutex on this thread. Keep other
+    # installers out between its rollback and any fixture-only cleanup.
+    $lock = [Threading.Mutex]::new($false, 'Global\dc24h-install-v1')
+    $owned = $false
+    try {
+        try { $owned = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] {
+            $owned = $true
+            throw
+        }
+        if (!$owned) { throw 'Another installer is running on the qualification guest' }
+        for ($attempt = 1; ; ++$attempt) {
+            if ((Get-Service dc24h -ErrorAction SilentlyContinue) -or
+                (Test-Path -LiteralPath $State) -or (Test-Path -LiteralPath $Program)) {
+                throw 'Build 95 fixture requires no installed service, state or program'
+            }
+            if (Get-ChildItem -LiteralPath $programFiles.FullName -Filter 'dc24h.stage-*' -Force |
+                Where-Object { $_.Name -notin $PreservedStages }) {
+                throw 'Unexpected staging residue before Build 95 installation'
+            }
+            try {
+                & $Installer
+                return
+            } catch {
+                $win32Error = $_.Exception.GetBaseException().HResult -band 0xffff
+                if ($attempt -ge 4 -or $win32Error -notin 5, 32, 33 -or
+                    $_.InvocationInfo.ScriptName -ine $Installer -or
+                    ([string]$_.InvocationInfo.Line).Trim() -cne '[IO.Directory]::Move($stage, $program)' -or
+                    (Get-Service dc24h -ErrorAction SilentlyContinue) -or
+                    (Test-Path -LiteralPath $State) -or (Test-Path -LiteralPath $Program)) {
+                    throw
+                }
+                $residue = @(Get-ChildItem -LiteralPath $programFiles.FullName -Filter 'dc24h.stage-*' -Force |
+                    Where-Object { $_.Name -notin $PreservedStages })
+                if ($residue.Count -gt 1 -or ($residue.Count -eq 1 -and $residue[0] -isnot [IO.DirectoryInfo])) { throw }
+                if ($residue.Count -eq 1) { Remove-Build95FixtureStage $residue[0] }
+                Write-Warning "Build 95 directory publication returned Win32 error $win32Error after cleanup. Retrying installation."
+                Start-Sleep -Seconds $attempt
+            }
+        }
+    } finally {
+        if ($owned) { $lock.ReleaseMutex() }
+        $lock.Dispose()
+    }
+}
+
 $runtime = Join-Path $env:MSYS_ROOT 'ucrt64/bin'
 $root = Join-Path $env:RUNNER_TEMP 'dc24h test'
 $full = Join-Path $env:RUNNER_TEMP 'dc24h-windows-x64'
@@ -212,6 +311,11 @@ password_file = db.password
 
     # Occupy the default port to fail a clean installation after publication.
     # Run it in another process to close SCM handles before retrying.
+    $programFiles = Get-Item -LiteralPath $env:ProgramFiles -Force
+    if ($programFiles -isnot [IO.DirectoryInfo] -or ($programFiles.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        (Get-ChildItem -LiteralPath $programFiles.FullName -Filter 'dc24h.stage-*' -Force)) {
+        throw 'Expected an empty staging directory baseline before the failed-installation fixture'
+    }
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 1511)
     $listener.ExclusiveAddressUse = $true
     $listener.Start()
@@ -223,26 +327,13 @@ password_file = db.password
         (Test-Path -LiteralPath $state) -or (Test-Path -LiteralPath $program)) {
         throw 'Failed first installation did not clean up'
     }
-
-    # Retry a staging-directory publication failure after the pinned installer
-    # has fully rolled back the attempt on the empty qualification guest.
-    for ($attempt = 1; ; ++$attempt) {
-        try {
-            & "$previous/install.ps1"
-            break
-        } catch {
-            $win32Error = $_.Exception.GetBaseException().HResult -band 0xffff
-            if ($attempt -ge 4 -or $win32Error -notin 5, 32, 33 -or
-                ([string]$_.InvocationInfo.Line).Trim() -cne '[IO.Directory]::Move($stage, $program)' -or
-                (Get-Service dc24h -ErrorAction SilentlyContinue) -or
-                (Test-Path -LiteralPath $state) -or (Test-Path -LiteralPath $program) -or
-                (Get-ChildItem -LiteralPath $env:ProgramFiles -Directory -Filter 'dc24h.stage-*' -Force)) {
-                throw
-            }
-            Write-Warning "Build 95 directory publication returned Win32 error $win32Error after cleanup. Retrying installation."
-            Start-Sleep -Seconds $attempt
-        }
+    $candidateResidue = @(Get-ChildItem -LiteralPath $programFiles.FullName -Filter 'dc24h.stage-*' -Force)
+    if ($candidateResidue.Count -gt 1 -or ($candidateResidue.Count -eq 1 -and !(Test-QualificationFixtureStage $candidateResidue[0]))) {
+        throw 'Unexpected staging residue from the failed-installation fixture'
     }
+    # Keep any candidate scratch intact. It does not belong to a Build 95 attempt.
+    $preservedStages = @($candidateResidue | ForEach-Object Name)
+    Install-Build95Fixture (Convert-Path -LiteralPath "$previous/install.ps1") $program $state $preservedStages
     Stop-Service dc24h
     # Use a non-default token path and keep mutable state outside the payload.
     Move-Item -LiteralPath "$state/api.token" -Destination "$state/status.token"
@@ -524,6 +615,12 @@ token_file = stage4.token
     Push-Location webadmin
     try {
         if ($StagedPackages) { $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE = '1' }
+        if ($QualifyRemoteWebAdmin) {
+            & "$runtime/openssl.exe" version
+            if ($LASTEXITCODE) { throw 'Windows Remote WebAdmin TLS fixture requires UCRT64 OpenSSL' }
+            node --import tsx --test tests/remote-windows-http.test.ts
+            if ($LASTEXITCODE) { throw 'Windows Remote WebAdmin HTTPS contract failed' }
+        }
         node --import tsx tests/windows-stage4-hub.ts $accounts $root $adcFixture
     } finally {
         Pop-Location

@@ -97,6 +97,7 @@ const cookie = (req: IncomingMessage, key: string): string => {
 };
 const setCookie = (key: string, value: string, age: number): string =>
   key + "=" + value + "; Path=" + cookiePath + "; HttpOnly; Secure; SameSite=Strict; Max-Age=" + age;
+const upstreamUnavailable = () => Object.assign(new Error("upstream_unavailable"), { status: 503 });
 
 // Fixed upstream paths: a grant never becomes a general-purpose HTTP proxy.
 async function upstream(config: Credentials, path: UpstreamPath,
@@ -133,9 +134,9 @@ async function upstream(config: Credentials, path: UpstreamPath,
         const value = await readPrivateApiJson(answer, maxUpstreamBody);
         if (performance.now() >= deadline) throw Error();
         resolve(value);
-      } catch { fail(new Error("upstream_invalid")); }
+      } catch { fail(upstreamUnavailable()); }
     });
-    call.on("error", fail);
+    call.on("error", () => fail(upstreamUnavailable()));
     call.end(body);
   });
 }
@@ -350,7 +351,17 @@ export function remoteGateway(config: Credentials | RemoteTransport | null, opti
   const provePassword = async (actor: string, proof: string): Promise<Session> => {
     if (!config) throw Object.assign(new Error("unavailable"), { status: 503 });
     const form = "actor_id=" + encodeURIComponent(actor) + "&proof=" + encodeURIComponent(proof);
-    const issued = parseAccess(await callUpstream("/api/v1/admin/access", "POST", form));
+    const data = await callUpstream("/api/v1/admin/access", "POST", form).catch((error: unknown) => {
+      const status = (error as { status?: number } | null)?.status;
+      if (typeof status === "number" && status >= 500) log("api_unavailable");
+      throw error;
+    });
+    let issued: ReturnType<typeof parseAccess>;
+    try { issued = parseAccess(data); }
+    catch {
+      log("api_unavailable");
+      throw upstreamUnavailable();
+    }
     if (issued.actor.id !== actor || !["administrator", "owner"].includes(issued.actor.role))
       throw Error("identity_refused");
     const session: Session = {
@@ -467,9 +478,9 @@ export function remoteGateway(config: Credentials | RemoteTransport | null, opti
         reply(res, 200, { schema: 1, authenticated: true, mfa: true, mode: "read-only", csrf: session.csrf, expires_in: 600 },
           [setCookie("dc24h_remote", key, 600)]);
       } catch (error) {
-        log("login_refused");
-        const status = (error as { status?: number }).status;
+        const status = (error as { status?: number } | null)?.status;
         const outage = typeof status === "number" && status >= 500;
+        if (!outage) log("login_refused");
         reply(res, status === 429 ? 429 : outage ? 503 : 403,
           { error: status === 429 ? "rate_limited" : outage ? "unavailable" : "login_refused" });
       }

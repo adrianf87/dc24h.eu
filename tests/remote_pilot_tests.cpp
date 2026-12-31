@@ -12,6 +12,7 @@ struct PilotFixture {
                                         {"/admin-api", 403}, {"/index.html", 403}};
     std::optional<Response> reply;
     std::string cache = "no-store";
+    std::string response_path;
 
     Response request(const Request& request) {
         require(request.host == "localhost" && request.port == 8443 && request.timeout_seconds == 4,
@@ -20,12 +21,14 @@ struct PilotFixture {
                 "Pilot did not send a read-only request");
         const auto path = std::string(request.path);
         seen.push_back(path);
-        if (reply) {
+        if (reply && (response_path.empty() || response_path == path)) {
             return *reply;
         }
         Response result{statuses.at(path), {{"Cache-Control", cache}, {"X-Content-Type-Options", "nosniff"}}};
         if (path == "/remote.html") {
-            result.headers["Content-Type"] = "text/html; charset=utf-8";
+            result.headers.emplace("Content-Type", "text/html; charset=utf-8");
+        } else if (path.starts_with("/remote/v1/")) {
+            result.headers.emplace("Content-Type", "application/json; charset=utf-8");
         }
         return result;
     }
@@ -68,11 +71,33 @@ void pilot_contract() {
     bad_nosniff.reply = Response{200, {{"Cache-Control", "no-store"}}};
     rejects([&] { bad_nosniff.check(); }, "missing nosniff");
 
-    for (const auto type : {"application/json", "text/html-malformed", "", "text/plain"}) {
+    for (const auto type : {"application/json", "text/html-malformed", "", "text/plain",
+                             "text/html; charset=utf-8, application/json"}) {
         PilotFixture wrong_media;
         wrong_media.reply = Response{200, {{"Cache-Control", "no-store"}, {"X-Content-Type-Options", "nosniff"},
                                            {"Content-Type", type}}};
-        rejects([&] { wrong_media.check(); }, "expected HTML");
+        rejects([&] { wrong_media.check(); }, "unexpected Content-Type");
+    }
+    PilotFixture duplicated_type;
+    duplicated_type.reply = Response{200, {{"Cache-Control", "no-store"}, {"X-Content-Type-Options", "nosniff"},
+        {"Content-Type", "text/html; charset=utf-8"}, {"content-type", "text/plain"}}};
+    rejects([&] { duplicated_type.check(); }, "unexpected Content-Type");
+
+    PilotFixture split_cache;
+    split_cache.response_path = "/remote.html";
+    split_cache.reply = Response{200, {{"Cache-Control", "private"}, {"cache-control", "no-store"},
+        {"X-Content-Type-Options", "nosniff"}, {"Content-Type", "Text/HTML"}}};
+    require(split_cache.check() == 5, "Split Cache-Control fields must be evaluated together");
+    split_cache.reply->headers.emplace("Cache-Control", "must-understand");
+    rejects([&] { split_cache.check(); }, "missing no-store");
+
+    for (const auto path : {"/remote/v1/session", "/remote/v1/summary"}) {
+        PilotFixture login_page;
+        login_page.response_path = path;
+        login_page.reply = Response{401, {{"Cache-Control", "no-store"}, {"X-Content-Type-Options", "nosniff"},
+                                         {"Content-Type", "text/html; charset=utf-8"}}};
+        rejects([&] { login_page.check(); }, "unexpected Content-Type");
+        require(login_page.seen.back() == path, "Pilot continued probing after an HTML API denial");
     }
 }
 } // namespace
@@ -87,7 +112,7 @@ int main(int argc, char** argv) {
         capture({argv[2], "--ca-file", missing_ca, "--host", "example.invalid"}).expect(2);
         SourceChecks sources(argv[1]);
         sources.check("src/operations/remote_pilot_check.cpp",
-            {R"(CURLOPT_PROXY, "")", "CURLOPT_SSL_VERIFYPEER, 1L", "CURLOPT_SSL_VERIFYHOST, 2L",
+            {R"(CURLOPT_PROXY, "")", "CURL_NETRC_IGNORED", "CURLOPT_SSL_VERIFYPEER, 1L", "CURLOPT_SSL_VERIFYHOST, 2L",
              "CURL_SSLVERSION_TLSv1_2", "CURLOPT_CAINFO, ca.c_str()", "CURLOPT_RESOLVE", "127.0.0.1"},
             {"https://0.0.0.0"});
         sources.finish();

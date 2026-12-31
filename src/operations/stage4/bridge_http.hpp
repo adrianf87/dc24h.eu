@@ -36,7 +36,12 @@ private:
 
 struct Response {
     unsigned status;
-    std::string body, mime;
+    std::string body;
+
+    Response(unsigned code, std::string text);
+    ~Response();
+    Response(Response&& other) noexcept;
+    Response& operator=(Response&& other) noexcept;
 };
 
 Response upstream(const std::filesystem::path& socket, std::string_view method, std::string_view path,

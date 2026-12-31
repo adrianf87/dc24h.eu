@@ -1,12 +1,16 @@
 #include "bridge_http.hpp"
+#include "../http_media_type.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstring>
 #include <curl/curl.h>
 #include <memory>
+#include <openssl/crypto.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <utility>
 
 namespace dc24h::stage4::http {
 namespace {
@@ -85,19 +89,60 @@ Request parse(std::string_view head) {
     return request;
 }
 
-struct Buffer {
-    std::string content;
+struct UpstreamRead {
+    CURL* client;
     std::size_t limit;
+    Response response{0, {}};
+    std::size_t header_bytes = 0;
+    bool media_seen = false;
+    bool media_valid = false;
+    bool headers_complete = false;
 };
 
-std::size_t collect(char* data, std::size_t size, std::size_t count, void* context) noexcept {
-    auto& output = *static_cast<Buffer*>(context);
+std::size_t receive_header(char* data, std::size_t size, std::size_t count, void* context) noexcept {
+    auto& read = *static_cast<UpstreamRead*>(context);
     const auto bytes = size * count;
-    if (bytes > output.limit - output.content.size()) {
+    constexpr std::size_t max_header_bytes = 32 * 1024;
+    if (bytes > max_header_bytes - read.header_bytes) { return 0; }
+    read.header_bytes += bytes;
+    auto line = std::string_view(data, bytes);
+    if (line.ends_with('\n')) { line.remove_suffix(1); }
+    if (line.ends_with('\r')) { line.remove_suffix(1); }
+    if (line.starts_with("HTTP/")) {
+        if (read.headers_complete) { return 0; }
+        read.media_seen = read.media_valid = false;
+    } else if (line.empty()) {
+        long status = 0;
+        if (curl_easy_getinfo(read.client, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK) { return 0; }
+        if (status < 100 || status == 101) { return 0; }
+        if (status >= 200) {
+            if (!read.media_valid) { return 0; }
+            read.response.status = static_cast<unsigned>(status);
+            read.headers_complete = true;
+        }
+    } else {
+        const auto colon = line.find(':');
+        if (line.front() == ' ' || line.front() == '\t' || colon == line.npos) { return 0; }
+        const auto name = line.substr(0, colon);
+        if (name.empty() || name.find_first_of(" \t") != name.npos) { return 0; }
+        if (operations::same_http_token(name, "content-type")) {
+            if (read.headers_complete) { return 0; }
+            read.media_valid = !read.media_seen && operations::utf8_media_type(line.substr(colon + 1), "application/json");
+            read.media_seen = true;
+        }
+    }
+    return bytes;
+}
+
+std::size_t collect(char* data, std::size_t size, std::size_t count, void* context) noexcept {
+    auto& read = *static_cast<UpstreamRead*>(context);
+    auto& body = read.response.body;
+    const auto bytes = size * count;
+    if (!read.headers_complete || bytes > read.limit - body.size()) {
         return 0;
     }
     try {
-        output.content.append(data, bytes);
+        body.append(data, bytes);
         return bytes;
     } catch (...) {
         return 0;
@@ -106,10 +151,17 @@ std::size_t collect(char* data, std::size_t size, std::size_t count, void* conte
 
 class CurlHeaders {
 public:
-    ~CurlHeaders() { curl_slist_free_all(values); }
+    ~CurlHeaders() {
+        for (auto* item = values; item; item = item->next) {
+            OPENSSL_cleanse(item->data, std::strlen(item->data));
+        }
+        curl_slist_free_all(values);
+    }
 
-    void add(const std::string& header) {
+    void add(std::string&& header) {
         auto* next = curl_slist_append(values, header.c_str());
+        // The list keeps its own copy of this temporary header.
+        OPENSSL_cleanse(header.data(), header.size());
         if (!next) {
             throw std::runtime_error("Cannot initialize upstream headers");
         }
@@ -118,6 +170,12 @@ public:
 
     curl_slist* values = nullptr;
 };
+
+void set_option(CURL* handle, CURLoption option, auto value) {
+    if (curl_easy_setopt(handle, option, value) != CURLE_OK) {
+        throw std::runtime_error("Cannot configure Unix HTTP");
+    }
+}
 } // namespace
 
 void initialize_curl() {
@@ -130,6 +188,18 @@ void initialize_curl() {
 std::string_view Request::header(const char* name) const {
     const auto found = headers.find(name);
     return found == headers.end() ? std::string_view{} : found->second;
+}
+
+Response::Response(unsigned code, std::string text) : status(code), body(std::move(text)) {}
+
+Response::~Response() { OPENSSL_cleanse(body.data(), body.size()); }
+
+Response::Response(Response&& other) noexcept : status(other.status) { body.swap(other.body); }
+
+Response& Response::operator=(Response&& other) noexcept {
+    std::swap(status, other.status);
+    body.swap(other.body);
+    return *this;
 }
 
 Request Input::request() {
@@ -182,11 +252,14 @@ Response upstream(const std::filesystem::path& socket, std::string_view method, 
                   const std::string& token, const Headers& grants, std::string_view body,
                   std::chrono::seconds timeout, std::size_t limit) {
     initialize_curl();
+    CurlHeaders headers;
+    UpstreamRead output{nullptr, limit};
     const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> client(curl_easy_init(), curl_easy_cleanup);
-    if (!client) {
+    if (!client || socket.empty()) {
         throw std::runtime_error("Cannot open Unix HTTP");
     }
-    CurlHeaders headers;
+    auto* handle = client.get();
+    output.client = handle;
     headers.add("Authorization: Bearer " + token);
     headers.add("Connection: close");
     headers.add("Accept: application/json");
@@ -195,29 +268,27 @@ Response upstream(const std::filesystem::path& socket, std::string_view method, 
     }
     if (method == "POST") {
         headers.add("Content-Type: application/x-www-form-urlencoded");
-        curl_easy_setopt(client.get(), CURLOPT_POSTFIELDS, body.empty() ? "" : body.data());
-        curl_easy_setopt(client.get(), CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
+        set_option(handle, CURLOPT_POSTFIELDS, body.empty() ? "" : body.data());
+        set_option(handle, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
     }
     const auto address = "http://localhost" + std::string(path);
-    Buffer output{{}, limit};
-    curl_easy_setopt(client.get(), CURLOPT_URL, address.c_str());
-    curl_easy_setopt(client.get(), CURLOPT_UNIX_SOCKET_PATH, socket.c_str());
-    curl_easy_setopt(client.get(), CURLOPT_NOPROXY, "*");
-    curl_easy_setopt(client.get(), CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(client.get(), CURLOPT_HTTPHEADER, headers.values);
-    curl_easy_setopt(client.get(), CURLOPT_TIMEOUT, static_cast<long>(timeout.count()));
-    curl_easy_setopt(client.get(), CURLOPT_WRITEFUNCTION, collect);
-    curl_easy_setopt(client.get(), CURLOPT_WRITEDATA, &output);
-    if (curl_easy_perform(client.get()) != CURLE_OK) {
+    // Keep a single allocation for the bounded private response.
+    output.response.body.reserve(limit);
+    set_option(handle, CURLOPT_URL, address.c_str());
+    set_option(handle, CURLOPT_UNIX_SOCKET_PATH, socket.c_str());
+    set_option(handle, CURLOPT_PROXY, "");
+    set_option(handle, CURLOPT_NOSIGNAL, 1L);
+    set_option(handle, CURLOPT_HTTPHEADER, headers.values);
+    set_option(handle, CURLOPT_TIMEOUT, static_cast<long>(timeout.count()));
+    set_option(handle, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(limit));
+    set_option(handle, CURLOPT_HEADERFUNCTION, receive_header);
+    set_option(handle, CURLOPT_HEADERDATA, &output);
+    set_option(handle, CURLOPT_WRITEFUNCTION, collect);
+    set_option(handle, CURLOPT_WRITEDATA, &output);
+    if (curl_easy_perform(handle) != CURLE_OK || !output.headers_complete) {
         throw std::runtime_error("Unix HTTP unavailable");
     }
-    long status = 0;
-    char* content_type = nullptr;
-    curl_easy_getinfo(client.get(), CURLINFO_RESPONSE_CODE, &status);
-    curl_easy_getinfo(client.get(), CURLINFO_CONTENT_TYPE, &content_type);
-    auto mime = content_type ? std::string(content_type) : std::string{};
-    std::ranges::transform(mime, mime.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    return {static_cast<unsigned>(status), std::move(output.content), std::move(mime)};
+    return std::move(output.response);
 }
 
 void reply(int socket, unsigned status, std::string_view body) {

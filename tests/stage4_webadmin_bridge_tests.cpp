@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <mutex>
+#include <optional>
 #include <signal.h>
 #include <poll.h>
 #include <sstream>
@@ -105,12 +106,18 @@ public:
                     require(peer.get() >= 0, "Cannot accept upstream connection");
                     auto request = read_request(peer);
                     const auto [status, response] = reply(request);
+                    std::string interim;
+                    std::string headers;
+                    std::size_t declared_length;
                     {
                         const std::lock_guard lock(mutex_);
                         requests_.push_back(std::move(request));
+                        interim = interim_response_;
+                        headers = response_headers_;
+                        declared_length = response_length_.value_or(response.size());
                     }
-                    send_all(peer.get(), "HTTP/1.0 " + std::to_string(status) + " Fixture\r\nContent-Type: application/json\r\n"
-                        "Content-Length: " + std::to_string(response.size()) + "\r\n\r\n" + response);
+                    send_all(peer.get(), interim + "HTTP/1.1 " + std::to_string(status) + " Fixture\r\n" + headers +
+                        "Content-Length: " + std::to_string(declared_length) + "\r\n\r\n" + response);
                 }
             } catch (...) {
                 const std::lock_guard lock(mutex_);
@@ -125,6 +132,14 @@ public:
             std::rethrow_exception(error_);
         }
         return requests_;
+    }
+
+    void set_response_headers(std::string headers, std::optional<std::size_t> declared_length = std::nullopt,
+                              std::string interim = {}) {
+        const std::lock_guard lock(mutex_);
+        response_headers_ = std::move(headers);
+        response_length_ = declared_length;
+        interim_response_ = std::move(interim);
     }
 
 private:
@@ -145,6 +160,9 @@ private:
     Fd listener_;
     mutable std::mutex mutex_;
     std::vector<Request> requests_;
+    std::string response_headers_ = "Content-Type: application/json\r\n";
+    std::optional<std::size_t> response_length_;
+    std::string interim_response_;
     std::exception_ptr error_;
     std::jthread worker_;
 };
@@ -234,7 +252,7 @@ public:
 
     const TestDirectory root{"dc24h-stage4-bridge"};
     const BridgePaths paths;
-    const Upstream upstream;
+    Upstream upstream;
     const fs::path token_file;
     const fs::path bridge_socket;
 
@@ -299,6 +317,46 @@ void framing() {
     fixture.early_denial("/api/v1/admin/access", 400, {{"Content-Type", form_type}, {"Content-Length", "16385"}}, "x=1");
     fixture.expect("/api/v1/status", 400, "GET", {{"Content-Length", "2"}});
     require(fixture.upstream.seen().empty(), "Bridge forwarded a malformed request");
+}
+
+void upstream_response_type() {
+    Fixture fixture;
+    constexpr auto status = "/api/v1/status";
+    for (const auto* headers : {"", "Content-Type: text/html\r\n", "Content-Type: application/jsonp\r\n",
+            "Content-Type: application/json; charset=iso-8859-1\r\n",
+            "Content-Type: application/json; charset=utf-8, text/plain\r\n",
+            "Content-Type: application/json\r\ncontent-type: application/json\r\n"}) {
+        fixture.upstream.set_response_headers(headers);
+        const auto reply = fixture.request("GET", status);
+        require(reply.status == 502 && reply.json() == Json{{"error", "unavailable"}},
+                "Unexpected private response media type reached the panel");
+    }
+
+    const auto accepted = "cONTent-tYPE: Application/JSON ; charset = \"UTF-8\"\r\n";
+    fixture.upstream.set_response_headers(accepted, 1024);
+    const auto truncated = fixture.request("GET", status);
+    require(truncated.status == 502 && truncated.json() == Json{{"error", "unavailable"}},
+            "Truncated private reply reached the panel");
+
+    fixture.upstream.set_response_headers(accepted, 65537);
+    require(fixture.request("GET", status).status == 502, "Oversized private reply reached the panel");
+    fixture.upstream.set_response_headers("", std::nullopt,
+        "HTTP/1.1 103 Early Hints\r\nContent-Type: application/json\r\n\r\n");
+    require(fixture.request("GET", status).status == 502, "Informational headers hid a missing final Content-Type");
+
+    fixture.upstream.set_response_headers("Content-Type: text/plain\r\n");
+    const auto authorization = fixture.request("GET", databases, {{digest, owner}});
+    require(authorization.status == 503 && authorization.json() == Json{{"error", "maxminddb_unavailable"}},
+            "MaxMind accepted an authorization response with the wrong media type");
+    bool tls_denied = false;
+    try { (void)dc24h::stage4::serving_tls("GET", fixture.paths.authority); }
+    catch (const std::runtime_error&) { tls_denied = true; }
+    require(tls_denied, "TLS service accepted a response with the wrong media type");
+
+    fixture.upstream.set_response_headers(accepted, std::nullopt,
+        "HTTP/1.1 103 Early Hints\r\nContent-Type: text/plain\r\n\r\n");
+    require(fixture.request("GET", status).json().at("safe") == true, "Private response did not recover");
+    require(fixture.request("GET", databases, {{digest, owner}}).status == 200, "MaxMind authorization did not recover");
 }
 
 void live_routes() {
@@ -544,6 +602,7 @@ int main() {
         tls_routes();
         allowlist();
         framing();
+        upstream_response_type();
         manual_mmdb();
         automatic_mmdb();
         live_routes();

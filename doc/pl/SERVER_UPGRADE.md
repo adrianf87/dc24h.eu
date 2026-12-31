@@ -12,6 +12,48 @@ Użyj inwentarza, programów huba, instalatora, usługi kont oraz pakietów WebA
 z Build 96. Docelowy poziom migracji huba wynosi 15, a WebAdmina 11.
 [Manifest Linuksa](../../config/upgrades/0.9.20-rc.2+build.96.json) · [Profil Windows](../../packaging/windows/profile.json)
 
+### Build 96 i ręczna zgoda na uruchomienie oraz wycofanie
+
+Przed decyzją Ownera o dopuszczeniu danej rewizji Build 96 do prywatnego
+pilotażu zdalnego WebAdmina zapisz platformę, SHA commitu, identyfikatory
+i numery prób CI, sumę kontrolną pakietu oraz wyniki testów izolacji
+i odtworzenia wymienionych poniżej.
+
+- [ ] Sprawdź wymagane zadania CI dla danego SHA. W kompilacji kandydata uruchom
+  `ctest --test-dir build --output-on-failure --no-tests=error -R '^(project[.]metadata|beta[.]release[.]gate|remote[.]gateway[.]config|remote[.]pilot[.]preflight|apache2[.]remote[.]gateway)$'`.
+  Sprawdź, czy wykonano każdy z wymienionych testów przewidzianych dla platformy,
+  i sprawdź wyniki testów WebAdmina. Zweryfikuj wspólne SHA programów, inwentarza
+  i zasobów WebAdmina oraz poziomy migracji 15 i 11. [Instrukcja CI](GITHUB_CI.md)
+- [ ] Przejrzyj inwentarz instalacji. W Linuksie sprawdź `remote-main.mjs`,
+  `remote-private-init.mjs`, `remote-mfa-tool.mjs` i
+  `remote-passkey-recovery.mjs` w `/opt/dc24h/webadmin/dist` oraz oba prywatne
+  wzory konfiguracji w `/opt/dc24h/config`. Osobno zainstalowany portal zaktualizuj
+  z tego samego commitu komponentem CMake `WebAdmin`.
+  W Windows sprawdź przetestowany ZIP, inwentarz i ręcznie
+  uruchamianą usługę `dc24h-remote`. Potwierdź nasłuch na adresie loopback
+  i brak prywatnych tras w publicznym vhoście Stage IV. [Instrukcja bramy](REMOTE_GATEWAY.md)
+- [ ] W izolacji zweryfikuj certyfikat serwera i test wstępny bez poświadczeń
+  poleceniem `dc24h-remote-pilot-check --ca-file PLIK`. Sprawdź logowanie z MFA,
+  wylogowanie, cofnięcie uprawnień podczas sesji i wpisy audytu zawierające
+  wyłącznie informacje o zdarzeniach. Sprawdź awarię i powrót prywatnego API.
+  Potwierdź, że statystyki znikają na czas awarii i wracają dopiero po nowym
+  autoryzowanym odczycie. W pilotażu SSH zweryfikuj klucz serwera i nasłuch
+  tunelu na adresie loopback stacji roboczej. [Procedura pilotażu](REMOTE_PILOT.md)
+- [ ] Przećwicz wycofanie i zapisz decyzję Ownera GO/NO-GO dla danej rewizji
+  i środowiska. Pozostaw pilotaż wyłączony, jeśli któryś z wymaganych testów
+  jest w toku lub zakończył się niepowodzeniem.
+
+Aby wycofać aktualizację, zatrzymaj prywatną bramę i zamknij tunel SSH.
+Odtwórz zestaw zgodnych programów, zasobów WebAdmina, konfiguracji i stanu
+usług z zatwierdzonej wersji. Jeśli aktualizacja huba zmieniła SQL, przywróć
+pasującą bazę i uprawnienia ze sprawdzonej kopii. Zachowaj najnowszy rejestr
+zużytych kroków TOTP dla każdego pozostawionego sekretu, aktualne unieważnienia
+kluczy dostępu, stan limitów i łańcuch prywatnego audytu. Jeśli dostępny jest
+wyłącznie starszy stan zabezpieczeń, pozostaw bramę zatrzymaną do czasu
+odzyskania stanu przez operatora. Sprawdź zaufanie do certyfikatu, MFA,
+uprawnienia i ciągłość audytu przed ponowną zgodą Ownera na uruchomienie.
+[Odzyskiwanie w Linuksie](#mechanizm) · [Odzyskiwanie w Windows](WINDOWS.md)
+
 ## Metadane i ścieżka aktualizacji do Build 95
 
 Manifest Build 95 obsługuje bezpośrednią aktualizację z Build 94. Użyj inwentarza
@@ -135,12 +177,6 @@ Plan odczytuje bieżącą wersję i weryfikuje pliki, które aktualizacja ma zas
 3. Kod i pliki usług są wymieniane po weryfikacji wcześniejszego hasha. Usuwane są wyłącznie wycofane, wcześniej zarejestrowane niesekretne pliki kodu z dozwolonych katalogów. Sekrety i nieznane pliki poza npm pozostają chronione; niezgodność pliku zarządzanego blokuje operację. Npm jest dedykowanym drzewem wymienialnym; nowy manifest zapisuje jego pliki i linki (hash celu linku, nie zawartości). Pakiety systemowe i zewnętrzne certyfikaty pozostają zarządzane przez operatora.
 4. Po udanej próbie docelowa baza jest usuwana i odtwarzana z przygotowanego dumpu czystego schematu i pełnych danych. Weryfikacja porównuje dane przed uruchomieniem bootstrapu, który odnawia uprawnienia. Identyfikator instalacji, konta Owner, klucze, dane i historia pozostają. Nowe SHA Git nawet przy tej samej etykiecie tworzy rekord upgrade. Nie włącza usług.
 5. Przy obsłużonym błędzie po rozpoczęciu wymiany próbuje przywrócić oryginalny SQL i archiwum, przenosi nieudaną instalację do prywatnej kwarantanny i odtwarza dokładnie zapisane granty trzech kont i sprawdza --database-status poprzedniego huba. Przerwanie procesu przez SIGKILL, brak zasilania lub nieudany rollback wymaga ręcznego odzyskania dopasowanej kopii; stan journal nie jest dowodem sprawności usług. Nie restartuj na częściowym stanie.
-
-## Zgoda na uruchomienie i wycofanie zdalnego WebAdmina w Build 88
-
-1. Przed zgodą Ownera na uruchomienie sprawdź dokładne SHA Git i wyniki CI. Potwierdź, że inwentarz aktualizacji obejmuje `remote-main.mjs`, `remote-private-init.mjs`, `remote-mfa-tool.mjs` i `remote-passkey-recovery.mjs` w `/opt/dc24h/webadmin/dist` oraz oba wzory w `/opt/dc24h/config`. Osobno zainstalowany portal odśwież z tego samego checkoutu komponentem CMake `WebAdmin`.
-2. Na odizolowanej stacji roboczej sprawdź TLS i ustalone trasy poleceniem `dc24h-remote-pilot-check --ca-file PLIK`. Potwierdź logowanie z MFA, wylogowanie i wpisy audytu. W teście na kopii potwierdź, że awaria prywatnego API ukrywa statystyki, a po przywróceniu API nowy autoryzowany odczyt działa. [Prywatny pilotaż](REMOTE_PILOT.md)
-3. Jeśli którykolwiek test się nie powiedzie, pozostaw bramę zatrzymaną i zamknij tunel SSH. Przy wycofaniu aktualizacji huba przywróć pasujące do siebie pliki, bazę i konfigurację usług sprzed aktualizacji. Zachowaj bieżący prywatny audyt i rejestr zużytych kodów TOTP. Ponownie sprawdź uprawnienia i zaufanie do certyfikatu przed zgodą Ownera na uruchomienie bramy.
 
 ## Ograniczenia kwalifikacji
 

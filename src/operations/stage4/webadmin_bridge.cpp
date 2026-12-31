@@ -142,7 +142,7 @@ http::Response maxmind_response(const http::Request& request, http::Input& input
         const bool mutation = request.method == "POST";
         const bool automatic = request.target == automatic_route;
         if (automatic && !mutation) {
-            return {404, missing, {}};
+            return {404, missing};
         }
         const auto digest = request.header("x-dc24h-stage4-session-digest");
         if (digest.size() != 64 || !hex(digest, true)) {
@@ -174,11 +174,11 @@ http::Response maxmind_response(const http::Request& request, http::Input& input
         } else {
             result = databases.status();
         }
-        return {200, result.dump(), {}};
+        return {200, result.dump()};
     } catch (const maxmind::Error& error) {
-        return {error.status, json{{"error", error.what()}}.dump(), {}};
+        return {error.status, json{{"error", error.what()}}.dump()};
     } catch (const std::exception&) {
-        return {503, R"({"error":"maxminddb_unavailable"})", {}};
+        return {503, R"({"error":"maxminddb_unavailable"})"};
     }
 }
 
@@ -188,16 +188,16 @@ http::Response forward(const http::Request& request, http::Input& input, const B
         return entry.method == request.method && entry.external == request.target;
     });
     if (route == routes.end()) {
-        return {404, missing, {}};
+        return {404, missing};
     }
     std::size_t length = 0;
     try {
         length = content_length(request);
     } catch (const maxmind::Error&) {
-        return {400, no_service, {}};
+        return {400, no_service};
     }
     if (request.method == "POST" ? (!length || length > 16384 || request.header("content-type") != form) : length != 0) {
-        return {400, no_service, {}};
+        return {400, no_service};
     }
     http::Headers grants;
     for (const auto& [key, name] : std::array{
@@ -206,7 +206,7 @@ http::Response forward(const http::Request& request, http::Input& input, const B
         if (request.headers.contains(key)) {
             const auto value = request.header(key);
             if (route->live || value.size() < 32 || value.size() > 128 || !hex(value)) {
-                return {400, no_service, {}};
+                return {400, no_service};
             }
             grants.emplace(name, value);
         }
@@ -215,24 +215,24 @@ http::Response forward(const http::Request& request, http::Input& input, const B
     try {
         token = route->live ? checked_hub_credentials(paths.live, ::geteuid()) : authority_token;
     } catch (const std::exception&) {
-        return {503, no_service, {}};
+        return {503, no_service};
     }
     std::string body;
     try {
         body = input.body(length);
     } catch (const std::exception&) {
-        return {400, no_service, {}};
+        return {400, no_service};
     }
     try {
         const auto timeout = request.target == "/api/v1/stage4/tls/renewal" ? 21s : 4s;
         auto response = http::upstream(route->live ? paths.live.socket : paths.authority.socket, request.method,
                                        route->internal, token, grants, body, timeout, 65536);
         constexpr std::array allowed{200U, 400U, 401U, 403U, 404U, 405U, 409U, 429U, 503U};
-        if (response.mime.starts_with("application/json") && std::ranges::find(allowed, response.status) != allowed.end()) {
+        if (std::ranges::find(allowed, response.status) != allowed.end()) {
             return response;
         }
     } catch (const std::exception&) {}
-    return {502, no_service, {}};
+    return {502, no_service};
 }
 
 bool allowed_peer(int socket, uid_t uid) {
@@ -339,11 +339,11 @@ void BridgeServer::run(std::stop_token stop, bool automatic_updates) {
 
 void BridgeServer::serve(int socket) {
     http::Input input(socket);
-    http::Response response{400, no_service, {}};
+    http::Response response{400, no_service};
     try {
         const auto request = input.request();
         if (request.method != "GET" && request.method != "POST") {
-            response = {501, no_service, {}};
+            response = {501, no_service};
         } else if (request.target == maxmind_route || request.target == automatic_route) {
             response = maxmind_response(request, input, databases_, paths_.authority, authority_token_);
         } else {

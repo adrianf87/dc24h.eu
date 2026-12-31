@@ -32,12 +32,8 @@ export function readPrivateApiJson(response: IncomingMessage, maxBytes: number):
       if (!response.readableEnded && !failed) fail(new Error("incomplete_api_response"));
     });
 
-    // Node's ordinary headers object discards repeated Content-Type fields.
-    const mediaTypes = response.headersDistinct["content-type"];
-    if (mediaTypes?.length !== 1 || !isJsonContentType(mediaTypes[0])) {
-      fail(new InvalidPrivateApiResponse());
-      return;
-    }
+    // Keep this handler active until the response is closed so bytes already
+    // arriving with rejected headers are erased while the caller aborts it.
     response.on("data", (part: Buffer) => {
       if (failed || bytes + part.length > maxBytes) {
         part.fill(0);
@@ -47,6 +43,14 @@ export function readPrivateApiJson(response: IncomingMessage, maxBytes: number):
       bytes += part.length;
       chunks.push(part);
     });
+    // Node's ordinary headers object discards repeated Content-Type fields.
+    const mediaTypes = response.headersDistinct["content-type"];
+    const declaredBytes = response.headersDistinct["content-length"]?.[0];
+    if (mediaTypes?.length !== 1 || !isJsonContentType(mediaTypes[0]) ||
+        (declaredBytes !== undefined && Number(declaredBytes) > maxBytes)) {
+      fail(new InvalidPrivateApiResponse());
+      return;
+    }
     response.once("end", () => {
       if (failed) return;
       if (!response.complete) {

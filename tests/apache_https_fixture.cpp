@@ -236,8 +236,9 @@ HttpResponse apache_request(unsigned port, const HttpRequest& request, const fs:
         append_header(headers, key + ": " + value);
     }
     append_header(resolve, host + (ipv6 ? ":[::1]" : ":127.0.0.1"));
-    const auto url = (ca.empty() ? "http://" : "https://") + host + std::string(request.path);
+    const auto url = (ca.empty() ? "http://" : "https://") + host + '/';
     const std::string method(request.method);
+    const std::string target(request.path);
     HttpResponse result;
 
     curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
@@ -246,7 +247,8 @@ HttpResponse apache_request(unsigned port, const HttpRequest& request, const fs:
     curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT_MS, timeout_ms);
     curl_easy_setopt(curl.get(), CURLOPT_CUSTOMREQUEST, method.c_str());
-    curl_easy_setopt(curl.get(), CURLOPT_PATH_AS_IS, 1L);
+    // Keep the literal request target, including an empty query delimiter.
+    curl_easy_setopt(curl.get(), CURLOPT_REQUEST_TARGET, target.c_str());
     if (method == "HEAD") {
         curl_easy_setopt(curl.get(), CURLOPT_NOBODY, 1L);
     }

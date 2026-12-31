@@ -65,9 +65,11 @@ HttpResponse GatewayChecks::fetch(HttpRequest request) const {
 }
 
 void GatewayChecks::expect_denied(std::string_view path, std::size_t before, const HttpResponse& response) const {
+    const auto after = backend_.count();
     require(response.status != 200 && response.body.find(marker) == response.body.npos &&
-            response.body.find(private_marker) == response.body.npos && backend_.count() == before,
-            "Remote gateway did not isolate " + std::string(path));
+            response.body.find(private_marker) == response.body.npos && after == before,
+            "Remote gateway did not isolate " + std::string(path) + " (status " +
+            std::to_string(response.status) + ", upstream requests " + std::to_string(after - before) + ")");
 }
 
 void GatewayChecks::denied(HttpRequest request) const {
@@ -77,9 +79,14 @@ void GatewayChecks::denied(HttpRequest request) const {
 
 void GatewayChecks::allowed_routes() const {
     const auto before = backend_.count();
-    const std::array routes{"challenge", "login", "session", "summary", "logout"};
-    for (const std::string_view name : routes) {
-        const auto method = name == "login" || name == "logout" ? "POST" : "GET";
+    struct Route { std::string_view method, name; };
+    const Route routes[]{
+        {"GET", "challenge"}, {"POST", "login"}, {"GET", "session"}, {"GET", "summary"}, {"POST", "logout"},
+        {"GET", "passkey/devices"}, {"POST", "passkey/login/options"}, {"POST", "passkey/login/finish"},
+        {"POST", "passkey/enroll/options"}, {"POST", "passkey/enroll/finish"}, {"POST", "passkey/device/rename"},
+        {"POST", "passkey/device/revoke"},
+    };
+    for (const auto& [method, name] : routes) {
         const auto path = "/remote/v1/" + std::string(name);
         const auto response = fetch({method, path, {{"Origin", origin_},
             {"Sec-Fetch-Site", name == "challenge" ? "none" : "same-origin"}, *cookie.begin()}});
@@ -92,9 +99,10 @@ void GatewayChecks::allowed_routes() const {
                 "Missing remote gateway response headers");
     }
     const auto forwarded = backend_.since(before);
-    require(forwarded.size() == routes.size(), "Unexpected upstream request count");
-    for (std::size_t index = 0; index < routes.size(); ++index) {
-        require(forwarded[index].path == "/remote/v1/" + std::string(routes[index]), "Unexpected upstream route");
+    require(forwarded.size() == std::size(routes), "Unexpected upstream request count");
+    for (std::size_t index = 0; index < std::size(routes); ++index) {
+        require(forwarded[index].method == routes[index].method &&
+                forwarded[index].path == "/remote/v1/" + std::string(routes[index].name), "Unexpected upstream route");
     }
 }
 
@@ -118,12 +126,17 @@ void GatewayChecks::stripped_credentials() const {
     for (const auto& [key, value] : sent) {
         require(!received.contains(key), "Browser-supplied header reached backend: " + key);
     }
+    require(!received.contains("x-forwarded-host") && !received.contains("x-forwarded-server"),
+            "Apache added proxy identity headers");
+    require(received.at("host") == "127.0.0.1:" + std::to_string(backend_.port()),
+            "Apache did not set the loopback backend host");
     require(received.at("cookie") == cookie.at("Cookie"), "Remote session cookie was not forwarded");
 }
 
 void GatewayChecks::denied_paths() const {
     for (const auto* path : {
-        "/api/v1/status", "/admin-api/v1/management", "/management", "/remote/v1/admin", "/remote/v1/wildcard",
+        "/api/v1/status", "/admin-api/v1/management", "/management", "/inherited-service/summary",
+        "/remote/v1/admin", "/remote/v1/wildcard",
         "/remote/v1/challenge/", "/remote/v1//challenge", "/remote/v1/Challenge", "/remote/v1/%73ummary",
         "/remote/v1/summary%2F", "/remote/v1/summary;ignored=1", "/remote/v1/../api/v1/status",
         "/remote/v1/%2e%2e/api/v1/status", "/.env", "/secret.ini", "/private.key", "/api.token", "/secret.sql",
@@ -151,6 +164,8 @@ void GatewayChecks::denied_metadata() const {
         {"HEAD", "/remote/v1/session"},
         {"OPTIONS", summary},
         {"PUT", "/remote/v1/logout", origin, "{}"},
+        {"GET", "/remote/v1/summary?"},
+        {"POST", "/remote/v1/login?", origin, "{}"},
         {"GET", "/remote/v1/summary?secret=1"},
         {"POST", "/remote/v1/login", foreign_origin, "{}"},
         {"POST", "/remote/v1/logout", {}, "{}"},
@@ -163,10 +178,18 @@ void GatewayChecks::denied_metadata() const {
         {"POST", "/remote/v1/passkey/device/revoke", {{"Origin", "null"}}, "{}"},
         {"GET", "/remote/v1/passkey/login/finish"},
         {"POST", "/remote/v1/passkey/login/options?challenge=1", origin, "{}"},
+        {"POST", "/remote/v1/passkey/login/options?", origin, "{}"},
         {"POST", "/remote/v1/passkey/device/rename", cross_site, "{}"},
     };
     for (const auto& request : cases) {
         denied(request);
+    }
+    const auto trace = fetch({"TRACE", "/remote.html"});
+    require(trace.status == 405, "Remote static portal accepted TRACE");
+    const auto unrelated_target = "http://127.0.0.1:" + std::to_string(backend_.port()) + "/inherited-service/summary";
+    denied({.path = unrelated_target});
+    for (const auto* target : {"/remote/v1/summary?", "/remote/v1/summary?secret=1"}) {
+        denied({.path = origin_ + target});
     }
 }
 
@@ -236,7 +259,12 @@ void GatewayChecks::tls_policy() const {
         const auto socket = connect_apache(gateway_.https_port());
         const auto peer = apache_tls_session(trusted, socket, "localhost");
         require(SSL_connect(peer.get()) == 1 && SSL_version(peer.get()) == version, "Remote TLS handshake failed");
-        const std::string_view cipher = SSL_get_cipher(peer.get());
+        const auto* negotiated = SSL_get_current_cipher(peer.get());
+        if (version == TLS1_2_VERSION) {
+            require(SSL_CIPHER_get_kx_nid(negotiated) == NID_kx_ecdhe,
+                    "Remote TLS 1.2 did not negotiate ephemeral ECDH");
+        }
+        const std::string_view cipher = SSL_CIPHER_get_name(negotiated);
         require(cipher.find("GCM") != cipher.npos || cipher.find("CHACHA20") != cipher.npos,
                 "Remote TLS negotiated an unexpected cipher");
         require(SSL_write(peer.get(), request.data(), static_cast<int>(request.size())) == static_cast<int>(request.size()),
@@ -345,8 +373,11 @@ void run(const std::string& apache, const fs::path& modules, const fs::path& exa
     create_loopback_certificate(openssl, credentials.cert, credentials.key, directory.path / "openssl.log",
                                 "DNS:localhost,DNS:alternate.invalid");
     ApacheBackend backend(marker);
+    const auto inherited = "ProxyRequests On\nProxyPreserveHost On\nProxyAddHeaders On\nTraceEnable On\n"
+                           "ProxyPass / http://127.0.0.1:" + std::to_string(backend.port()) + "/inherited-service/\n";
     const ApacheFixture gateway({.executable = apache, .modules = modules, .example = example, .assets = assets,
-                                 .tls = credentials, .upstream_port = backend.port(), .remote = true});
+                                 .tls = credentials, .inherited = inherited, .upstream_port = backend.port(),
+                                 .remote = true});
     backend.start();
 
     const GatewayChecks checks(gateway, backend, credentials.cert);

@@ -1,14 +1,16 @@
-# Zdalny WebAdmin — dc24h.eu RC.2 Build 88
+# Zdalny WebAdmin — dc24h.eu RC.2 Build 96
 
-Kompilacja `0.9.20-rc.2+build.88` zachowuje lokalną bramę HTTPS i jej pięć
+Kompilacja `0.9.20-rc.2+build.96` udostępnia lokalną bramę HTTPS i jej pięć
 podstawowych tras do logowania, sprawdzania sesji, odczytu zbiorczych statystyk
 i wylogowania. Istniejące trasy passkey obsługują urządzenia uwierzytelniające.
 Każde wywołanie prywatnego API C++ ma limit czterech sekund. Poprawna odpowiedź
 wymaga jednego nagłówka `Content-Type` o wartości `application/json`
 z opcjonalnym kodowaniem UTF-8. Niepoprawna, za duża lub przerwana odpowiedź
-statusu daje 503 bez statystyk.
-Lokalny adapter Vite i most Stage IV używają tego samego czytnika JSON.
-Sprawdza on UTF-8 i zeruje bufory zarówno po poprawnym odczycie, jak i po błędzie.
+statusu daje 503 bez statystyk. Przy logowaniu hasłem i TOTP brama zwraca
+stałą odpowiedź 503, jeśli usługa weryfikacji hasła jest niedostępna lub
+zwróciła nieprawidłowe potwierdzenie. Lokalny adapter Vite i natywny most
+Stage IV wymagają takiego samego typu JSON. Oba zerują bajty odpowiedzi
+przy zwalnianiu bufora.
 
 Wyzwanie logowania wiąże się z sesją z chwili wystawienia, także gdy przeglądarka
 była wylogowana. Zmiana tej sesji wymaga nowego wyzwania do logowania z TOTP
@@ -20,6 +22,10 @@ któregokolwiek magazynu unieważnia sesje przeglądarek i wstrzymuje wynik.
 Uprawnienie do zmiany urządzenia musi być aktualne w chwili zapisu. Brama
 odrzuca ceremonie WebAuthn w kontekście innego originu. Vhost Apache wymaga
 SNI `localhost` i nagłówka Host `localhost:8443`.
+Odrzuca znak zapytania w trasach API i przekazuje dopuszczone trasy do
+bramy przez jawne mapowanie na adres loopback. Brama sprawdza format
+własnych zapisów audytu przed przyjęciem istniejącego pliku lub
+opublikowaniem archiwum.
 
 Instalator dostarcza `remote-private-init.mjs`, `remote-mfa-tool.mjs` i
 `remote-passkey-recovery.mjs` w `/opt/dc24h/webadmin/dist/`. Operator uruchamia
@@ -30,6 +36,8 @@ z opcjami opisanymi w procedurach. [Procedura TOTP](BETA_0.4_STAGE_I.md) · [Odz
 ## Natywny Windows Server, build 94
 
 Opcjonalna usługa `dc24h-remote` udostępnia prywatny panel tylko do odczytu pod `https://localhost:8443`. Użyj pakietu z obsługą bazy danych, Node.js 24 LTS w `%ProgramFiles%\nodejs` oraz [usługi kont etapu IV](STAGE_IV_DEDICATED_SERVICE.md). Brama ma własną tożsamość usługi i osobne uwierzytelnione kanały nazwane Windows do dowodu hasła w C++, sprawdzania uprawnień i odczytu zbiorczego stanu huba. Panel obsługuje logowanie hasłem i TOTP albo hasłem i WebAuthn, wraz z zarządzaniem urządzeniami.
+
+Build 96 obsługuje TLS 1.3 oraz TLS 1.2 z ECDHE i AES-GCM lub ChaCha20-Poly1305.
 
 1. W oknie serwisowym zatrzymaj hub, usługę kont etapu IV i jej bramę publiczną. Przygotuj prywatny plik JSON w UTF-8 z obiektem `tls` i polami `certificate` oraz `key` w formacie PEM. Użyj ważnego, dedykowanego certyfikatu serwera z wpisem DNS SAN `localhost`. Zapewnij zaufanie do certyfikatu na każdym kliencie panelu. Na serwerze uruchom PowerShell z podwyższonymi uprawnieniami.
 

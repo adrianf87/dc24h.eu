@@ -1,4 +1,5 @@
 #include "remote_pilot_check.hpp"
+#include "http_media_type.hpp"
 
 #include <array>
 #include <cctype>
@@ -12,10 +13,13 @@ struct Route {
     std::string_view path;
     long status;
     long alternative = 0;
+    std::string_view media_type{};
 };
 
 constexpr std::array routes{
-    Route{"/remote.html", 200}, Route{"/remote/v1/session", 401}, Route{"/remote/v1/summary", 401},
+    Route{"/remote.html", 200, 0, "text/html"},
+    Route{"/remote/v1/session", 401, 0, "application/json"},
+    Route{"/remote/v1/summary", 401, 0, "application/json"},
     Route{"/admin-api", 403, 404}, Route{"/index.html", 403, 404},
 };
 
@@ -33,13 +37,20 @@ std::string_view trim(std::string_view text) {
     return first == text.npos ? std::string_view{} : text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
 }
 
-std::string header(const Response& response, std::string_view name) {
+std::string header(const Response& response, std::string_view name, bool combine = false) {
+    std::string result;
+    bool found = false;
     for (const auto& [key, value] : response.headers) {
         if (lowercase(key) == name) {
-            return lowercase(value);
+            if (found) {
+                if (!combine) { return {}; }
+                result += ',';
+            }
+            result += lowercase(value);
+            found = true;
         }
     }
-    return {};
+    return result;
 }
 
 bool forbids_caching(std::string_view value) {
@@ -111,11 +122,13 @@ struct HeaderReader {
                 return 0;
             }
         } else if (const auto colon = line.find(':'); colon != line.npos) {
-            auto [entry, added] = response.headers.try_emplace(lowercase(line.substr(0, colon)), trim(line.substr(colon + 1)));
-            if (!added) {
-                entry->second += ',';
-                entry->second += trim(line.substr(colon + 1));
+            if (line.front() == ' ' || line.front() == '\t') { return 0; }
+            auto name = lowercase(line.substr(0, colon));
+            if (name == "cache-control" || name == "content-type" || name == "x-content-type-options") {
+                response.headers.emplace(std::move(name), trim(line.substr(colon + 1)));
             }
+        } else {
+            return 0;
         }
         return line.size();
     }
@@ -148,6 +161,7 @@ Response https_get(const Request& request, const std::filesystem::path& ca) {
     set_option(handle, CURLOPT_URL, url.c_str());
     set_option(handle, CURLOPT_RESOLVE, resolve.get());
     set_option(handle, CURLOPT_PROXY, "");
+    set_option(handle, CURLOPT_NETRC, static_cast<long>(CURL_NETRC_IGNORED));
     set_option(handle, CURLOPT_FOLLOWLOCATION, 0L);
     set_option(handle, CURLOPT_HTTPGET, 1L);
     set_option(handle, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
@@ -189,16 +203,16 @@ std::size_t check_endpoints(const Connector& connect) {
         if (response.status != route.status && (route.alternative == 0 || response.status != route.alternative)) {
             throw CheckError(std::string(route.path) + ": unexpected HTTP status");
         }
-        if (!forbids_caching(header(response, "cache-control"))) {
+        if (!forbids_caching(header(response, "cache-control", true))) {
             throw CheckError(std::string(route.path) + ": missing no-store cache policy");
         }
         if (header(response, "x-content-type-options") != "nosniff") {
             throw CheckError(std::string(route.path) + ": missing nosniff header");
         }
-        if (route.path == "/remote.html") {
+        if (!route.media_type.empty()) {
             const auto type = header(response, "content-type");
-            if (trim(std::string_view(type).substr(0, type.find(';'))) != "text/html") {
-                throw CheckError("expected HTML portal content type");
+            if (!operations::utf8_media_type(type, route.media_type)) {
+                throw CheckError(std::string(route.path) + ": unexpected Content-Type");
             }
         }
     }
