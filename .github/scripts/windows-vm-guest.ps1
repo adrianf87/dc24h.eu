@@ -24,18 +24,6 @@ function Get-VerifiedDownload([string]$Uri, [string]$Destination, [string]$Sha25
     }
 }
 
-function Assert-CTestReport([string]$Path, [string[]]$Expected) {
-    [xml]$report = Get-Content -Raw -LiteralPath $Path
-    $cases = @($report.SelectNodes('/testsuite/testcase'))
-    $passed = @($cases | Where-Object {
-        $_.GetAttribute('status') -ceq 'run' -and !$_.SelectSingleNode('failure|error|skipped')
-    } | ForEach-Object { $_.GetAttribute('name') })
-    if ($cases.Count -ne $Expected.Count -or $passed.Count -ne $Expected.Count -or
-        (Compare-Object -ReferenceObject $Expected -DifferenceObject $passed -CaseSensitive)) {
-        throw "Incomplete or failed CTest report at $Path"
-    }
-}
-
 $baselineSha = 'd3321c731d1e1ae204a3b117bd0c3b41ac806b15'
 $source = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path
 $baseline = Join-Path $source 'windows-build95'
@@ -95,7 +83,7 @@ Invoke-Checked $vsCmake @('-S', 'cmake/portable', '-B', 'build-msvc', '-G', 'Vis
 Invoke-Checked $vsCmake @('--build', 'build-msvc', '--config', 'Release', '--parallel', $jobs)
 $msvcReport = Join-Path $evidence 'msvc.xml'
 Invoke-Checked $vsCtest @('--test-dir', 'build-msvc', '-C', 'Release', '--output-on-failure', '--no-tests=error', '--output-junit', $msvcReport)
-Assert-CTestReport $msvcReport @('security.unit', 'security.negotiation')
+& "$PSScriptRoot/windows-ctest-report.ps1" -Path $msvcReport -Suite Portable
 $checks.portable_msvc = 'success'
 
 Write-Host 'Install Node.js 24 and qualify WebAdmin'
@@ -113,7 +101,7 @@ $npx = Join-Path $nodeDirectory 'npx.cmd'
 if ((Invoke-Checked $node @('--version')) -cne "v$nodeVersion") { throw 'Unexpected Node.js service runtime' }
 Push-Location webadmin
 try {
-    Invoke-Checked $npm @('ci', '--no-audit', '--no-fund')
+    & "$PSScriptRoot/windows-webadmin-deps.ps1" -NodeCommand $node -NpmCommand $npm
     foreach ($script in 'build', 'build:windows', 'build:windows-stage4', 'build:public:ci', 'build:remote:ci',
         'build:remote:tools', 'build:windows-remote', 'build:enrollment:ci', 'build:stage4-init') {
         Invoke-Checked $npm @('run', $script)
@@ -159,7 +147,7 @@ Invoke-Checked cmake.exe @('-S', '.', '-B', 'build-win', '-G', 'Ninja', '-DCMAKE
 Invoke-Checked cmake.exe @('--build', 'build-win', '--parallel', $jobs)
 $nativeReport = Join-Path $evidence 'native.xml'
 Invoke-Checked ctest.exe @('--test-dir', 'build-win', '--output-on-failure', '--no-tests=error', '--output-junit', $nativeReport)
-Assert-CTestReport $nativeReport @('security.unit', 'security.negotiation', 'adc.identity', 'adc.authentication', 'logging.windows', 'maxmind.platform')
+& "$PSScriptRoot/windows-ctest-report.ps1" -Path $nativeReport -Suite Native
 $checks.native_db = 'success'
 Invoke-Checked cmake.exe @('-S', '.', '-B', 'build-no-db', '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DDC24H_ENABLE_DATABASE=OFF')
 Invoke-Checked cmake.exe @('--build', 'build-no-db', '--parallel', $jobs, '--target', 'dc24h', 'dc24h-service-controller', 'dc24h-maxmind')
@@ -168,7 +156,7 @@ $checks.native_no_db = 'success'
 Write-Host 'Build and stage the candidate and Build 95 upgrade fixture'
 Push-Location -LiteralPath (Join-Path $baseline 'webadmin')
 try {
-    Invoke-Checked $npm @('ci', '--no-audit', '--no-fund')
+    & "$PSScriptRoot/windows-webadmin-deps.ps1" -NodeCommand $node -NpmCommand $npm
     foreach ($script in 'build', 'build:windows', 'build:windows-stage4', 'build:stage4:ui', 'build:windows-remote') {
         Invoke-Checked $npm @('run', $script)
     }
@@ -182,21 +170,16 @@ Invoke-Checked cmake.exe @('--build', 'build-win95', '--parallel', $jobs)
 & ./packaging/windows/package.ps1 -Build 'build-win' -Runtime $runtime -Destination (Join-Path $packages 'db-on')
 & ./packaging/windows/package.ps1 -Build 'build-no-db' -Runtime $runtime -Destination (Join-Path $packages 'db-off')
 
-# The published Build 95 profile permits 2022 and 2025. Admit build 17763 in the
-# temporary Build 95 fixture profile so its installer can establish upgrade state.
+# Windows Server 2019 starts the upgrade test from the verified Build 95 payload.
+# The published Build 95 profile and installer only cover Server 2022 and 2025.
 $baselineProfilePath = Join-Path $baseline 'packaging/windows/profile.json'
-$originalProfile = [IO.File]::ReadAllBytes($baselineProfilePath)
 $baselineProfile = Get-Content -Raw -LiteralPath $baselineProfilePath | ConvertFrom-Json -AsHashtable
 if ($baselineProfile.version -cne '0.9.20-rc.2+build.95' -or '17763' -in $baselineProfile.builds) {
     throw 'Unexpected Build 95 installer profile'
 }
-$baselineProfile.builds = @($baselineProfile.builds) + '17763'
-try {
-    $baselineProfile | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $baselineProfilePath -Encoding utf8NoBOM
-    & ./windows-build95/packaging/windows/package.ps1 -Build 'build-win95' -Runtime $runtime -Destination (Join-Path $packages 'build95')
-} finally {
-    [IO.File]::WriteAllBytes($baselineProfilePath, $originalProfile)
-}
+$build95Package = Join-Path $packages 'build95'
+& ./windows-build95/packaging/windows/package.ps1 -Build 'build-win95' -Runtime $runtime -Destination $build95Package
+$build95Inventory = (Get-FileHash -LiteralPath "$build95Package/inventory.json" -Algorithm SHA256).Hash.ToLowerInvariant()
 $checks.build95_package = 'success'
 
 Write-Host 'Qualify native SCM, ADC, ADCS, MariaDB and Windows WebAdmin profiles'
@@ -217,6 +200,8 @@ Copy-Item -LiteralPath (Join-Path $packages 'db-on.zip') -Destination $package
     architecture = $architecture
     build95_sha = $baselineSha
     build95_fixture_guest_build = '17763'
+    build95_fixture = 'verified-payload-seed'
+    build95_inventory_sha256 = $build95Inventory
     package_sha256 = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
     checks = $checks
 } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $evidence 'guest.json') -Encoding utf8NoBOM

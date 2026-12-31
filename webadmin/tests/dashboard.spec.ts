@@ -39,7 +39,11 @@ test("dashboard renders the fixed summary, keeps secrets out of export and suppo
   const exported = JSON.parse(await readFile((await (await download).path())!, "utf8"));
   expect(exported.dashboard.kicks_succeeded).toBe("18446744073709551615");
   expect(JSON.stringify(exported)).not.toContain("DashboardSecret");
-  await page.getByRole("link", { name: "Open details", exact: true }).nth(2).click();
+  await page.getByRole("link", { name: "Open details · Users", exact: true }).click();
+  await expect(page).toHaveURL(/#users$/);
+  await expect(page.getByRole("heading", { name: "Online users", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Dashboard", exact: true }).click();
+  await page.getByRole("link", { name: "Open details · Chat", exact: true }).click();
   await expect(page).toHaveURL(/#chat$/);
   await expect(page.getByRole("heading", { name: "Chat statistics", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });

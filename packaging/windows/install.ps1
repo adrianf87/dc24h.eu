@@ -62,6 +62,27 @@ function Invoke-ServiceControl {
     if ($LASTEXITCODE) { throw 'Cannot configure the dc24h service' }
 }
 
+function Move-InstallDirectory([string]$From, [string]$To) {
+    for ($attempt = 1; ; ++$attempt) {
+        try {
+            [IO.Directory]::Move($From, $To)
+            return
+        } catch {
+            $code = $_.Exception.GetBaseException().HResult -band 0xffff
+            if ($attempt -gt 5 -or $code -notin 5, 32, 33 -or
+                !(Test-Path -LiteralPath $From -PathType Container) -or (Test-Path -LiteralPath $To)) {
+                throw
+            }
+            Start-Sleep -Seconds $attempt
+        }
+    }
+}
+
+function Assert-HubVersion([string]$Directory, [string]$Expected) {
+    $version = & "$Directory/bin/dc24h.exe" --version
+    if ($LASTEXITCODE -or $version -cne "dc24h.eu $Expected") { throw 'Unexpected hub version' }
+}
+
 function Get-StatusToken {
     $config = Join-Path $data 'dc24h.json'
     Assert-PlainPath $config
@@ -248,9 +269,8 @@ try {
     try {
         Copy-Item -LiteralPath $source -Destination $stage -Recurse -Force
         Assert-Inventory $stage $inventory -CurrentRelease
-        $version = & "$stage/bin/dc24h.exe" --version
-        if ($LASTEXITCODE -or $version -cne "dc24h.eu $($profile.version)") { throw 'Unexpected hub version' }
         if ($setup) {
+            Assert-HubVersion $stage $profile.version
             New-WindowsSetupState $setup $stage
             Initialize-WindowsSetup $setup $stage
         }
@@ -260,7 +280,7 @@ try {
             $wasRunning = $status -eq 'Running'
             foreach ($item in $stage4Services) { Stop-CheckedService $item.Name }
             Stop-CheckedService dc24h
-            [IO.Directory]::Move($program, $backup)
+            Move-InstallDirectory $program $backup
             $moved = $true
         } else {
             Invoke-ServiceControl create dc24h binPath= $command start= auto obj= $profile.account
@@ -289,7 +309,7 @@ try {
             }
             $token = Get-StatusToken
         }
-        [IO.Directory]::Move($stage, $program)
+        Move-InstallDirectory $stage $program
         $published = $true
         if ($setup) {
             $runtime = $setup.Scratch
@@ -299,8 +319,14 @@ try {
             $setup.CompanionServices = $setupServices
             $setup.Published.Add((Join-Path $data 'gateway.token'))
             $setup.Published.Add((Join-Path $data 'live.token'))
+        } else {
+            # Delay executing the verified image until its directory is published.
+            Assert-HubVersion $program $profile.version
         }
-        Start-CheckedHub $profile.version $token
+        try { Start-CheckedHub $profile.version $token }
+        catch {
+            throw [InvalidOperationException]::new("Hub startup check failed. $($_.Exception.Message)", $_.Exception)
+        }
         if ($setup) {
             foreach ($name in $setup.CompanionServices) {
                 Start-CheckedService $name
@@ -330,10 +356,10 @@ try {
                     }
                 }
                 Stop-CheckedService dc24h
-                [IO.Directory]::Move($program, $stage)
+                Move-InstallDirectory $program $stage
                 $published = $false
             }
-            if ($moved) { [IO.Directory]::Move($backup, $program) }
+            if ($moved) { Move-InstallDirectory $backup $program }
             if ($wasRunning) { Start-CheckedHub $installed.version $token }
             foreach ($name in 'dc24h-stage4', 'dc24h-maintenance', 'dc24h-webadmin', 'dc24h-remote') {
                 foreach ($item in $stage4Services) {

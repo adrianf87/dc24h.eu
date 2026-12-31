@@ -24,21 +24,26 @@ mkdir -p -- "$2"
 evidence=$(realpath "$2")
 work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/dc24h-windows.XXXXXX")
 pid=
+phase='prepare the guest'
 cleanup() {
   local status=$?
   if (( status != 0 )); then
-    for log in "$evidence/vm.log" "$work/bootstrap.log" "$work/ssh-ready.log"; do
-      if [[ -s $log ]]; then tail -n 12 -- "$log" >&2; fi
-    done
+    {
+      printf 'Windows VM failed while attempting to %s (exit %s).\n' "$phase" "$status"
+      for log in "$evidence/vm.log" "$work/bootstrap.log" "$work/ssh-ready.log"; do
+        if [[ -s $log ]]; then
+          printf '\n%s\n' "${log##*/}"
+          tail -n 12 -- "$log" || true
+        fi
+      done
+    } > "$evidence/failure.log" || true
+    cat -- "$evidence/failure.log" >&2 || true
   fi
   if [[ -n $pid ]]; then
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   fi
   rm -rf -- "$work"
-  if (( status != 0 )); then
-    printf 'Windows VM qualification failed (exit %s).\n' "$status" >&2
-  fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -89,7 +94,9 @@ unset password
 genisoimage -quiet -J -R -iso-level 3 -V DC24H_CI -o "$work/seed.iso" "$seed"
 rm -rf -- "$seed"
 
+phase='boot Windows and open SSH'
 vcpus=$(nproc)
+if (( vcpus > 8 )); then vcpus=8; fi
 # Leave memory for the Ubuntu host, including writeback from the sparse guest disk.
 guest_mib=$(awk '/^MemAvailable:/ {print int($2/1024)-3072}' /proc/meminfo)
 (( guest_mib >= 6144 )) || fail 'Insufficient host memory for the Windows guest'
@@ -136,12 +143,14 @@ if (( ! ready )); then
 fi
 cat -- "$work/bootstrap.log"
 printf 'Windows Setup complete; running qualification inside the guest\n'
+phase='run qualification in the guest'
 # Encode the command for PowerShell so Windows' default SSH command shell cannot reinterpret it.
 command="Set-Location 'C:\dc24h-src'; \$ErrorActionPreference = 'Stop'; \$env:PATH = 'C:\dc24h-tools\git\cmd;' + \$env:PATH; & '.github\scripts\windows-vm-guest.ps1' -SourceSha '$SOURCE_SHA' -EvidenceDirectory 'C:\dc24h-evidence' -RunId '$run_id' -RunAttempt '$run_attempt'"
 encoded=$(printf '%s' "$command" | iconv -f UTF-8 -t UTF-16LE | base64 -w 0)
 ssh -p "$port" "${ssh_opts[@]}" "$remote" \
   "C:\\dc24h-tools\\pwsh\\pwsh.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded" \
   2>&1 | tee "$evidence/guest.log"
+phase='collect qualification evidence'
 for file in guest.json msvc.xml native.xml dc24h-windows-x64.zip; do
   scp -q -P "$port" "${ssh_opts[@]}" "$remote:/C:/dc24h-evidence/$file" "$evidence/$file"
 done

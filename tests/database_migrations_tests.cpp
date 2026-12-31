@@ -1,10 +1,13 @@
+#include "backup/destination.hpp"
 #include "migrations_internal.hpp"
 #include "dc24h/database/migrations.hpp"
 #include <openssl/sha.h>
 
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <source_location>
 #include <thread>
@@ -28,7 +31,52 @@ std::string checksum(std::span<const std::string_view> sql) {
     for (const auto b : bytes) { result += hex[b >> 4]; result += hex[b & 15]; }
     return result;
 }
+void verify_legacy_archives() {
+    namespace fs = std::filesystem;
+    using namespace dc24h::database::backup_detail;
+    auto directory = (fs::temp_directory_path() / "dc24h-backup-verify-XXXXXX").string();
+    require(::mkdtemp(directory.data()) != nullptr);
+    struct Cleanup {
+        fs::path directory;
+        ~Cleanup() { std::error_code error; fs::remove_all(directory, error); }
+    } cleanup{directory};
+
+    const auto write_legacy = [&](std::string_view final_state) {
+        const auto path = (cleanup.directory / final_state).string();
+        Destination file(path);
+        file.emit(magic.data(), magic.size());
+        file.emit_u32(10); // Schema v13 shipped with the version 10 archive header.
+        file.emit_u32(pre_moderation_table_count - 1);
+        for (const auto& table : std::span(tables).first(pre_moderation_table_count - 1)) {
+            file.emit_text(table.name);
+            file.emit_u16(static_cast<std::uint16_t>(table.count));
+            for (std::size_t column = 0; column < table.count; ++column) { file.emit_text(table.columns[column].name); }
+            if (table.application) { file.emit_u32(0); continue; }
+            file.emit_u32(13);
+            for (const auto& entry : std::span(detail::builtin_migrations).first(13)) {
+                const auto& migration = entry.info;
+                const auto version = std::to_string(migration.version);
+                for (std::string_view cell : {std::string_view(version), migration.name, migration.checksum,
+                     std::string_view("2026-01-01 00:00:00"), migration.version == 13 ? final_state : "applied"}) {
+                    file.emit_u8(1);
+                    file.emit_u32(static_cast<std::uint32_t>(cell.size()));
+                    file.emit(cell.data(), cell.size());
+                }
+            }
+        }
+        file.finish();
+        file.publish();
+        return path;
+    };
+    const auto clean = write_legacy("applied");
+    const auto report = verify_backup(clean);
+    require(report.schema_version == 13 && report.application_rows == 0 && report.bytes == fs::file_size(clean));
+    const auto dirty = write_legacy("applying");
+    rejects(MigrationErrorKind::history, [&] { (void)verify_backup(dirty); });
+}
+
 void unit() {
+    verify_legacy_archives();
     const auto& entries = detail::builtin_migrations;
     detail::validate_catalog(entries);
     require(migration_catalog().size() == 15 && entries[0].info.version == 1 && entries[1].info.version == 2);

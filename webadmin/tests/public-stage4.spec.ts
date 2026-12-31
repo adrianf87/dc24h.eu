@@ -276,6 +276,54 @@ test("OTP-authenticated Owner sees actual read-only C++ account statistics in Re
   await expect(page.locator(".api-stats")).toHaveCount(0);
 });
 
+test("the account summary loads on demand, permits retry after timeout and recognizes session expiry", async ({ page }) => {
+  await page.clock.install();
+  let summaryReads = 0;
+  let releaseDelayed!: () => void;
+  const delayed = new Promise<void>(resolve => { releaseDelayed = resolve; });
+  await page.route("**/stage4/v1/**", async route => {
+    const endpoint = new URL(route.request().url()).pathname.split("/").at(-1);
+    if (endpoint === "session") return route.fulfill({ json: {
+      schema: 1, authenticated: true, role: "owner", csrf: "a".repeat(64),
+    } });
+    if (endpoint !== "identity-summary") return route.fulfill({ status: 404, json: { error: "not_found" } });
+    ++summaryReads;
+    if (summaryReads === 1) {
+      await delayed;
+      await route.abort().catch(() => {});
+      return;
+    }
+    if (summaryReads === 3) return route.fulfill({ status: 401, json: { error: "unauthorized" } });
+    return route.fulfill({ json: { schema: 1, data: { schema: 1, source: "stage4-account-service",
+      accounts: { total: 2, active: 1, owners: 1, administrators: 0, registered: 1 }, verified_emails: 1,
+    } } });
+  });
+
+  try {
+    await page.goto("/public-stage4/index.html#accounts");
+    await expect(page.getByRole("heading", { name: "Zarządzanie kontami", level: 1 })).toBeVisible();
+    expect(summaryReads).toBe(0);
+    await page.getByRole("navigation", { name: "Administracja" }).getByRole("link", { name: "Przegląd" }).click();
+    const overview = page.getByRole("region", { name: "Konta użytkowników" });
+    const refresh = overview.getByRole("button", { name: "Odśwież" });
+    await expect(refresh).toBeDisabled();
+    await expect.poll(() => summaryReads).toBe(1);
+    await page.clock.fastForward(10_001);
+    await expect(overview.getByRole("alert")).toHaveText("Odmowa dostępu lub usługa niedostępna.");
+    await expect(refresh).toBeEnabled();
+    releaseDelayed();
+
+    await refresh.click();
+    await expect(overview.getByText("Łącznie kont")).toBeVisible();
+    await refresh.click();
+    await expect(page.getByRole("heading", { name: "Zaloguj się" })).toBeVisible();
+    await expect(overview).toHaveCount(0);
+    expect(summaryReads).toBe(3);
+  } finally {
+    releaseDelayed();
+  }
+});
+
 test("Stage IV ban history counts down from the server clock and reloads the filter after revoking", async ({ page }) => {
   const operations: Record<string, string>[] = [];
   const ban = { id: "7", kind: "ip", subject: "192.0.2.7", reason: "Fixture policy",

@@ -19,7 +19,7 @@ import type { HubSnapshot } from "../lib/status";
 import type { Copy } from "../languages/us";
 
 const localDetailLinks = {
-  users: "#overview",
+  users: "#users",
   network: "#connections",
   chat: "#chat",
   search: "#search",
@@ -83,9 +83,11 @@ export function Dashboard({
   const admission = capacity?.admission;
   const listenerNotice = capacity ? admissionNotice(capacity, t) : undefined;
   const uptime = duration(board.uptime_seconds, locale);
-  const details = (section: keyof typeof localDetailLinks) => {
+  const details = (section: keyof typeof localDetailLinks, label: string) => {
     const href = detailLinks[section];
-    return href && <a href={href}>{t.dashboardOpen}<ArrowRight size={14} aria-hidden="true" /></a>;
+    return href && <a href={href} aria-label={`${t.dashboardOpen} · ${label}`}>
+      {t.dashboardOpen}<ArrowRight size={14} aria-hidden="true" />
+    </a>;
   };
   return (
     <div data-testid="hub-dashboard">
@@ -123,7 +125,7 @@ export function Dashboard({
       <section aria-label={t.dashboardUsers}>
         <div className="section-heading">
           <h2>{t.dashboardUsers}</h2>
-          {details("users")}
+          {details("users", t.dashboardUsers)}
         </div>
         <div className="metrics-grid" data-testid="dashboard-users">
           <Metric icon={Users} label={t.dashboardOnline} value={number(board.users_online)} hint={t.dashboardHintCounter} />
@@ -146,7 +148,7 @@ export function Dashboard({
       <section aria-label={t.dashboardNetwork}>
         <div className="section-heading">
           <h2>{t.dashboardNetwork}</h2>
-          {details("network")}
+          {details("network", t.dashboardNetwork)}
         </div>
         {listenerNotice && <p className="section-note">{listenerNotice}</p>}
         <div className="metrics-grid" data-testid="dashboard-network">
@@ -174,7 +176,7 @@ export function Dashboard({
       <section aria-label={t.dashboardChat}>
         <div className="section-heading">
           <h2>{t.dashboardChat}</h2>
-          {details("chat")}
+          {details("chat", t.dashboardChat)}
         </div>
         <div className="metrics-grid" data-testid="dashboard-chat">
           <Metric icon={MessageSquare} label={t.dashboardChatReceived} value={number(board.chat_received)} hint={t.dashboardHintCounter} />
@@ -191,7 +193,7 @@ export function Dashboard({
       <section aria-label={t.dashboardSearch}>
         <div className="section-heading">
           <h2>{t.dashboardSearch}</h2>
-          {details("search")}
+          {details("search", t.dashboardSearch)}
         </div>
         <div className="metrics-grid" data-testid="dashboard-search">
           <Metric icon={Search} label={t.dashboardSearchQueries} value={number(board.search_queries)} hint={t.dashboardHintCounter} />
@@ -204,7 +206,7 @@ export function Dashboard({
       <section aria-label={t.dashboardTransfers}>
         <div className="section-heading">
           <h2>{t.dashboardTransfers}</h2>
-          {details("transfers")}
+          {details("transfers", t.dashboardTransfers)}
         </div>
         <div className="metrics-grid" data-testid="dashboard-transfers">
           <Metric icon={Cable} label={t.dashboardCtm} value={number(board.transfers_ctm)} hint={t.dashboardHintCounter} />
@@ -216,7 +218,7 @@ export function Dashboard({
       <section aria-label={t.dashboardModeration}>
         <div className="section-heading">
           <h2>{t.dashboardModeration}</h2>
-          {details("moderation")}
+          {details("moderation", t.dashboardModeration)}
         </div>
         <div className="metrics-grid" data-testid="dashboard-moderation">
           <Metric icon={Users} label={t.dashboardKicks} value={number(board.kicks_succeeded)} hint={t.dashboardHintCounter} />

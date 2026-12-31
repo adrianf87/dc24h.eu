@@ -41,7 +41,7 @@ Counters are independent samples, as on the rest of the status snapshot. They re
 
 `#dashboard` is the first monitoring page. The default route remains `#overview`. The page is read-only and uses the same manual refresh and five-second poll as the other monitoring pages. EN/US and Polish labels use `en-US` and `pl-PL` grouping. A full `uint64` kick or mute counter is formatted from the decimal string.
 
-Each group links to the existing detail page: users to Overview, network and transfers to Connections, chat to Chat, search to Search, and moderation to Kick. Those pages keep their own counters.
+The user summary links to the online directory under Users. Network and transfers link to Connections, chat to Chat, search to Search, and moderation to Kick. Those pages keep their own counters.
 
 If `dashboard` is absent, this page reports that the summary is unavailable. The other pages still render the fields they already understand. WebAdmin rejects a malformed dashboard or a copied value that disagrees with its source. For network byte totals and all nine chat counters, the panel uses the dashboard decimal string to preserve values above JavaScript's safe integer range. The four fields for internal errors and queue outcomes are optional for older servers with safe numeric totals. Unknown fields are dropped from the snapshot export.
 

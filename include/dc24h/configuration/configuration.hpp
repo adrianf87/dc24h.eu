@@ -53,6 +53,7 @@ struct CommandLine {
     bool database_status{false};
     std::string backup_database;
     std::string restore_database;
+    std::string verify_database_backup;
     bool show_configuration{false};
     bool show_help{false};
     bool show_version{false};

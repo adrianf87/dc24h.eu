@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::us {
-inline constexpr std::array<std::string_view, 270> messages{{
+inline constexpr std::array<std::string_view, 272> messages{{
     "Invalid ban input",
     "Ban authorization refused",
     "Ban revision is stale",
@@ -170,6 +170,7 @@ inline constexpr std::array<std::string_view, 270> messages{{
     "Provide --config only once with a file",
     "Provide --backup-database only once",
     "Provide --restore-database only once",
+    "Provide --verify-database-backup only once",
     "Help/version cannot be combined with operational options",
     "Cannot open configured log file",
     "Cannot start log writer",
@@ -232,6 +233,7 @@ inline constexpr std::array<std::string_view, 270> messages{{
     "Database backup refused",
     "Database backup written bytes=",
     "Database backup restored rows=",
+    "Database backup verified schema=",
     "Database write outcome unknown; inspect storage before retrying",
     "Invalid local API settings",
     "Cannot read private API token file",
@@ -280,7 +282,7 @@ inline constexpr std::array<std::string_view, 270> messages{{
     "Missing hublist address",
     "Cannot read private credential file",
 }};
-inline constexpr std::string_view help = R"HELP(Usage: dc24h [--config FILE] [--check-config | --check-database | --database-status | --migrate-database | --backup-database FILE | --restore-database FILE]
+inline constexpr std::string_view help = R"HELP(Usage: dc24h [--config FILE] [--check-config | --check-database | --database-status | --migrate-database | --backup-database FILE | --restore-database FILE | --verify-database-backup FILE]
              [--listen IPv4:port | [IPv6]:port | none] ...
              [--adcs-listen IPv4:port | [IPv6]:port | none] ...
              [--tls-cert CHAIN.pem --tls-key KEY.pem]
@@ -341,6 +343,7 @@ Database settings use [database] in INI; disabled by default.
 --migrate-database explicitly applies the ordered compiled SQL catalog; dirty history requires operator recovery.
 --backup-database FILE writes one consistent owner-only snapshot and removes a partial file on failure.
 --restore-database FILE reloads that snapshot into empty application tables of the same schema and does not migrate.
+--verify-database-backup FILE checks a native archive offline and reports its schema, bytes and application rows.
 Database Core provides typed bound parameters, bounded results and owner-thread RAII transactions.
 SQL/result errors require rollback; lost connections are retired without reconnect or write replay.
 --check-config never connects to MariaDB or reads the password file.

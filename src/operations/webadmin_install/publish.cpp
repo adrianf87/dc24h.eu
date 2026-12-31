@@ -197,13 +197,21 @@ std::map<std::string, Asset> retained_assets(const fs::path& destination, const 
     return keep;
 }
 
-void prune_backups(const fs::path& parent) {
+void prune_backups(const fs::path& parent, const Json& active) {
     auto snapshots = inspect_backups(parent);
-    unsigned verified = 0;
+    std::vector<Json> releases{active};
     unsigned unverified = 0;
     for (const auto& backup : snapshots.backups) {
-        if (backup.release.is_null() ? ++unverified > 1 : ++verified > backup_limit) {
+        if (backup.release.is_null()) {
+            if (++unverified > 1) {
+                snapshots.abandoned.push_back(backup.directory);
+            }
+            continue;
+        }
+        if (releases.size() == backup_limit + 1 || std::ranges::find(releases, backup.release) != releases.end()) {
             snapshots.abandoned.push_back(backup.directory);
+        } else {
+            releases.push_back(backup.release);
         }
     }
     for (const auto& path : snapshots.abandoned) {
@@ -291,7 +299,7 @@ void publish(const fs::path& dist, const Json& release, const fs::path& destinat
             sync_path(backup.directory, true);
         }
         sync_path(parent, true);
-        prune_backups(parent);
+        prune_backups(parent, release);
         return;
     }
 
@@ -363,7 +371,7 @@ void publish(const fs::path& dist, const Json& release, const fs::path& destinat
     if (!exchanged) {
         fs::remove_all(work);
     }
-    prune_backups(parent);
+    prune_backups(parent, release);
 }
 
 } // namespace dc24h::webadmin_install

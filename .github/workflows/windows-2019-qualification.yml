@@ -47,26 +47,26 @@ jobs:
       - name: Make room for the Windows guest on the disposable runner
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          sudo python3 - "$RUNNER_TEMP" <<'PY'
-          import shutil
-          import sys
-          from pathlib import Path
-
-          minimum = 40 * 1024**3
-          temp = sys.argv[1]
-          for tool in ("/usr/local/lib/android", "/opt/ghc", "/usr/share/dotnet",
-                       "/opt/hostedtoolcache", "/usr/local/share/powershell"):
-              if shutil.disk_usage(temp).free >= minimum:
-                  break
-              directory = Path(tool)
-              if directory.is_dir() and not directory.is_symlink():
-                  print(f"Removing unused runner toolchain {directory}", flush=True)
-                  shutil.rmtree(directory)
-          available = shutil.disk_usage(temp).free
-          print(f"Available disk space: {available / 1024**3:.1f} GiB")
-          if available < minimum:
-              sys.exit("Windows installation media and guest require 40 GiB of available disk space")
-          PY
+          available_bytes() {
+            df -B1 --output=avail -- "$RUNNER_TEMP" | awk 'NR == 2 { print $1 }'
+          }
+          minimum=$((40 * 1024 * 1024 * 1024))
+          available=$(available_bytes)
+          for tool in /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache /usr/local/share/powershell; do
+            [[ $available =~ ^[0-9]+$ ]]
+            if (( available >= minimum )); then break; fi
+            if [[ -d $tool && ! -L $tool ]]; then
+              echo "Removing unused runner toolchain $tool"
+              sudo -n rm -rf --one-file-system -- "$tool"
+              available=$(available_bytes)
+            fi
+          done
+          [[ $available =~ ^[0-9]+$ ]]
+          awk -v bytes="$available" 'BEGIN { printf "Available disk space: %.1f GiB\n", bytes / (1024^3) }'
+          if (( available < minimum )); then
+            echo 'Windows installation media and guest require 40 GiB of available disk space' >&2
+            exit 1
+          fi
       - name: Install QEMU and grant the runner access to KVM
         run: |
           bash .github/scripts/install-ci-deps.sh qemu-system-x86 qemu-utils genisoimage acl socat
@@ -77,12 +77,13 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test "$(git -C windows-build95 rev-parse HEAD)" = d3321c731d1e1ae204a3b117bd0c3b41ac806b15
           bash .github/scripts/windows-vm.sh "$GITHUB_WORKSPACE/windows-build95" "$RUNNER_TEMP/windows-2019-evidence"
-      - name: Save VM boot diagnostics on failure
+      - name: Save VM diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-2019-boot-diagnostics-${{ github.run_attempt }}
           path: |
+            ${{ runner.temp }}/windows-2019-evidence/failure.log
             ${{ runner.temp }}/windows-2019-evidence/vm.log
             ${{ runner.temp }}/windows-2019-evidence/boot-screen.ppm
           if-no-files-found: ignore

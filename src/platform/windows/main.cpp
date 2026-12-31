@@ -23,7 +23,9 @@ std::string database_archive;
 std::vector<std::string> hub_arguments{"dc24h.exe"};
 bool foreground_fixture{};
 constexpr wchar_t service_name[] = L"dc24h";
-enum class Mode { run, check_config, show_configuration, help, migrate, database_status, check_database, backup, restore };
+enum class Mode {
+    run, check_config, show_configuration, help, migrate, database_status, check_database, backup, restore, verify_backup
+};
 
 [[noreturn]] void invalid() { throw std::invalid_argument("Invalid Windows hub configuration"); }
 
@@ -192,6 +194,12 @@ int execute(Mode mode) {
                      "Private monitoring: --status|--users|--ready|--reload-tls TOKEN_FILE\n";
         return 0;
     }
+    if (mode == Mode::verify_backup) {
+        const auto report = database::verify_backup(database_archive);
+        std::cout << i18n::translate("Database backup verified schema=", settings.logging.language)
+                  << report.schema_version << " bytes=" << report.bytes << " rows=" << report.application_rows << '\n';
+        return std::cout.flush() ? 0 : 1;
+    }
 #ifdef DC24H_WINDOWS_DATABASE
     if (settings.database.enabled) {
         settings.database.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(settings.database.timeout);
@@ -299,10 +307,13 @@ int entry(int argc, wchar_t** argv) {
         else if (arg == L"--check-database" && mode == Mode::run) { mode = Mode::check_database; }
         else if (arg == L"--show-configuration" && mode == Mode::run) { mode = Mode::show_configuration; }
         else if (arg == L"--help" && mode == Mode::run) { mode = Mode::help; }
-        else if ((arg == L"--backup-database" || arg == L"--restore-database") && mode == Mode::run &&
+        else if ((arg == L"--backup-database" || arg == L"--restore-database" || arg == L"--verify-database-backup") &&
+                 mode == Mode::run &&
                  i + 1 < argc && !std::wstring_view(argv[i + 1]).starts_with(L"--")) {
             database_archive = utf8(argv[++i]);
-            mode = arg == L"--backup-database" ? Mode::backup : Mode::restore;
+            if (arg == L"--backup-database") { mode = Mode::backup; }
+            else if (arg == L"--restore-database") { mode = Mode::restore; }
+            else { mode = Mode::verify_backup; }
         }
         else if (arg == L"--stop-on-stdin") { stdin_stop = true; }
         else { hub_arguments.push_back(utf8(arg)); }

@@ -39,16 +39,20 @@ branches and supports manual dispatch. The guest verifies Windows build 17763 an
 the source SHA. It runs the portable MSVC tests, WebAdmin builds, contract and
 Chromium tests, native CTest and the database-free build. It also runs the shared
 Windows installer, ADC, ADCS, MariaDB, upgrade, rollback and Local, Stage IV and
-Remote WebAdmin checks. The Build 95 upgrade fixture extends its original installer
-profile in the guest to admit build 17763.
+Remote WebAdmin checks. The fixture on build 17763 verifies and copies the original
+Build 95 payload and starts the old hub through SCM. The candidate installer runs
+the upgrade plan, rolls back a failed service startup, and applies a successful upgrade.
 [Workflow](../../.github/workflows/windows-2019-qualification.yml) · [Microsoft evaluation media](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2019)
 
 Use the check name `Windows Server 2019 QEMU/KVM — Full Qualification` in the
 `Main Branch Protection` ruleset. The check verifies the source SHA, run ID and
 attempt, host and guest identity, and checksums for both reports and the CTest
-results. It publishes `qualification.json` and `SHA256SUMS` in the
+results. The guest report records how Build 95 was prepared and its inventory
+checksum. The check publishes `qualification.json` and `SHA256SUMS` in the
 `windows-2019-full-qualification-<run-id>-<attempt>` artifact. The tested ZIP is in
 `dc24h-windows-2019-x64-<attempt>`. To regenerate evidence, rerun all workflow jobs together.
+On failure, `failure.log` in the `windows-2019-boot-diagnostics-<attempt>` artifact
+records the failed phase and exit code.
 
 ## Debian 11, 12 and 13 — QEMU/KVM qualification
 

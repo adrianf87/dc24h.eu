@@ -39,9 +39,13 @@ export function AuditLog({t}:{t:Copy}) {
         method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error", signal: controller.signal,
         headers: {"Content-Type": "application/x-www-form-urlencoded", "X-DC24H-Admin": "1", ...adminHeaders()}, body,
       });
-      if (!response.ok) throw new Error("Audit request failed");
-      const result = parseAudit(await readAccountResponse(response));
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error("Audit request failed");
+      }
+      const result = parseAudit(await readAccountResponse(response), after);
       if (pending.current !== controller) return;
+      controller.signal.throwIfAborted();
       if (after === "0" && result.next_after === null) proof.current = "";
       setItems(result.events);
       setNext(result.next_after);

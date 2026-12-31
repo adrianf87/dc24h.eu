@@ -41,7 +41,7 @@ Liczniki są niezależnymi próbkami, tak jak reszta migawki statusu. Restart pr
 
 `#dashboard` jest pierwszą stroną monitorowania. Domyślną trasą pozostaje `#overview`. Strona jest tylko do odczytu i używa tego samego ręcznego odświeżania oraz odpytywania co pięć sekund. Etykiety EN/US i polskie używają grupowania `en-US` i `pl-PL`. Pełny licznik kick lub mute typu `uint64` jest formatowany z zapisu dziesiętnego.
 
-Każda grupa prowadzi do istniejącej strony szczegółów: użytkownicy do Przeglądu, sieć i transfery do Połączeń, czat do Czatu, wyszukiwanie do Wyszukiwania, a moderacja do Kick. Tamte strony zachowują własne liczniki.
+Podsumowanie użytkowników prowadzi do katalogu online w sekcji Użytkownicy. Sieć i transfery prowadzą do Połączeń, czat do Czatu, wyszukiwanie do Wyszukiwania, a moderacja do Kick. Tamte strony zachowują własne liczniki.
 
 Gdy brakuje `dashboard`, strona informuje o braku podsumowania. Pozostałe widoki nadal pokazują dostępne statystyki. WebAdmin odrzuca błędne podsumowanie lub pole, którego wartość nie zgadza się ze źródłem. Dla sum bajtów sieciowych i wszystkich dziewięciu liczników czatu panel zachowuje dokładność powyżej granicy bezpiecznych liczb całkowitych JavaScript dzięki zapisom dziesiętnym z podsumowania. Cztery pola błędów i wyników kolejkowania są opcjonalne w odpowiedziach starszych serwerów z bezpiecznymi wartościami liczbowymi. Eksport pomija pola spoza kontraktu.
 

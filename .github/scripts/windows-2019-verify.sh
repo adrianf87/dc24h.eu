@@ -33,8 +33,9 @@ done
 )
 
 identity=(--arg sha "$source_sha" --arg run "$run_id" --arg attempt "$run_attempt")
+script_dir=$(dirname -- "$0")
 iso_sha256=$(jq -er '.windows_server_2019.iso.sha256 | select(test("^[0-9a-f]{64}\\z"))' \
-  "$(dirname -- "$0")/../windows-vm-downloads.json")
+  "$script_dir/../windows-vm-downloads.json")
 if ! jq -es "${identity[@]}" --arg iso "$iso_sha256" '
   length == 1 and (.[0] |
     .schema == 1 and .source_sha == $sha and .run_id == $run and .run_attempt == $attempt
@@ -50,6 +51,8 @@ if ! jq -es "${identity[@]}" '
     and (.caption | type == "string" and test("^Microsoft Windows Server 2019\\b"))
     and .build95_sha == "d3321c731d1e1ae204a3b117bd0c3b41ac806b15"
     and .build95_fixture_guest_build == .build
+    and .build95_fixture == "verified-payload-seed"
+    and (.build95_inventory_sha256 | type == "string" and test("^[0-9a-f]{64}\\z"))
     and (.package_sha256 | type == "string" and test("^[0-9a-f]{64}\\z"))
     and .checks == {portable_msvc: "success", web_build: "success", web_contracts: "success",
       web_browser: "success", native_db: "success", native_no_db: "success",
@@ -59,28 +62,10 @@ if ! jq -es "${identity[@]}" '
   exit 1
 fi
 
-python3 - "$evidence" <<'PY'
-from pathlib import Path
-import sys
-from xml.etree import ElementTree
-
-evidence = Path(sys.argv[1])
-portable = {"security.unit", "security.negotiation"}
-native = portable | {"adc.identity", "adc.authentication", "logging.windows", "maxmind.platform"}
-
-for filename, expected in (("msvc.xml", portable), ("native.xml", native)):
-    try:
-        suite = ElementTree.parse(evidence / filename).getroot()
-    except (OSError, ElementTree.ParseError) as error:
-        sys.exit(f"Invalid CTest evidence {filename}: {error}")
-    cases = suite.findall("testcase")
-    if (suite.tag != "testsuite" or suite.get("tests") != str(len(expected))
-        or any(suite.get(result) != "0" for result in ("failures", "disabled", "skipped"))
-        or len(cases) != len(expected) or {case.get("name") for case in cases} != expected
-        or any(case.get("status") != "run" or any(child.tag in ("failure", "error", "skipped")
-               for child in case) for case in cases)):
-        sys.exit(f"Failed or incomplete CTest evidence: {filename}")
-PY
+pwsh -NoLogo -NoProfile -NonInteractive -File "$script_dir/windows-ctest-report.ps1" \
+  -Path "$evidence/msvc.xml" -Suite Portable
+pwsh -NoLogo -NoProfile -NonInteractive -File "$script_dir/windows-ctest-report.ps1" \
+  -Path "$evidence/native.xml" -Suite Native
 
 mkdir -- "$output"
 jq -n --slurpfile host "$evidence/host.json" --slurpfile guest "$evidence/guest.json" \
@@ -90,6 +75,7 @@ jq -n --slurpfile host "$evidence/host.json" --slurpfile guest "$evidence/guest.
    host: {image: $h.host_image, accelerator: $h.accelerator, iso_sha256: $h.iso_sha256},
    guest: {caption: $g.caption, build: $g.build, architecture: $g.architecture, product_type: $g.product_type},
    build95_sha: $g.build95_sha, build95_fixture_guest_build: $g.build95_fixture_guest_build,
+   build95_fixture: $g.build95_fixture, build95_inventory_sha256: $g.build95_inventory_sha256,
    package_sha256: $g.package_sha256, checks: $g.checks,
    evidence_sha256: ($manifest | split("\n") | map(select(length > 0) | split("  ") |
      {key: .[1], value: .[0]}) | from_entries)}

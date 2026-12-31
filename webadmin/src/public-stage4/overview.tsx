@@ -1,12 +1,48 @@
 import { BadgeCheck, ChartNoAxesColumnIncreasing, Clock3, RefreshCw, ShieldCheck, UserCheck, UsersRound } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
+import { readBoundedJson } from "../lib/read-bounded-json.ts";
 
-export type IdentitySummary = {
-  schema: 1;
-  source: "stage4-account-service";
+type IdentitySummary = {
   accounts: { total: number; active: number; owners: number; administrators: number; registered: number };
   verified_emails: number;
 };
+
+const summaryUnavailable = "Odmowa dostępu lub usługa niedostępna.";
+const maxSummaryBytes = 4096;
+const summaryTimeout = 10_000;
+
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000;
+
+async function readIdentitySummary(signal: AbortSignal): Promise<IdentitySummary> {
+  const response = await fetch("/stage4/v1/identity-summary", {
+    credentials: "same-origin", cache: "no-store", redirect: "error", signal,
+  });
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
+    if (response.status === 401 && !signal.aborted) document.dispatchEvent(new Event("stage4:expired"));
+    throw new Error("Account summary unavailable");
+  }
+  const root = await readBoundedJson(response, maxSummaryBytes);
+  if (!root || typeof root !== "object" || !("schema" in root) || root.schema !== 1 || !("data" in root)) {
+    throw new Error("Invalid account summary envelope");
+  }
+  const data = root.data;
+  if (!data || typeof data !== "object" || !("schema" in data) || data.schema !== 1 ||
+      !("source" in data) || data.source !== "stage4-account-service" ||
+      !("accounts" in data) || !data.accounts || typeof data.accounts !== "object" ||
+      !("verified_emails" in data)) {
+    throw new Error("Invalid account summary");
+  }
+  const { total, active, owners, administrators, registered } = data.accounts as Record<string, unknown>;
+  const verified = data.verified_emails;
+  if (!isCount(total) || !isCount(active) || !isCount(owners) || !isCount(administrators) || !isCount(registered) ||
+      !isCount(verified) || active > total || owners + administrators + registered > total || verified > total) {
+    throw new Error("Invalid account summary counts");
+  }
+  return { accounts: { total, active, owners, administrators, registered }, verified_emails: verified };
+}
 
 const number = new Intl.NumberFormat("pl-PL");
 const percent = new Intl.NumberFormat("pl-PL", { style: "percent", maximumFractionDigits: 1 });
@@ -77,12 +113,35 @@ function AccountMetrics({ data }: { data: IdentitySummary }) {
   </>;
 }
 
-export function AccountOverview({ snapshot, error, onRefresh }: {
-  snapshot: { data: IdentitySummary; receivedAt: Date } | null;
-  error: string;
-  onRefresh: () => void;
-}) {
+export function AccountOverview() {
+  const [sequence, setSequence] = useState(0);
+  const [snapshot, setSnapshot] = useState<{ data: IdentitySummary; receivedAt: Date } | null>(null);
+  const [error, setError] = useState("");
   const loading = !snapshot && !error;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => {
+      controller.abort();
+      setError(summaryUnavailable);
+    }, summaryTimeout);
+    void readIdentitySummary(controller.signal).then(data => {
+      if (!controller.signal.aborted) setSnapshot({ data, receivedAt: new Date() });
+    }).catch(() => {
+      if (!controller.signal.aborted) setError(summaryUnavailable);
+    }).finally(() => clearTimeout(timeout));
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [sequence]);
+
+  function refresh() {
+    setSnapshot(null);
+    setError("");
+    setSequence(value => value + 1);
+  }
+
   return <section className="overview-card" aria-labelledby="identity-overview" aria-busy={loading}>
     <div className="overview-heading">
       <h2 id="identity-overview">Konta użytkowników</h2>
@@ -90,7 +149,7 @@ export function AccountOverview({ snapshot, error, onRefresh }: {
         {snapshot && <span className="snapshot-time">
           <Clock3 size={14} aria-hidden="true"/> Odczyt o <time dateTime={snapshot.receivedAt.toISOString()}>{time.format(snapshot.receivedAt)}</time>
         </span>}
-        <button type="button" disabled={loading} onClick={onRefresh}><RefreshCw size={16} aria-hidden="true"/> Odśwież</button>
+        <button type="button" disabled={loading} onClick={refresh}><RefreshCw size={16} aria-hidden="true"/> Odśwież</button>
       </div>
     </div>
     {error && <p className="surface api-error" role="alert">{error}</p>}

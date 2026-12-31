@@ -5,6 +5,13 @@ namespace dc24h::main_detail {
 int run_database_command(const dc24h::configuration::CommandLine& parsed, Language language,
     dc24h::core::ShutdownController& shutdown) {
     try {
+        if (!parsed.verify_database_backup.empty()) {
+            shutdown.phase("Database archive verification");
+            const auto report = dc24h::database::verify_backup(parsed.verify_database_backup);
+            std::cout << dc24h::i18n::translate("Database backup verified schema=", language) << report.schema_version
+                      << " bytes=" << report.bytes << " rows=" << report.application_rows << '\n';
+            return std::cout.flush() ? EXIT_SUCCESS : EXIT_FAILURE;
+        }
         shutdown.phase("MariaDB command");
         auto options = parsed.settings.database;
         options.shutdown = shutdown.termination();

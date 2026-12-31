@@ -38,17 +38,22 @@ ewaluacyjnego Microsoft ze stałą sumą SHA-256. Używa runnera GitHub-hosted U
 Uruchamia przenośne testy MSVC, kompilację WebAdminu, testy kontraktów i Chromium,
 natywny CTest oraz kompilację bez bazy. Uruchamia również wspólne testy
 instalatora Windows, ADC, ADCS, MariaDB, aktualizacji, wycofania, Local WebAdmin,
-Stage IV i Remote WebAdmin. Na potrzeby testu aktualizacji profil instalatora
-Build 95 jest rozszerzany w gościu o kompilację 17763.
+Stage IV i Remote WebAdmin. Test na kompilacji 17763 przygotowuje instalację
+wyjściową z niezmienionego pakietu Build 95, sprawdza jego inwentarz i uruchamia
+starego huba przez SCM. Instalator kandydata wykonuje plan aktualizacji,
+wycofanie po nieudanym starcie i poprawną aktualizację.
 [Workflow](../../.github/workflows/windows-2019-qualification.yml) · [Obraz ewaluacyjny Microsoft](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2019)
 
 W rulesecie `Main Branch Protection` użyj nazwy kontroli
 `Windows Server 2019 QEMU/KVM — Full Qualification`. Kontrola sprawdza SHA źródła,
 ID przebiegu, numer próby, tożsamość hosta i gościa oraz sumy kontrolne obu raportów
-i wyników CTest. Publikuje `qualification.json` i `SHA256SUMS` w artefakcie
+i wyników CTest. Raport gościa zawiera sposób przygotowania Build 95 i sumę
+kontrolną jego inwentarza. Kontrola publikuje `qualification.json` i `SHA256SUMS` w artefakcie
 `windows-2019-full-qualification-<run-id>-<attempt>`. Przetestowany ZIP jest dostępny
 w `dc24h-windows-2019-x64-<attempt>`. Aby odtworzyć komplet wyników, ponów wszystkie zadania
 workflow razem.
+Po awarii plik `failure.log` w artefakcie `windows-2019-boot-diagnostics-<attempt>`
+podaje etap awarii i kod zakończenia.
 
 ## Debian 11, 12 i 13 — kwalifikacja QEMU/KVM
 

@@ -272,6 +272,38 @@ private:
             "DELETE FROM dc24h.dc24h_account_credentials; DELETE FROM dc24h.dc24h_accounts;");
     }
 
+    void verify_backup_file(const fs::path& snapshot, const fs::path& link, const std::string& payload) const {
+        const auto verify = Arguments{opts.hub, "--verify-database-backup", snapshot.string()};
+        const auto verified = capture(verify, 30s);
+        verified.expect(0);
+        require(verified.out == "Database backup verified schema=15 bytes=" + std::to_string(payload.size()) +
+                " rows=4\n", "Unexpected offline verification report");
+        no_secrets(verified);
+        const auto polish = capture(append(verify, {"--language", "pl"}), 30s);
+        polish.expect(0);
+        contains(polish.out, "Zweryfikowano kopię bazy danych, schemat=15");
+        require(read_file(snapshot) == payload);
+
+        int output[2];
+        require(::pipe2(output, O_CLOEXEC) == 0, "Cannot open verification output pipe");
+        const Fd writer(output[1]);
+        ::close(output[0]);
+        const CommandStreams streams;
+        Child closed_output(verify, streams.in.get(), writer.get(), streams.err.get());
+        streams.wait(closed_output, 30s).expect(1);
+
+        capture(append(verify, {"--database-status"}), 30s).expect(2);
+        capture(append(verify, {"--verify-database-backup", snapshot.string()}), 30s).expect(2);
+        capture({opts.hub, "--verify-database-backup", link.string()}, 30s).expect(1);
+        const auto incomplete = folder / "incomplete-backup.bk";
+        write_private_file(incomplete, payload.substr(0, payload.size() - 1));
+        const auto rejected = capture({opts.hub, "--verify-database-backup", incomplete.string()}, 30s);
+        rejected.expect(1);
+        no_secrets(rejected);
+        excludes(rejected.err, "backup-user");
+        fs::remove(incomplete);
+    }
+
     void backup_restore() const {
         sql("INSERT INTO dc24h.dc24h_accounts (id,name,role,status,created_at,updated_at,revision) "
             "VALUES (7,'backup-user','registered','active',1,1,1);"
@@ -302,10 +334,12 @@ private:
         fs::create_symlink(snapshot, link);
         cli({"--backup-database", link.string()}).expect(1);
         require(read_file(snapshot) == payload);
+        verify_backup_file(snapshot, link, payload);
 
         erase_backup_user();
         const std::string count = "SELECT COUNT(*) FROM dc24h.dc24h_accounts";
         fs::permissions(snapshot, permissions_private | fs::perms::group_read);
+        capture({opts.hub, "--verify-database-backup", snapshot.string()}, 30s).expect(1);
         const auto exposed = cli(restore);
         exposed.expect(1);
         no_secrets(exposed);
