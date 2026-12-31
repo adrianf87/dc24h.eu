@@ -84,13 +84,13 @@ void run(const database::Options& options) {
     // Every write-capable maintenance route must remain unreachable even with
     // a valid local API bearer and a real administrative account.
     auto serving=api::public_account_access_handler(options);
-    auto public_call=[&](std::string method,std::string target,std::string body={}) {
-        api::Request request;request.method=std::move(method);request.target=std::move(target);
+    auto public_call=[&](std::string method,std::string route,std::string body={}) {
+        api::Request request;request.method=std::move(method);request.target=std::move(route);
         request.body=std::move(body);return serving(request);
     };
-    for(const auto& target:{"/api/v1/accounts","/api/v1/accounts/7/role", "/api/v1/bans",
+    for(const auto& route:{"/api/v1/accounts","/api/v1/accounts/7/role", "/api/v1/bans",
             "/api/v1/audit", "/api/v1/management/hub/restart", "/api/v1/management/configuration/write"}) {
-        require(public_call("POST",target,"actor_id=7&proof=invalid").starts_with("HTTP/1.1 404"));
+        require(public_call("POST",route,"actor_id=7&proof=invalid").starts_with("HTTP/1.1 404"));
     }
     require(public_call("GET","/api/v1/accounts").starts_with("HTTP/1.1 404"));
     require(public_call("GET","/api/v1/management/configuration").starts_with("HTTP/1.1 404"));
@@ -145,7 +145,9 @@ void run(const database::Options& options) {
     require(valid_config.find("\"written\":false")!=std::string::npos);
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     require(call("POST","/api/v1/management/configuration","revision="+revision+"&network_max_connections=0").find("\"valid\":false")!=std::string::npos);
-    write_ini("[network]\nmax_connections=256\nidle_timeout=120\n");
+    const std::string saved_ini = "[network]\nmax_connections=256\nidle_timeout=120\n";
+    const std::string edited_ini = "[network]\nmax_connections=512\nidle_timeout=120\n";
+    write_ini(saved_ini);
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     require(call("POST","/api/v1/management/configuration","revision="+revision+"&network_max_connections=512").starts_with("HTTP/1.1 409"));
     const auto changed_view=call("GET","/api/v1/management/configuration");
@@ -158,16 +160,16 @@ void run(const database::Options& options) {
     std::string saved_revision;take_field(saved_config,"revision",64,saved_revision);
     require(saved_revision!=fresh_revision);
     { std::ifstream input(ini.path);const std::string data(std::istreambuf_iterator<char>{input},std::istreambuf_iterator<char>{});
-      require(data.find("max_connections = 512")!=std::string::npos); }
+      require(data == edited_ini); }
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     const auto restored_config=call("POST","/api/v1/management/configuration/restore","revision="+saved_revision);
     require(restored_config.starts_with("HTTP/1.1 200")&&restored_config.find("\"written\":true")!=std::string::npos);
     { std::ifstream input(ini.path);const std::string data(std::istreambuf_iterator<char>{input},std::istreambuf_iterator<char>{});
-      require(data.find("max_connections=256")!=std::string::npos); }
+      require(data == saved_ini); }
     const auto undo_path=ini.path+".dc24h.undo";
     std::ifstream undo_stream(undo_path,std::ios::binary);
     const std::string undo_bytes(std::istreambuf_iterator<char>{undo_stream},std::istreambuf_iterator<char>{});
-    require(undo_bytes.find("max_connections = 512")!=std::string::npos);
+    require(undo_bytes == edited_ini);
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     const auto duplicate_restore=call("POST","/api/v1/management/configuration/restore","revision="+fresh_revision);
     require(duplicate_restore.starts_with("HTTP/1.1 409"));

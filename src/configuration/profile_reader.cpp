@@ -13,8 +13,7 @@ std::shared_ptr<const hub::LanguagePack> load_hub_language(const std::string& di
     }
     const auto bytes = read_file(path_text_utf8(folder / "messages.tsv"), english);
     if (english && bytes.empty()) { return {}; }
-    std::string_view remaining(bytes);
-    if (remaining.starts_with("\xEF\xBB\xBF")) { remaining.remove_prefix(3); }
+    auto remaining = text::without_utf8_bom(bytes);
     auto pack = std::make_shared<hub::LanguagePack>();
     pack->code = code;
     while (!remaining.empty()) {
@@ -44,7 +43,7 @@ hub::Profile load_initial_profile(const Settings& settings, std::string_view def
     profile.user_capacity->global.configured_is_ceiling = settings.max_users_from_cli;
     if (!settings.hub_profile_file.empty()) {
         const auto bytes = read_file(filename);
-        std::string_view remaining(bytes);
+        auto remaining = text::without_utf8_bom(bytes);
         const auto field = [&](std::string_view prefix, bool last = false) {
             if (!remaining.starts_with(prefix)) { throw std::invalid_argument("Invalid saved hub profile"); }
             const auto end = remaining.find('\n');
@@ -92,6 +91,7 @@ hub::Profile load_initial_profile(const Settings& settings, std::string_view def
         }
     } else if (!filename.empty()) {
         profile.name = read_file(filename);
+        if (profile.name.starts_with(text::utf8_bom)) { profile.name.erase(0, text::utf8_bom.size()); }
         if (profile.name.ends_with('\n')) {
             profile.name.pop_back();
             if (profile.name.ends_with('\r')) { profile.name.pop_back(); }

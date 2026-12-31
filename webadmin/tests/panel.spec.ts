@@ -668,6 +668,50 @@ test("transfer monitor drops stale baselines after errors, missing transfers, re
   await expect(rates).toHaveText(["—", "—", "—", "—"]);
 });
 
+test("transfer monitor measures reactor intervals and labels frozen observations", async ({ page }) => {
+  const time = new Date("2026-12-12T12:00:00Z");
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(time.getTime() + 1000));
+  const transfers = structuredClone(transferSnapshot);
+  const observation = { schema: 1, observed_unix_ms: time.getTime(), uptime_ms: 3_654_000, source_age_ms: 0 };
+  let includeTransfers = true;
+  await page.route("**/admin-api/v1/status", route => route.fulfill({
+    json: { ...data, observation, ...(includeTransfers ? { transfers } : {}) },
+  }));
+  await page.goto("/#connections");
+  await expect(page.getByText("API connected", { exact: true })).toBeVisible();
+  const monitor = page.getByTestId("transfer-monitoring");
+  const rates = monitor.getByTestId("transfer-rates").locator(".metric-value");
+  const refresh = page.getByRole("button", { name: "Refresh now", exact: true });
+  const poll = async () => {
+    const response = page.waitForResponse("**/admin-api/v1/status");
+    await page.clock.runFor(5000);
+    await (await response).finished();
+    await expect(refresh).toBeEnabled();
+  };
+
+  observation.uptime_ms += 3000;
+  transfers.statistics.ctm_received += 6;
+  await poll();
+  await expect(rates).toHaveText(["2", "0", "0", "0"]);
+  for (let n = 0; n < 3; n++) await poll();
+  await expect(monitor.getByText("Historical observations", { exact: true })).toBeVisible();
+  await expect(rates).toHaveText(["2", "0", "0", "0"]);
+
+  includeTransfers = false;
+  await poll();
+  await expect(rates).toHaveText(["—", "—", "—", "—"]);
+  includeTransfers = true;
+  observation.uptime_ms = 100;
+  await poll();
+  await expect(monitor.getByText("Automatic polling enabled", { exact: true })).toBeVisible();
+  await expect(rates).toHaveText(["—", "—", "—", "—"]);
+  observation.uptime_ms += 3000;
+  transfers.statistics.ctm_received += 9;
+  await poll();
+  await expect(rates).toHaveText(["3", "0", "0", "0"]);
+});
+
 test("transfer startup configuration is bilingual, read-only, safe to export and backward compatible", async ({ page }, testInfo) => {
   const { transferConfiguration } = await import("./fixtures");
   const configuration = { ...transferConfiguration, guest_receive: false,
@@ -795,12 +839,37 @@ test("successful polls cannot keep a frozen hub sample fresh", async ({ page }) 
   await page.clock.setSystemTime(time.getTime() + 25_000);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(badge).toHaveText("Snapshot is stale");
+  await page.clock.setSystemTime(time.getTime() + 5_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(badge).toHaveText("Snapshot is stale");
   const refresh = page.getByRole("button", { name: "Refresh now" });
   await refresh.click();
   await expect.poll(() => queries).toBe(4);
   await expect(refresh).toBeEnabled();
   await expect(badge).toHaveText("Snapshot is stale");
   await expect(points).toHaveCount(2);
+});
+
+test("snapshot age continues accumulating after a wall-clock correction", async ({ page }) => {
+  const time = new Date("2026-12-12T12:00:00Z");
+  await page.clock.install({ time: new Date(time.getTime() - 1000) });
+  await page.clock.pauseAt(time);
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
+    ...data, observation: { schema: 1, observed_unix_ms: time.getTime(), source_age_ms: 0 },
+  } }));
+  await page.goto("/");
+  const badge = page.locator(".connection-status .badge");
+  await expect(badge).toHaveText("API connected");
+  await page.getByRole("switch").click();
+  await expect(badge).toHaveText("Refresh paused");
+
+  await page.clock.setSystemTime(time.getTime() + 10_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(badge).toHaveText("Refresh paused");
+  await page.clock.setSystemTime(time.getTime());
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.clock.runFor(5_000);
+  await expect(badge).toHaveText("Snapshot is stale");
 });
 
 test("polling waits five seconds, preserves a pending read across toggles and recovers after timeout", async ({ page }) => {

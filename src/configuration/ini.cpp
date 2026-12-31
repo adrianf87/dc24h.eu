@@ -3,7 +3,6 @@
 namespace dc24h::configuration::detail {
 
 namespace {
-constexpr std::size_t max_line_bytes = 4096;
 constexpr std::size_t max_welcome_line_bytes = 8192;
 constexpr std::string_view role_limit_prefix = "max_users_";
 
@@ -31,7 +30,7 @@ Settings parse_file_data(const fs::path& path, const std::string& data, bool hub
     std::size_t line_number = 0;
     while (std::getline(input, line)) {
         ++line_number;
-        if (line.size() > max_line_bytes) {
+        if (line.size() > max_ini_line_bytes) {
             // A maximum-size welcome also needs room for its key, whitespace
             // and CR. Other physical lines retain their existing bound.
             const auto equal = line.find('=');

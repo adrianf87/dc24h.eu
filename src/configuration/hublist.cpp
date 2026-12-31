@@ -44,6 +44,10 @@ void reload_hub_files(const Settings& settings, HubProfile& profile, Hublist& hu
     auto proposed_profile = load_initial_profile(settings, profile.default_language_);
     const Hublist proposed_hublist(settings);
     const auto previous_profile = profile.get();
+    if (proposed_profile.language_pack && previous_profile->language_pack &&
+        *proposed_profile.language_pack == *previous_profile->language_pack) {
+        proposed_profile.language_pack = previous_profile->language_pack;
+    }
     HubProfile::assign_user_limit_revision(proposed_profile, *previous_profile);
     if (*previous_profile != proposed_profile) {
         std::atomic_store(&profile.current_, std::make_shared<const hub::Profile>(std::move(proposed_profile)));

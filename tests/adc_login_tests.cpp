@@ -3,6 +3,7 @@
 #include "dc24h/adc/serializer.hpp"
 
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -27,8 +28,10 @@ std::vector<std::string> drain(LoginHub& hub, LoginHub::Id id, bool bytewise = f
     }
     return lines;
 }
-std::string handshake(LoginHub& hub, LoginHub::Id id, std::string_view address = "127.0.0.1") {
-    hub.connect(id, address);
+std::string handshake(LoginHub& hub, LoginHub::Id id, std::string_view address = "127.0.0.1",
+                      dc24h::users::Transport transport = dc24h::users::Transport::adc) {
+    hub.connect(id, address, transport);
+    if (transport == dc24h::users::Transport::adcs) { hub.transport_ready(id); }
     hub.receive(id, parse("HSUP ADBASE ADTIGR"));
     const auto reply = hub.output_for_write(id);
     require(reply == "ISUP ADBASE ADTIGR\n", "SUP output");
@@ -122,6 +125,66 @@ void partial_roster() {
     require(terminal.size()==3 && terminal[0]=="\n" && terminal[1].starts_with("ISTA 244 ") &&
             terminal[2].starts_with("IQUI "+joining+" ") && !hub.ready(2) && hub.must_close(2),
             "Rejected roster reached readiness or sent output after IQUI");
+}
+void live_hublist_totals() {
+    auto options = LoginLimits{};
+    options.welcome_text.reset();
+    LoginHub hub(options);
+    const auto sample_time = dc24h::users::Clock::now();
+    const auto expect = [&](std::uint64_t users, std::uint64_t bytes, std::uint64_t files) {
+        const auto snapshot = hub.hublist_statistics(sample_time);
+        require(snapshot.users == users && snapshot.shared_bytes == bytes && snapshot.shared_files == files,
+                "Hublist totals disagree with the current ready users or declarations");
+    };
+    constexpr auto upper_bound = std::numeric_limits<std::int64_t>::max();
+    const auto largest = std::to_string(upper_bound);
+    const auto announce = [&](LoginHub::Id id, std::string_view sid, std::string_view nickname,
+                              std::string_view bytes, std::string_view files) {
+        auto initial = identity(sid, static_cast<unsigned>(id), nickname);
+        initial.parameters.emplace_back("SS").append(bytes);
+        initial.parameters.emplace_back("SF").append(files);
+        hub.receive(id, initial);
+    };
+
+    expect(0, 0, 0);
+    const auto first = handshake(hub, 1);
+    announce(1, first, "First", largest, largest);
+    expect(0, 0, 0);
+    drain(hub, 1);
+    expect(1, upper_bound, upper_bound);
+
+    const auto second = handshake(hub, 2, "127.0.0.1", dc24h::users::Transport::adcs);
+    const auto third = handshake(hub, 3);
+    announce(2, second, "Second", largest, largest);
+    announce(3, third, "Third", "27", "19");
+    drain(hub, 2);
+    expect(2, upper_bound, upper_bound);
+    drain(hub, 3);
+    expect(3, upper_bound, upper_bound);
+
+    hub.receive(1, parse("BINF " + first + " SF SS"));
+    expect(3, upper_bound, upper_bound);
+    hub.close(2, CloseReason::shutdown);
+    expect(2, 27, 19);
+    hub.disconnect(2, false);
+    expect(2, 27, 19);
+
+    hub.receive(1, parse("BINF " + first + " NIRenamed SS12 SF5"));
+    expect(2, 39, 24);
+    hub.receive(1, parse("BINF " + first + " SF7"));
+    expect(2, 39, 26);
+    drain(hub, 1);
+    hub.receive(1, parse("BMSG " + first + " !hubinfo"), sample_time);
+    const auto replies = drain(hub, 1);
+    require(replies.size() == 1 && replies.front().starts_with("IMSG ") &&
+            replies.front().find(R"(\nUsers:\s2\s/\s)") != std::string::npos &&
+            replies.front().ends_with("\\nShare:\\s39\\sB\n"),
+            "Hubinfo mixed current users with a stale share value");
+
+    hub.disconnect(3, false);
+    expect(1, 12, 7);
+    hub.disconnect(1, false);
+    expect(0, 0, 0);
 }
 void rejection() {
     LoginHub hub;
@@ -675,7 +738,7 @@ void inf_diagnostics() {
 }
 int main() {
     try {
-        serialization(); guests(); partial_roster(); rejection(); output_limits(); welcome_budget();
+        serialization(); guests(); partial_roster(); live_hublist_totals(); rejection(); output_limits(); welcome_budget();
         updated_roster_limits(); nickname_update_policy();
         snapshot_roster(); nickname_reuse_during_welcome(); late_nickname_reuse_during_welcome(); closing_member(); global_output_pressure();
         presence_reclaims_multiple_backlogs(); localized_greeting_boundary(); command_bot_roster(); inf_diagnostics();

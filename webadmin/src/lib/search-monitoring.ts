@@ -1,11 +1,11 @@
 import { SEARCH_COUNTERS } from "./search-status.ts";
+import { observationElapsed, observationTime } from "./observation-clock.ts";
+import type { ObservationClock } from "./observation-clock.ts";
 import type { SearchCounter } from "./search-status.ts";
 import type { StatusCounter } from "./dashboard.ts";
 import type { HubSnapshot } from "./status.ts";
 
-export interface SearchObservation {
-  at: number;
-  sourceUptimeMs?: number;
+export interface SearchObservation extends ObservationClock {
   uptime: StatusCounter;
   version: string;
   counters: Record<SearchCounter, StatusCounter>;
@@ -22,10 +22,6 @@ export const SEARCH_HISTORY_LIMIT = 30;
 export const SEARCH_MIN_INTERVAL_MS = 1000;
 export const SEARCH_MAX_INTERVAL_MS = 15000;
 
-export function searchObservationTime(sample: SearchObservation): number {
-  return sample.sourceUptimeMs ?? sample.at;
-}
-
 // Only sanitized aggregate counters enter this bounded, browser-local history.
 export function observeSearch(previous: readonly SearchObservation[], snapshot: HubSnapshot, at: number): SearchObservation[] {
   const search = snapshot.search;
@@ -38,9 +34,8 @@ export function observeSearch(previous: readonly SearchObservation[], snapshot: 
   };
   const last = previous.at(-1);
   if (!last) return [sample];
-  const elapsed = searchObservationTime(sample) - searchObservationTime(last);
-  if ((sourceUptimeMs === undefined) !== (last.sourceUptimeMs === undefined) ||
-    at < last.at || at - last.at > SEARCH_MAX_INTERVAL_MS || elapsed < 0 || elapsed > SEARCH_MAX_INTERVAL_MS ||
+  const elapsed = observationElapsed(last, sample, SEARCH_MAX_INTERVAL_MS);
+  if (elapsed === undefined ||
     BigInt(sample.uptime) < BigInt(last.uptime) || sample.version !== last.version ||
     SEARCH_COUNTERS.some(key => BigInt(counters[key]) < BigInt(last.counters[key]))) return [sample];
   // Rapid manual refreshes still update the snapshot, without unstable tiny intervals.
@@ -51,8 +46,8 @@ export function observeSearch(previous: readonly SearchObservation[], snapshot: 
 export function searchIntervals(samples: readonly SearchObservation[]): SearchInterval[] {
   return samples.slice(1).map((sample, index) => {
     const before = samples[index];
-    const at = searchObservationTime(sample);
-    const seconds = (at - searchObservationTime(before)) / 1000;
+    const at = observationTime(sample);
+    const seconds = (at - observationTime(before)) / 1000;
     const rate = (key: SearchCounter) => Number(BigInt(sample.counters[key]) - BigInt(before.counters[key])) / seconds;
     return {
       at, seconds,

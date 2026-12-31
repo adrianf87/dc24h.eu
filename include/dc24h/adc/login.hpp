@@ -51,8 +51,8 @@ struct LoginLimits {
     std::optional<chat::FloodLimits> anti_flood{};
     chat::Policy chat{};
     std::optional<std::string> welcome_text{std::string(chat::default_welcome_message)};
-    std::optional<std::string> motd_text;
-    hub::Profile hub_profile;
+    std::optional<std::string> motd_text{};
+    hub::Profile hub_profile{};
     search::SecuritySettings search{};
     transfers::SecuritySettings transfers{};
     std::shared_ptr<const AuthenticationSource> authentication{};
@@ -87,7 +87,7 @@ public:
     void poll_command_bot();
     void update_hublist(std::shared_ptr<const hublist::Settings> settings) noexcept;
     void update_chat(chat::Policy policy, std::optional<std::string> welcome, const std::optional<std::string>& motd);
-    [[nodiscard]] hublist::Statistics hublist_statistics(users::TimePoint now = users::Clock::now()) noexcept;
+    [[nodiscard]] hublist::Statistics hublist_statistics(users::TimePoint now = users::Clock::now()) const noexcept;
     // Returns the aggregate chat outcome for this frame, including at saturation.
     std::optional<chat::Event> receive(Id id, const Message& message,
         chat::FloodClock::time_point chat_now = chat::FloodClock::now(), std::size_t frame_bytes = 0);
@@ -316,8 +316,6 @@ private:
     SharedHubMessageFrame motd_message_;
     SharedHubMessageFrame topic_message_;
     const users::TimePoint started_at_{users::Clock::now()};
-    users::TimePoint next_hublist_sample_{};
-    hublist::Statistics hublist_sample_{};
     UserList user_list_;
     UserLogin user_login_;
     InfUpdates inf_updates_;

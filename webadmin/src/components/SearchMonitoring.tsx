@@ -1,6 +1,7 @@
 import { Activity, ArrowRight, Search, ShieldCheck } from "lucide-react";
 import type { Copy } from "../languages/us";
-import { searchIntervals, searchObservationTime } from "../lib/search-monitoring";
+import { searchIntervals } from "../lib/search-monitoring";
+import { observationTime } from "../lib/observation-clock";
 import type { SearchObservation } from "../lib/search-monitoring";
 import { Metric } from "./Metric";
 
@@ -16,7 +17,7 @@ export function SearchMonitoring({ samples, autoRefresh, stale, clear, t, locale
   const formatter = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const number = (value: number | undefined) => value === undefined ? "—" : formatter.format(value);
   const max = Math.max(1, ...intervals.flatMap(value => [value.queries, value.results]));
-  const first = samples.length ? searchObservationTime(samples[0]) : 0;
+  const first = samples.length ? observationTime(samples[0]) : 0;
   const last = latest?.at ?? first;
   const points = (key: "queries" | "results") => intervals.map(value =>
     `${30 + (value.at - first) / Math.max(1, last - first) * 740},${150 - value[key] / max * 120}`).join(" ");

@@ -85,16 +85,17 @@ std::uint64_t count(const Json& report, const char* key) {
 
 Names names(const Json& values) {
     require(values.is_array(), "Expected an array of names");
-    return values.get<Names>();
+    auto unique = values.get<Names>();
+    require(unique.size() == values.size(), "Unexpected duplicate evidence name");
+    return unique;
 }
 
 void verify_ctest(const Json& report, std::uint64_t minimum, const Names& allowed_skips) {
     const auto registered = count(report, "registered");
     const auto passed = count(report, "passed");
-    const auto& skips = report.at("skipped");
-    const auto skip_names = names(skips);
+    const auto skips = names(report.at("skipped"));
     require(registered >= minimum && skips.size() <= registered && passed == registered - skips.size() &&
-            skips.size() == skip_names.size() && std::ranges::includes(allowed_skips, skip_names) &&
+            std::ranges::includes(allowed_skips, skips) &&
             count(report, "failed") == 0, "Incomplete CTest evidence");
 }
 
@@ -388,6 +389,14 @@ void self_test() {
         auto invalid = reports;
         invalid[key][field] = value;
         expect_rejected([&] { validate(invalid, identity); }, std::string(key) + '.' + field);
+    }
+    for (const auto& [key, field] : {std::pair{"stage3", "passed_checks"}, {"stage3", "webadmin_builds"},
+                                   {"stage4", "passed_checks"}}) {
+        auto invalid = reports;
+        auto& list = invalid[key][field];
+        const auto repeated = list.front();
+        list.push_back(repeated);
+        expect_rejected([&] { validate(invalid, identity); }, "duplicate in " + std::string(key) + '.' + field);
     }
 
     auto pattern = (fs::temp_directory_path() / "debian-stage5-XXXXXX").string();

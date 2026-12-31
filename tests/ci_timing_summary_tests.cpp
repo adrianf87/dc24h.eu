@@ -39,11 +39,16 @@ int main(int argc, char** argv) {
         const auto skipped_report = R"(<testsuite><testcase name="api.process" time="0.1">)"
                                     R"(<skipped /></testcase></testsuite>)";
         write_private_file(ctest, skipped_report);
-        write_private_file(browser, skipped_report);
+        write_private_file(browser, R"(<testsuites><testsuite name="example.spec.ts">)"
+            R"(<testcase name="recorded" time="0.2" /><testcase name="not run"><skipped /></testcase>)"
+            R"(</testsuite></testsuites>)");
         const auto skipped = summarize();
         for (const auto key : {"ctest", "browser"}) {
             require(skipped.at(key).at("state") == "failed" && skipped.at(key).at("skipped") == 1);
         }
+        require(skipped.at("browser").at("tests") == 2 &&
+            skipped.at("browser").at("groups").at("browser").at("count") == 1 &&
+            skipped.at("browser").at("groups").at("browser").at("p99_test_ms") == 200);
         const auto output = directory.path / "timings.json";
         const auto result = command({argv[1], "ci-timing-summary", "--ctest", ctest.string(),
             "--browser", browser.string(), "--os", "ubuntu-24.04", "--sha", sha, "--output", output.string()}, 5s);

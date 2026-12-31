@@ -34,7 +34,8 @@
 namespace dc24h::configuration::detail {
 
 namespace fs = std::filesystem;
-inline constexpr std::size_t max_file_bytes = 65536;
+inline constexpr std::size_t max_file_bytes = text::max_configuration_file_bytes;
+inline constexpr std::size_t max_ini_line_bytes = 4096;
 
 inline fs::path file_path(std::string_view value) {
 #ifdef _WIN32

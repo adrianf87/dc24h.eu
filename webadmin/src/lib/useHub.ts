@@ -72,14 +72,14 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
   const [transferSamples, setTransferSamples] = useState<TransferObservation[]>([]);
   const active = useRef<AbortController | null>(null);
   const lastObservation = useRef<{
-    time: number; monotonic: number; sourceAge: number; sourceTime?: number; sourceUptimeMs?: number;
+    time: number; ageClockStart: number; sourceAge: number; sourceTime?: number; sourceUptimeMs?: number;
   } | null>(null);
   const previousUptime = useRef(0n);
 
   const snapshotAge = useCallback((time = Date.now(), monotonic = performance.now()) => {
     const previous = lastObservation.current;
     return previous
-      ? previous.sourceAge + Math.max(time - previous.time, monotonic - previous.monotonic)
+      ? previous.sourceAge + Math.max(time - previous.time, monotonic - previous.ageClockStart)
       : 0;
   }, []);
 
@@ -125,18 +125,19 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
       const sourceAge = Math.max(value.observation?.source_age_ms ?? 0,
         repeated ? snapshotAge(time, monotonic) : 0);
       previousUptime.current = uptime;
-      lastObservation.current = { time, monotonic, sourceAge, sourceTime, sourceUptimeMs };
+      lastObservation.current = { time, ageClockStart: monotonic, sourceAge, sourceTime, sourceUptimeMs };
       setSnapshot(value);
       setLastRead("live");
       setChecked(time);
       setStale(sourceAge >= MAX_SAMPLE_AGE);
       const hasCounters = sourceTime !== undefined || value.server.core_running;
       if (!hasCounters || repeated || sourceAge >= MAX_SAMPLE_AGE) {
-        if (!value.search || restarted) setSearchSamples([]);
+        if (!hasCounters || !value.search || restarted) setSearchSamples([]);
+        if (!hasCounters || !value.transfers || restarted) setTransferSamples([]);
         return;
       }
       setSearchSamples(previous => observeSearch(restarted ? [] : previous, value, monotonic));
-      setTransferSamples(previous => observeTransfers(previous, value, monotonic));
+      setTransferSamples(previous => observeTransfers(restarted ? [] : previous, value, monotonic));
       setSamples(previous => [
         ...(restarted || clockReversed ? [] : previous),
         { time, active: value.network.active_connections },
@@ -192,7 +193,13 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
     let timer: ReturnType<typeof setTimeout>;
     const updateFreshness = () => {
       clearTimeout(timer);
-      const remaining = MAX_SAMPLE_AGE - snapshotAge();
+      const observation = lastObservation.current;
+      if (!observation) return;
+      // The wall clock can reveal time spent suspended and then be adjusted backward.
+      const monotonic = performance.now();
+      const age = snapshotAge(Date.now(), monotonic);
+      observation.ageClockStart = monotonic - (age - observation.sourceAge);
+      const remaining = MAX_SAMPLE_AGE - age;
       setStale(remaining <= 0);
       if (remaining > 0) timer = setTimeout(updateFreshness, remaining);
     };

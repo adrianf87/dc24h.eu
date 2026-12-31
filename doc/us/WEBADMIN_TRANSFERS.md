@@ -14,9 +14,9 @@ The shared five-second polling switch and manual refresh drive all pages through
 
 ## Sampling contract
 
-`lib/transfer-monitoring.ts` owns at most **30 observations** (29 intervals), each containing the 22 allowlisted cumulative counters, server version/uptime and browser monotonic time. The existing `useHub` hook retains this bounded state. There is no local/session storage, database, durable history, extra endpoint or second polling timer.
+`lib/transfer-monitoring.ts` owns at most **30 observations** (29 intervals), each containing the 22 allowlisted cumulative counters, server version and uptime, browser receipt time and the reactor timestamp when available. The existing `useHub` hook retains this bounded state. There is no local/session storage, database, durable history, extra endpoint or second polling timer.
 
-Rates are observed interval averages: each individual counter delta is divided by elapsed `performance.now()` seconds, then related rates are summed. Subtraction before summation avoids rounding large cumulative totals near JavaScript's safe-integer boundary. The adapter rejects negative, fractional, missing or unsafe values in a present statistics extension. Independent API counter sampling does not require cross-counter outcome sums to match at any instant.
+Rates are interval averages. WebAdmin divides each counter delta by the elapsed seconds, then sums the related rates. Interval lengths and chart positions use the hub reactor's monotonic clock when the API provides `observation_uptime_ms`. Older APIs use the browser's `performance.now()` at receipt. Subtraction before summation avoids rounding large cumulative totals near JavaScript's safe-integer boundary. The adapter rejects negative, fractional, missing or unsafe values in a present statistics extension. Independent API counter sampling does not require cross-counter outcome sums to match at any instant.
 
 | Card | Counter deltas |
 | --- | --- |
@@ -27,9 +27,9 @@ Rates are observed interval averages: each individual counter delta is divided b
 
 Refused-attempt rates cover protocol/state/source/capability/policy and source/recipient quota denials. Internal errors, recipient queue refusals, canceled copies and peer reports remain separate cumulative details. One echoed request can queue two copies, so queued copies are not a count of unique attempts or connections.
 
-The first successful response establishes a baseline; cards show em dashes until a second observation at least **one second** later. Equal counters then produce zero activity. Faster manual refreshes update ordinary snapshot values without replacing the retained baseline. Intervals up to **15 seconds** are accepted; a longer gap starts a new baseline. A backward browser timestamp, changed version, lower uptime or decrease in **any** of the 22 counters also resets the window. No line or rate bridges a detected restart.
+The first successful response establishes a baseline. Cards show em dashes until a second observation at least **one second** later. Equal counters then produce zero activity. Faster manual refreshes update ordinary snapshot values without replacing the retained baseline. A gap over **15 seconds** between observations or between browser receipts starts a new baseline. A change of clock source, backward timestamp, changed version, lower uptime or decrease in **any** of the 22 counters also resets the window.
 
-HTTP failures, request timeouts, malformed responses, invalid numbers and missing transfer extensions clear observations. Recovery starts from a new baseline. Superseded aborted requests cannot replace newer observations. No missing interval is filled with zero. Reset detection uses the existing version/uptime/counter signals: a restart already caught up with all old values cannot be distinguished without a future server epoch identifier.
+HTTP failures, request timeouts, malformed responses, invalid numbers and missing transfer extensions clear observations. Recovery starts from a new baseline. While automatic polling is enabled, the panel labels rates historical when the hub sample is stale. Superseded aborted requests cannot replace newer observations. No missing interval is filled with zero. Recognizing a restart after all values have caught up to the previous samples would require a server instance identifier.
 
 ## Privacy and deployment
 

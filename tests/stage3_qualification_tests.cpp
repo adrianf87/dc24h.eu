@@ -73,9 +73,21 @@ void evidence_checks(const fs::path& tool_path, const fs::path& root, const std:
     const auto matrix = Json::parse(read_file(pr / "qualification.json"));
     require(matrix.at("public_checks_out_of_scope").size() == 4 && matrix.at("result") == "FAIL" &&
             matrix.at("invalid_bundles").size() == 15, "PR evidence scope or missing artifacts lost");
+    constexpr std::array<std::string_view, 3> payloads{"junit.xml", "results.json", "summary.log"};
+    const auto junit = read_file(bundle / "junit.xml");
+    auto invalid_junit = junit;
+    constexpr std::string_view test_case = "<testcase ";
+    const auto pos = invalid_junit.find(test_case);
+    require(pos != invalid_junit.npos, "Expected a generated JUnit case");
+    invalid_junit.insert(pos + test_case.size(), "status=\"disabled\" ");
+    write_private_file(bundle / "junit.xml", invalid_junit);
+    write_manifest(bundle, payloads);
+    rejects([&] { verify_bundle(bundle, "extended", "ubuntu-22.04", sha, "45", "1"); }, "JUnit case status attribute");
+    write_private_file(bundle / "junit.xml", junit);
+    write_manifest(bundle, payloads);
+
     write_private_file(bundle / "summary.log", "incorrect");
     rejects([&] { verify_bundle(bundle, "extended", "ubuntu-22.04", sha, "45", "1"); }, "manifest mismatch");
-    constexpr std::array<std::string_view, 3> payloads{"junit.xml", "results.json", "summary.log"};
     write_manifest(bundle, payloads);
     rejects([&] { verify_bundle(bundle, "extended", "ubuntu-22.04", sha, "45", "1"); }, "file disagreement");
 

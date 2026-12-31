@@ -12,6 +12,12 @@
 
 namespace dc24h::users {
 namespace {
+ShareTotals declared_share(const User& user) noexcept {
+    const auto& profile = user.profile().data();
+    return {static_cast<std::uint64_t>(profile.shared_bytes.value_or(0)),
+            static_cast<std::uint64_t>(profile.shared_files.value_or(0))};
+}
+
 void increment(std::uint64_t& value) noexcept {
     if (value != std::numeric_limits<std::uint64_t>::max()) { ++value; }
 }
@@ -43,6 +49,28 @@ SessionManager::SessionManager(std::size_t capacity) : SessionManager(Limits{cap
 SessionManager::SessionManager(Limits limits, ClosingObserver closing) : limits_(limits.bounded_by(limits.max_sessions)),
     closing_(std::move(closing)),
     users_(limits_.max_sessions), nicknames_(limits_.max_sessions) {}
+
+void SessionManager::ShareSum::replace(std::uint64_t previous, std::uint64_t current) noexcept {
+    // Retain the exact sum so departures can bring it back below the cap.
+    // The carry is bounded by the maximum number of sessions.
+    if (low < previous) { --high; }
+    low -= previous;
+    low += current;
+    if (low < current) { ++high; }
+}
+
+std::uint64_t SessionManager::ShareSum::capped() const noexcept {
+    return high == 0 ? low : std::numeric_limits<std::uint64_t>::max();
+}
+
+void SessionManager::update_ready_share(ShareTotals previous, ShareTotals current) noexcept {
+    ready_shared_bytes_.replace(previous.bytes, current.bytes);
+    ready_shared_files_.replace(previous.files, current.files);
+}
+
+ShareTotals SessionManager::ready_share_totals() const noexcept {
+    return {ready_shared_bytes_.capped(), ready_shared_files_.capped()};
+}
 
 void SessionManager::set_user_capacity(const UserCapacity& capacity, TimePoint now) {
     if (!capacity.valid()) { throw std::invalid_argument("Invalid user limits"); }
@@ -114,11 +142,6 @@ const Session* SessionManager::find(SessionId id) const noexcept {
     const auto found = sessions_.find(id.value());
     return found == sessions_.end() ? nullptr : found->second.get();
 }
-namespace {
-MutationResult promote(Result result) noexcept {
-    return result ? MutationResult{*result} : std::nullopt;
-}
-} // namespace
 const Session* SessionManager::by_sid(std::string_view sid) const noexcept {
     const auto id = users_.by_sid(sid);
     return id ? find(*id) : nullptr;
@@ -230,17 +253,23 @@ MutationResult SessionManager::update_user(SessionId id, User user, TimePoint no
     if (!user.valid() || identity.sid()!=model->identity()->sid() || identity.cid()!=model->identity()->cid()) {
         return SessionError::invalid_identity;
     }
-    if (identity.nickname()==model->identity()->nickname()) { return promote(model->update_user(std::move(user),now)); }
-    if (model->authentication()) { return SessionError::invalid_identity; }
-    if (by_nickname(identity.nickname())) { return RegistryError::duplicate_nickname; }
-    // Lifecycle, time and identity gates above match Session::update_user.
-    // NickManager commits first; the checked model move below cannot throw.
-    if (nicknames_.rename(id,identity.nickname_value())) {
-        throw std::logic_error("Nickname rename invariant violated");
+    const bool renamed = identity.nickname() != model->identity()->nickname();
+    if (renamed) {
+        if (model->authentication()) { return SessionError::invalid_identity; }
+        if (by_nickname(identity.nickname())) { return RegistryError::duplicate_nickname; }
+        // Lifecycle, time and identity gates above match Session::update_user.
+        // NickManager commits first; the checked model move below cannot throw.
+        if (nicknames_.rename(id, identity.nickname_value())) {
+            throw std::logic_error("Nickname rename invariant violated");
+        }
     }
-    const auto result = promote(model->update_user(std::move(user),now));
-    if (!result && model->ready()) { ++presence_revision_; }
-    return result;
+    const auto previous = declared_share(*model->user());
+    if (const auto error = model->update_user(std::move(user), now)) { return *error; }
+    if (model->ready()) {
+        update_ready_share(previous, declared_share(*model->user()));
+        if (renamed) { ++presence_revision_; }
+    }
+    return {};
 }
 MutationResult SessionManager::rename(SessionId id, std::string_view nickname, TimePoint now) {
     const auto* model=find(id);
@@ -343,8 +372,10 @@ void SessionManager::record_transition(Phase before, const Session& model) noexc
     const auto owner = model.id().value();
     if (after == Phase::ready) {
         ready_members_.insert(identified_members_.extract(owner));
+        update_ready_share({}, declared_share(*model.user()));
     } else if (before == Phase::ready) {
         ready_members_.erase(owner);
+        update_ready_share(declared_share(*model.user()), {});
     } else if (before == Phase::identified) {
         identified_members_.erase(owner);
     }

@@ -14,9 +14,9 @@ Wspólny przełącznik odpytywania co pięć sekund i ręczne odświeżanie obs�
 
 ## Zasady pomiaru
 
-`lib/transfer-monitoring.ts` przechowuje najwyżej **30 obserwacji** (29 przedziałów): własne kopie 22 dozwolonych liczników łącznych, wersję/czas działania serwera i czas monotoniczny przeglądarki. Ograniczonym stanem zarządza istniejący `useHub`. Nie ma local/session storage, bazy, trwałej historii, dodatkowego endpointu ani drugiego zegara odpytywania.
+`lib/transfer-monitoring.ts` przechowuje najwyżej **30 obserwacji** (29 przedziałów). Każda zawiera 22 dozwolone liczniki łączne, wersję i czas działania serwera, czas odbioru przez przeglądarkę oraz dostępny znacznik czasu reaktora. Ograniczonym stanem zarządza istniejący `useHub`. Nie ma local/session storage, bazy, trwałej historii, dodatkowego endpointu ani drugiego zegara odpytywania.
 
-Tempo jest średnią w obserwowanym przedziale: różnica każdego licznika zostaje podzielona przez liczbę sekund `performance.now()`, a następnie sumowane są powiązane wartości. Odejmowanie przed sumowaniem zapobiega zaokrągleniu dużych sum liczników przy granicy dokładnych liczb całkowitych JavaScript. Adapter odrzuca wartości ujemne, ułamkowe, brakujące i niedokładne w obecnym rozszerzeniu statystyk. Niezależny odczyt liczników API nie wymaga chwilowej zgodności sum wyników.
+Tempo jest średnią w obserwowanym przedziale. WebAdmin dzieli różnicę każdego licznika przez liczbę sekund i sumuje powiązane wartości. Długości przedziałów i pozycje punktów na wykresie korzystają z zegara monotonicznego huba, gdy API udostępnia `observation_uptime_ms`. Dla starszych API przeglądarka odczytuje `performance.now()` w chwili odebrania odpowiedzi. Odejmowanie przed sumowaniem zapobiega zaokrągleniu dużych sum liczników przy granicy dokładnych liczb całkowitych JavaScript. Adapter odrzuca wartości ujemne, ułamkowe, brakujące i niedokładne w obecnym rozszerzeniu statystyk. Niezależny odczyt liczników API nie wymaga chwilowej zgodności sum wyników.
 
 | Karta | Różnice liczników |
 | --- | --- |
@@ -27,9 +27,9 @@ Tempo jest średnią w obserwowanym przedziale: różnica każdego licznika zost
 
 Tempo odmów obejmuje walidację protokołu/stanu/źródła/możliwości/uprawnień i limity źródła/odbiorcy. Błędy wewnętrzne, odmowy kolejek, anulowane kopie i raporty klientów pozostają odrębnymi szczegółami łącznymi. Żądanie z echem może umieścić dwie kopie w kolejkach; liczba kopii nie oznacza liczby unikalnych prób ani połączeń.
 
-Pierwsza poprawna odpowiedź ustala punkt odniesienia; karty pokazują pauzy do drugiej obserwacji co najmniej **sekundę** później. Równe liczniki oznaczają wtedy zerową aktywność. Szybsze ręczne odświeżenia aktualizują zwykłą migawkę, zachowując punkt odniesienia. Akceptowane są przedziały do **15 sekund**; dłuższa przerwa zaczyna nowy pomiar. Cofnięcie zegara przeglądarki, zmiana wersji, spadek czasu działania lub **dowolnego** z 22 liczników również zeruje okno. Wykres i tempo nie łączą danych przez wykryty restart.
+Pierwsza poprawna odpowiedź ustala punkt odniesienia. Karty pokazują pauzy do drugiej obserwacji co najmniej **sekundę** później. Równe liczniki oznaczają wtedy zerową aktywność. Szybsze ręczne odświeżenia aktualizują zwykłą migawkę, zachowując punkt odniesienia. Przerwa ponad **15 sekund** między próbkami lub między odbiorami przez przeglądarkę zaczyna nowy pomiar. Zmiana źródła czasu, cofnięcie zegara, zmiana wersji, spadek czasu działania lub **dowolnego** z 22 liczników również zeruje okno.
 
-Błędy HTTP, timeouty, niepoprawne odpowiedzi/liczby oraz brak rozszerzenia transferów usuwają obserwacje. Powrót rozpoczyna się nowym punktem odniesienia. Zastąpione anulowane żądanie nie nadpisuje nowszych obserwacji. Braków nie wypełnia się zerami. Restart wykrywany jest przez obecną wersję/czas działania/liczniki: jeżeli wszystkie wartości zdążyły dogonić poprzednie, odróżnienie restartu wymagałoby przyszłego identyfikatora uruchomienia serwera.
+Błędy HTTP, timeouty, niepoprawne odpowiedzi/liczby oraz brak rozszerzenia transferów usuwają obserwacje. Powrót rozpoczyna się nowym punktem odniesienia. Przy włączonym odpytywaniu panel oznacza tempo jako historyczne, gdy próbka huba jest nieaktualna. Zastąpione anulowane żądanie nie nadpisuje nowszych obserwacji. Braków nie wypełnia się zerami. Do rozpoznania restartu, po którym wszystkie wartości zdążyły dogonić poprzednie próbki, potrzebny byłby identyfikator uruchomienia serwera.
 
 ## Prywatność i uruchamianie
 

@@ -46,6 +46,10 @@ struct PresenceDirectory {
     std::uint32_t count{0};
     std::array<PresenceUser, presence_capacity> users{};
 };
+struct ShareTotals {
+    std::uint64_t bytes{};
+    std::uint64_t files{};
+};
 
 // One owner/thread. Models and public identity indexes have one owner. Borrowed
 // references are const; all managed mutations pass through this registry.
@@ -126,6 +130,8 @@ public:
     // Constant-time owning snapshot, on the owner thread only. Failed/repeated
     // operations do not count as new transitions. Totals saturate at UINT64_MAX.
     [[nodiscard]] Statistics statistics() const noexcept { return statistics_; }
+    // Current ready users' declared values, saturated at UINT64_MAX.
+    [[nodiscard]] ShareTotals ready_share_totals() const noexcept;
     [[nodiscard]] std::size_t size() const noexcept { return sessions_.size(); }
     [[nodiscard]] std::size_t capacity() const noexcept { return limits_.max_sessions; }
     [[nodiscard]] bool sessions_full() const noexcept { return size() >= capacity(); }
@@ -147,6 +153,13 @@ private:
     void apply_role_change(Session& session, accounts::Role role, unsigned rank, TimePoint now) noexcept;
     void erase_identity(SessionId id) noexcept;
     void record_transition(Phase before, const Session& model) noexcept;
+    void update_ready_share(ShareTotals previous, ShareTotals current) noexcept;
+    struct ShareSum {
+        std::uint64_t low{};
+        std::size_t high{};
+        void replace(std::uint64_t previous, std::uint64_t current) noexcept;
+        [[nodiscard]] std::uint64_t capped() const noexcept;
+    };
     struct NearLimitTime {
         std::optional<TimePoint> since;
         std::uint64_t elapsed_ticks{};
@@ -167,6 +180,7 @@ private:
         return {};
     }
     Statistics statistics_{};
+    ShareSum ready_shared_bytes_, ready_shared_files_;
     Limits limits_;
     ClosingObserver closing_;
     std::uint64_t presence_revision_{};

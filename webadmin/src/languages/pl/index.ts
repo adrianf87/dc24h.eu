@@ -342,7 +342,7 @@ export const pl = {
   transferProtocolsNone: "Brak (CTM/RCM odrzucane)",
 
   transferMonitorTitle: "Ostatnia aktywność koordynacji",
-  transferMonitorNote: "Obserwowane tempo CTM/RCM między odczytami API. Przyjęcie do kolejki nie potwierdza połączenia klientów, postępu pliku ani przepustowości. Raporty klientów pozostają niezweryfikowane.",
+  transferMonitorNote: "Tempo CTM/RCM wynika z odstępu między próbkami huba. Dla starszych hubów odstęp mierzy przeglądarka. Przyjęcie do kolejki nie potwierdza połączenia klientów, postępu pliku ani przepustowości. Raporty klientów pozostają niezweryfikowane.",
   transferCtmPerSecond: "Żądania CTM / s",
   transferRcmPerSecond: "Żądania RCM / s",
   transferTrendTitle: "Żądania połączeń",

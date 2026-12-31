@@ -40,32 +40,15 @@ void LoginHub::update_hub_profile(const hub::Profile& profile) {
 
 void LoginHub::update_hublist(std::shared_ptr<const hublist::Settings> settings) noexcept {
     limits_.hublist = std::move(settings);
-    next_hublist_sample_ = {};
 }
 
-hublist::Statistics LoginHub::hublist_statistics(users::TimePoint now) noexcept {
-    if (now >= next_hublist_sample_) {
-        // Pingers and the registrar share one bounded scan per second.
-        constexpr auto max_integer = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
-        const auto add = [](std::uint64_t& total, std::optional<std::int64_t> declared) {
-            total += std::min(max_integer - total, static_cast<std::uint64_t>(declared.value_or(0)));
-        };
-        hublist_sample_.users = sessions_.statistics().online();
-        hublist_sample_.shared_bytes = 0;
-        hublist_sample_.shared_files = 0;
-        for (const auto& [id, peer] : peers_) {
-            (void)id;
-            if (!peer->lifecycle.ready() || !peer->session.info()) { continue; }
-            add(hublist_sample_.shared_bytes, peer->session.info()->integer("SS"));
-            add(hublist_sample_.shared_files, peer->session.info()->integer("SF"));
-        }
-        next_hublist_sample_ = now + std::chrono::seconds(1);
-    }
-    auto result = hublist_sample_;
-    result.maximum_users = sessions_.user_capacity();
-    result.uptime = static_cast<std::uint64_t>(std::max<std::int64_t>(0,
-        std::chrono::duration_cast<std::chrono::seconds>(now - started_at_).count()));
-    return result;
+hublist::Statistics LoginHub::hublist_statistics(users::TimePoint now) const noexcept {
+    constexpr auto max_integer = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+    const auto share = sessions_.ready_share_totals();
+    const auto elapsed = std::max(now, started_at_) - started_at_;
+    const auto uptime = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(elapsed).count());
+    return {sessions_.counts().ready, std::min(share.bytes, max_integer), std::min(share.files, max_integer),
+            sessions_.user_capacity(), uptime};
 }
 
 void LoginHub::relay(Peer& source, const std::shared_ptr<const PreparedFrame>& frame, bool include_source) {

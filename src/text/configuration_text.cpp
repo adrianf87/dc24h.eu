@@ -5,7 +5,7 @@
 
 namespace dc24h::text {
 bool valid_configuration_text(std::string_view value, ConfigurationText kind) noexcept {
-    if (kind == ConfigurationText::file && value.starts_with("\xEF\xBB\xBF")) { value.remove_prefix(3); }
+    if (kind == ConfigurationText::file) { value = without_utf8_bom(value); }
     while (!value.empty()) {
         utf8proc_int32_t codepoint{};
         const auto count = utf8proc_iterate(reinterpret_cast<const utf8proc_uint8_t*>(value.data()),

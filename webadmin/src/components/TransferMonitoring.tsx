@@ -1,13 +1,15 @@
 import { Activity, ArrowRight, Cable, ShieldCheck } from "lucide-react";
 import type { Copy } from "../languages/us";
 import { transferIntervals } from "../lib/transfer-monitoring";
+import { observationTime } from "../lib/observation-clock";
 import type { TransferObservation } from "../lib/transfer-monitoring";
 import { Metric } from "./Metric";
 
-export function TransferMonitoring({ samples, available, autoRefresh, clear, t, locale }: {
+export function TransferMonitoring({ samples, available, autoRefresh, stale, clear, t, locale }: {
   samples: TransferObservation[];
   available: boolean;
   autoRefresh: boolean;
+  stale: boolean;
   clear: () => void;
   t: Copy;
   locale: string;
@@ -16,13 +18,14 @@ export function TransferMonitoring({ samples, available, autoRefresh, clear, t, 
   const formatter = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const number = (value: number | undefined) => value === undefined ? "—" : formatter.format(value);
   const max = Math.max(1, ...intervals.flatMap(value => [value.ctm, value.rcm]));
-  const first = samples[0]?.at ?? 0, last = samples.at(-1)?.at ?? first;
+  const first = samples.length ? observationTime(samples[0]) : 0;
+  const last = latest?.at ?? first;
   const points = (key: "ctm" | "rcm") => intervals.map(value =>
     `${30 + (value.at - first) / Math.max(1, last - first) * 740},${150 - value[key] / max * 120}`).join(" ");
   return <section className="search-monitoring" data-testid="transfer-monitoring" aria-labelledby="transfer-monitor-title">
     <div className="section-heading">
       <h2 id="transfer-monitor-title">{t.transferMonitorTitle}</h2>
-      <span className="mini-label">{autoRefresh ? t.searchSamplingLive : t.searchSamplingPaused}</span>
+      <span className="mini-label">{autoRefresh ? (stale ? t.searchSamplingStale : t.searchSamplingLive) : t.searchSamplingPaused}</span>
     </div>
     <p className="chat-scope">{t.transferMonitorNote}</p>
     <div className="metrics-grid" data-testid="transfer-rates">

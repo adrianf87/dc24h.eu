@@ -27,6 +27,7 @@ inline constexpr std::string_view default_language = "us";
 struct LanguagePack {
     std::string code;
     std::map<std::string, std::string, std::less<>> messages;
+    [[nodiscard]] bool operator==(const LanguagePack&) const = default;
 };
 
 [[nodiscard]] inline std::optional<bool> parse_send_user_info(std::string_view value) noexcept {

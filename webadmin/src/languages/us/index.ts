@@ -341,7 +341,7 @@ export const us = {
   transferProtocolsNone: "None (CTM/RCM denied)",
 
   transferMonitorTitle: "Recent coordination activity",
-  transferMonitorNote: "Observed CTM/RCM rates between API polls. Queue acceptance does not confirm peer connections, file progress or bandwidth. Peer reports remain unverified client claims.",
+  transferMonitorNote: "CTM/RCM rates use the hub's sampling clock when available and the browser clock for older hubs. Queue acceptance does not confirm peer connections, file progress or bandwidth. Peer reports remain unverified client claims.",
   transferCtmPerSecond: "CTM requests / s",
   transferRcmPerSecond: "RCM requests / s",
   transferTrendTitle: "Connection requests",

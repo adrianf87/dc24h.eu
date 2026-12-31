@@ -63,3 +63,18 @@ test("transfer rates subtract each safe integer before combining deltas", () => 
   const samples = observeTransfers(observeTransfers([], data(near), 1000), data(high), 6000);
   assert.deepEqual(transferIntervals(samples), [{ at: 6000, seconds: 5, ctm: 1, rcm: 1, refusals: 6, queued: 2 }]);
 });
+
+test("transfer rates use the reactor clock and restart across clock changes or gaps", () => {
+  const observed = (uptimeMs: number, unixMs: number, count: number) => ({
+    ...data({ ctm_received: count }),
+    observation: { schema: 1 as const, observed_unix_ms: unixMs, uptime_ms: uptimeMs },
+  });
+  const first = observeTransfers([], observed(5_000, 100_000, 1), 1_000);
+  const next = observeTransfers(first, observed(7_000, 99_000, 5), 6_000);
+  assert.deepEqual(transferIntervals(next), [{ at: 7_000, seconds: 2, ctm: 2, rcm: 0, refusals: 0, queued: 0 }]);
+  assert.deepEqual(observeTransfers(next, observed(7_000, 99_000, 5), 11_000), next);
+  for (const sample of [observed(6_500, 101_000, 6), observed(23_000, 116_000, 6), data({ ctm_received: 6 })]) {
+    assert.deepEqual(transferIntervals(observeTransfers(next, sample, 11_000)), []);
+  }
+  assert.deepEqual(transferIntervals(observeTransfers(next, observed(8_000, 100_000, 6), 22_000)), []);
+});

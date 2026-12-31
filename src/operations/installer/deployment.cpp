@@ -1,5 +1,6 @@
 #include "deployment.hpp"
 
+#include "dc24h/text/configuration_text.hpp"
 #include "dc24h/text/public_text.hpp"
 #include "hub_config.hpp"
 #include "release.hpp"
@@ -270,10 +271,7 @@ void prepare_hub_state(const Json& record, const std::string& hub_password, bool
 }
 
 std::string merge_language_catalog(std::string_view existing, std::string_view shipped) {
-    constexpr std::string_view bom = "\xEF\xBB\xBF";
-    const auto without_bom = [bom](std::string_view catalog) {
-        return catalog.starts_with(bom) ? catalog.substr(bom.size()) : catalog;
-    };
+    if (existing.size() > text::max_configuration_file_bytes) { return std::string(existing); }
     std::set<std::string> present;
     const auto collect = [&](std::string_view catalog) {
         while (!catalog.empty()) {
@@ -292,12 +290,12 @@ std::string merge_language_catalog(std::string_view existing, std::string_view s
             }
         }
     };
-    collect(without_bom(existing));
+    collect(text::without_utf8_bom(existing));
     std::string merged(existing);
     const auto first_break = existing.find('\n');
     const std::string_view newline = first_break != existing.npos && first_break > 0 && existing[first_break - 1] == '\r'
         ? "\r\n" : "\n";
-    auto remaining = without_bom(shipped);
+    auto remaining = text::without_utf8_bom(shipped);
     while (!remaining.empty()) {
         const auto end = remaining.find('\n');
         auto line = remaining.substr(0, end);
@@ -312,11 +310,15 @@ std::string merge_language_catalog(std::string_view existing, std::string_view s
         if (tab == std::string_view::npos || tab == 0 || !present.emplace(line.substr(0, tab)).second) {
             continue;
         }
-        if (!without_bom(merged).empty() && !merged.ends_with('\n')) {
+        std::string_view separator;
+        if (!text::without_utf8_bom(merged).empty() && !merged.ends_with('\n')) {
             // A final CR can be the first part of a truncated CRLF separator.
-            merged.append(merged.ends_with('\r') ? "\n" : newline);
+            separator = merged.ends_with('\r') ? "\n" : newline;
         }
-        merged.append(line).append(newline);
+        // The hub falls back to default wording for keys that cannot fit.
+        if (separator.size() + line.size() + newline.size() <= text::max_configuration_file_bytes - merged.size()) {
+            merged.append(separator).append(line).append(newline);
+        }
     }
     return merged;
 }
@@ -337,7 +339,7 @@ void install_hub(const fs::path& source, const InstallSettings& settings, const 
         if (!read_owned(paths.hub_profile_file, 0600, uid, gid)) {
             auto name = settings.hub_name.empty() ? std::string(default_hub_label) : settings.hub_name;
             if (const auto legacy = read_owned(paths.hub_name_file, 0600, uid, gid)) {
-                name = *legacy;
+                name = text::without_utf8_bom(*legacy);
                 if (name.ends_with('\n')) {
                     name.pop_back();
                 }

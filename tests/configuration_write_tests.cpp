@@ -4,6 +4,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
@@ -13,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -48,6 +51,35 @@ std::string contents(const fs::path& path) {
 }
 mode_t mode(const fs::path& path) {
     struct stat state{};require(::stat(path.c_str(),&state)==0);return state.st_mode & 0777;
+}
+
+void read_during_writes() {
+    using namespace dc24h::configuration;
+    constexpr int first = 128;
+    constexpr int last = 224;
+    const PrivateDirectory file;
+    file.put("[network]\nmax_connections=128\n");
+    const Review review(load_file(file.ini.string()));
+    std::exception_ptr read_error;
+    std::jthread reader([&](std::stop_token stop) {
+        try {
+            do {
+                const auto snapshot = review.read();
+                const int value = std::stoi(snapshot.saved[0].value);
+                require(value >= first && value <= last);
+            } while (!stop.stop_requested());
+        } catch (...) {
+            read_error = std::current_exception();
+        }
+    });
+    for (int value = first + 1; value <= last; ++value) {
+        const auto snapshot = review.read();
+        (void)review.write_candidate(snapshot.revision, {{"network_max_connections", std::to_string(value)}});
+    }
+    reader.request_stop();
+    reader.join();
+    if (read_error) { std::rethrow_exception(read_error); }
+    require(review.read().saved[0].value == std::to_string(last));
 }
 }
 
@@ -97,6 +129,48 @@ int main() {
         Review mixed(load_file(mixed_ini.string()));
         (void)mixed.write_candidate(mixed.read().revision, {{"logging_level", "info"}, {"network_max_connections", "300"}});
         require(contents(mixed_ini).find("\nlevel=info\n") != std::string::npos);
+
+        const PrivateDirectory formatted_file;
+        const std::string formatted = "\xEF\xBB\xBF[network]\r\n\tmax_connections\t=\t128 \t\r\n"
+            "\r\n# Log section follows\r\n[logging]\r\nlevel=info";
+        formatted_file.put(formatted);
+        Review formatted_review(load_file(formatted_file.ini.string()));
+        const auto formatted_before = formatted_review.read();
+        const auto formatted_after = formatted_review.write_candidate(formatted_before.revision,
+            {{"network_max_connections", "256"}, {"network_idle_timeout", "12"},
+             {"logging_level", "warning"}, {"general_language", "pl"}});
+        require(contents(formatted_file.ini) == "\xEF\xBB\xBF[network]\r\n\tmax_connections\t=\t256 \t\r\n"
+            "idle_timeout = 12\r\n\r\n# Log section follows\r\n[logging]\r\nlevel=warning\r\n[general]\r\nlanguage = pl");
+        require(formatted_review.restore_backup(formatted_after) == formatted_before.revision);
+        require(contents(formatted_file.ini) == formatted);
+
+        const PrivateDirectory repeated_file;
+        repeated_file.put("[network]\nmax_connections=128\n[logging]\nlevel=info\n[network]");
+        Review repeated(load_file(repeated_file.ini.string()));
+        (void)repeated.write_candidate(repeated.read().revision, {{"network_idle_timeout", "20"}});
+        require(contents(repeated_file.ini) == "[network]\nmax_connections=128\n[logging]\nlevel=info\n[network]\nidle_timeout = 20");
+
+        const PrivateDirectory line_limit;
+        std::string long_line = "\tlevel = off";
+        long_line.resize(4095, ' ');
+        line_limit.put("[logging]\r\n" + long_line + "\r\n# Keep this comment\r\n");
+        Review line_review(load_file(line_limit.ini.string()));
+        (void)line_review.write_candidate(line_review.read().revision, {{"logging_level", "warning"}});
+        require(contents(line_limit.ini) == "[logging]\r\nlevel=warning\r\n# Keep this comment\r\n");
+
+        const PrivateDirectory size_limit;
+        const std::string padded = "[logging]\nlevel=off        \n";
+        std::string comments;
+        while (padded.size() + comments.size() < 65536) {
+            const auto length = std::min<std::size_t>(4096, 65536 - padded.size() - comments.size());
+            if (length == 1) { comments += '\n'; break; }
+            comments += "#" + std::string(length - 2, 'x') + "\n";
+        }
+        size_limit.put(padded + comments);
+        Review size_review(load_file(size_limit.ini.string()));
+        (void)size_review.write_candidate(size_review.read().revision, {{"logging_level", "warning"}});
+        require(contents(size_limit.ini) == "[logging]\nlevel=warning\n" + comments);
+
         require(::chmod(temp.ini.c_str(),0666)==0);
         rejects([&] { (void)review.write_candidate(restored,{{"network_idle_timeout","160"}}); });
         require(::chmod(temp.ini.c_str(),0600)==0);
@@ -108,6 +182,7 @@ int main() {
         rejects([&] { (void)review.restore_backup(restored); });
         rejects([&] { (void)review.write_candidate(restored,{{"network_idle_timeout","160"}}); });
         require(contents(temp.ini)==original);
+        read_during_writes();
         std::cout << "Configuration atomic write/restore checks passed\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n';return 1; }
