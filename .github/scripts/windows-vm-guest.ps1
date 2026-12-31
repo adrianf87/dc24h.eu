@@ -139,6 +139,8 @@ Remove-Item -LiteralPath $msys
 $bash = Join-Path $env:MSYS_ROOT 'usr/bin/bash.exe'
 $env:MSYSTEM = 'UCRT64'
 $env:CHERE_INVOKING = '1'
+# An SSH session can already have a home directory, so the first-login setup may be skipped.
+Invoke-Checked $bash @('-lc', 'pacman-key --init && pacman-key --populate msys2')
 & $bash -lc 'pacman --noconfirm -Syuu'
 # A core MSYS2 upgrade stops the first shell. A new shell must complete the sync.
 Invoke-Checked $bash @('-lc', 'pacman --noconfirm -Syuu')
