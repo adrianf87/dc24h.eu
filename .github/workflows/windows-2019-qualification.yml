@@ -69,7 +69,7 @@ jobs:
           PY
       - name: Install QEMU and grant the runner access to KVM
         run: |
-          bash .github/scripts/install-ci-deps.sh qemu-system-x86 qemu-utils genisoimage acl
+          bash .github/scripts/install-ci-deps.sh qemu-system-x86 qemu-utils genisoimage acl socat
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
       - name: Boot the evaluation guest and run native qualification
@@ -77,6 +77,16 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test "$(git -C windows-build95 rev-parse HEAD)" = d3321c731d1e1ae204a3b117bd0c3b41ac806b15
           bash .github/scripts/windows-vm.sh "$GITHUB_WORKSPACE/windows-build95" "$RUNNER_TEMP/windows-2019-evidence"
+      - name: Save VM boot diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-2019-boot-diagnostics-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/windows-2019-evidence/vm.log
+            ${{ runner.temp }}/windows-2019-evidence/boot-screen.ppm
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Record checksums for the exact-head evidence
         working-directory: ${{ runner.temp }}/windows-2019-evidence
         run: |
