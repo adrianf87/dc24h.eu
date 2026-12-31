@@ -742,6 +742,11 @@ void counters(const Programs& programs) {
     }
     fx.get(ready, false, 401);
     fx.decode(fx.request({.method = "POST", .target = ready}), 405);
+
+    // The status polls below can already have established a CPU observation window.
+    const auto initial_monitoring = fx.status().at("monitoring");
+    require(initial_monitoring.at("available") == true && initial_monitoring.at("cpu_window_ms") == "0" &&
+            initial_monitoring.at("cpu_delta_ms") == "0", "Initial CPU sample should start an observation window");
     {
         auto peer = fx.peer();
         peer.send("HSUP ADBASE ADTIGR");
@@ -825,7 +830,6 @@ void counters(const Programs& programs) {
     });
     const auto metric = [](const Json& monitor, const char* key) { return std::stoll(monitor.at(key).get<std::string>()); };
     require(sample.at("available") == true && metric(sample, "rss_bytes") > 0 &&
-            sample.at("cpu_window_ms") == "0" && sample.at("cpu_delta_ms") == "0" &&
             sample.at("login_samples") == "0" && metric(sample, "reactor_samples") > 0 &&
             metric(sample, "reactor_max_ms") >= metric(sample, "reactor_last_ms") &&
             (sample.at("tracked_ips") == "0" || sample.at("tracked_ips") == "1"));
