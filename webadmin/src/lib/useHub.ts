@@ -72,7 +72,7 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
   const [transferSamples, setTransferSamples] = useState<TransferObservation[]>([]);
   const active = useRef<AbortController | null>(null);
   const lastObservation = useRef<{
-    time: number; monotonic: number; sourceAge: number; sourceTime?: number;
+    time: number; monotonic: number; sourceAge: number; sourceTime?: number; sourceUptimeMs?: number;
   } | null>(null);
   const previousUptime = useRef(0n);
 
@@ -113,22 +113,29 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
       const time = Date.now();
       const monotonic = performance.now();
       const uptime = BigInt(value.server.uptime_seconds);
-      const restarted = uptime < previousUptime.current;
       const previous = lastObservation.current;
       const clockReversed = time < (previous?.time ?? time);
       const sourceTime = value.observation?.observed_unix_ms;
-      const repeated = previous && !restarted && sourceTime !== undefined && sourceTime === previous.sourceTime;
+      const sourceUptimeMs = value.observation?.uptime_ms;
+      const restarted = uptime < previousUptime.current || (sourceUptimeMs !== undefined &&
+        previous?.sourceUptimeMs !== undefined && sourceUptimeMs < previous.sourceUptimeMs);
+      const repeated = previous && !restarted && (sourceUptimeMs === undefined
+        ? sourceTime !== undefined && sourceTime === previous.sourceTime && previous.sourceUptimeMs === undefined
+        : sourceUptimeMs === previous.sourceUptimeMs);
       const sourceAge = Math.max(value.observation?.source_age_ms ?? 0,
         repeated ? snapshotAge(time, monotonic) : 0);
       previousUptime.current = uptime;
-      lastObservation.current = { time, monotonic, sourceAge, sourceTime };
+      lastObservation.current = { time, monotonic, sourceAge, sourceTime, sourceUptimeMs };
       setSnapshot(value);
       setLastRead("live");
       setChecked(time);
       setStale(sourceAge >= MAX_SAMPLE_AGE);
       const hasCounters = sourceTime !== undefined || value.server.core_running;
-      if (!hasCounters || repeated || sourceAge >= MAX_SAMPLE_AGE) return;
-      setSearchSamples(previous => observeSearch(previous, value, monotonic));
+      if (!hasCounters || repeated || sourceAge >= MAX_SAMPLE_AGE) {
+        if (!value.search || restarted) setSearchSamples([]);
+        return;
+      }
+      setSearchSamples(previous => observeSearch(restarted ? [] : previous, value, monotonic));
       setTransferSamples(previous => observeTransfers(previous, value, monotonic));
       setSamples(previous => [
         ...(restarted || clockReversed ? [] : previous),

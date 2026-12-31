@@ -59,7 +59,7 @@ Liczba odebranych jest sumą pięciu wyników końcowych przed nasyceniem dla po
 
 Dotychczasowe lokalne uwierzytelnione API dodaje obiekt `search` z `statistics` (19 pól powyżej i `tracked_searches`) oraz `configuration` (16 ustawień). Pełny przykładowy JSON znajduje się w [wersji US](../us/SEARCH_CONFIGURATION.md#api-and-threading). Uwierzytelnianie, proxy Apache i obsługa sekretu pozostają zgodne z [API](API.md).
 
-Reaktor publikuje liczniki/wskaźnik w polach atomowych odczytywanych przez wątek API. Pola można bezpiecznie próbkować oddzielnie, ale odpowiedź nie jest transakcją wszystkich liczników; klient nie może odrzucać próbki za chwilową różnicę sum. Konfiguracja po starcie jest niezmienna. Odpytywanie nie zeruje liczników, nie czyta Core z obcego wątku i nie kopiuje rejestru tokenów.
+Wątek API odczytuje liczniki i wskaźnik okien tokenów z jednej opublikowanej migawki reaktora. Konfiguracja odzwierciedla zweryfikowane ustawienia startowe. API v1 publikuje liczniki jako liczby w `search.statistics`. Opcjonalny obiekt `search.statistics_exact` przekazuje zapis dziesiętny liczników przekraczających `Number.MAX_SAFE_INTEGER`.
 
 Serializowane są wyłącznie dozwolone nazwy zbiorcze i ustawienia. Brak treści zapytań, nazw wyników, TTH/CID/SID, tokenów, uprawnień pojedynczych sesji, sekretów, historii i rekordów bazy. URES pomiędzy klientami omija hub i nie jest liczone; ADCS nie szyfruje oddzielnego UDP.
 
@@ -67,7 +67,7 @@ Serializowane są wyłącznie dozwolone nazwy zbiorcze i ustawienia. Brak treśc
 
 Strona Search/Wyszukiwanie zawiera wskaźnik okien, dziesięć metryk zapytań, dziewięć metryk wyników i szesnaście ustawień tylko do odczytu. Obsługuje EN/US i PL, desktop/telefon, dotychczasowe odświeżanie/utratę połączenia oraz eksport oczyszczonego JSON. Nie dodano formularza konfiguracji ani sekretu API w przeglądarce.
 
-Starsza odpowiedź bez `search` pozostaje poprawna: panel pokazuje komunikat niedostępności i kreski zamiast zer. Obecne, ale niepełne/niepoprawne rozszerzenie unieważnia migawkę i uruchamia dotychczasowy stan utraty połączenia. Nieznane pola są usuwane przed wyświetleniem/eksportem. Liczniki muszą być nieujemnymi bezpiecznymi liczbami całkowitymi JavaScript; przekroczenie `Number.MAX_SAFE_INTEGER` powoduje odrzucenie zamiast zaokrąglenia, choć serwer nadal liczy do nasycenia uint64. Limity mają te same zakresy i relację na użytkownika/do całości co przy starcie.
+W przypadku starszej odpowiedzi bez `search` panel pokazuje niedostępność danych wyszukiwania. Obecne rozszerzenie musi zawierać wszystkie wymagane liczniki i ustawienia. WebAdmin waliduje zapis dziesiętny dużych liczników i korzysta z dokładnych wartości przy wyświetlaniu, eksporcie oraz obliczaniu tempa. Bezpieczne liczby całkowite starszych hubów są odczytywane bezpośrednio. Dla ustawień obowiązują te same zakresy i limity na użytkownika co przy starcie.
 
 ## Weryfikacja i granice
 

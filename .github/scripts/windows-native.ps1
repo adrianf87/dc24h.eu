@@ -224,7 +224,25 @@ password_file = db.password
         throw 'Failed first installation did not clean up'
     }
 
-    & "$previous/install.ps1"
+    # Retry a staging-directory publication failure after the pinned installer
+    # has fully rolled back the attempt on the empty qualification guest.
+    for ($attempt = 1; ; ++$attempt) {
+        try {
+            & "$previous/install.ps1"
+            break
+        } catch {
+            $win32Error = $_.Exception.GetBaseException().HResult -band 0xffff
+            if ($attempt -ge 4 -or $win32Error -notin 5, 32, 33 -or
+                ([string]$_.InvocationInfo.Line).Trim() -cne '[IO.Directory]::Move($stage, $program)' -or
+                (Get-Service dc24h -ErrorAction SilentlyContinue) -or
+                (Test-Path -LiteralPath $state) -or (Test-Path -LiteralPath $program) -or
+                (Get-ChildItem -LiteralPath $env:ProgramFiles -Directory -Filter 'dc24h.stage-*' -Force)) {
+                throw
+            }
+            Write-Warning "Build 95 directory publication returned Win32 error $win32Error after cleanup. Retrying installation."
+            Start-Sleep -Seconds $attempt
+        }
+    }
     Stop-Service dc24h
     # Use a non-default token path and keep mutable state outside the payload.
     Move-Item -LiteralPath "$state/api.token" -Destination "$state/status.token"

@@ -1088,7 +1088,9 @@ private:
         view.observed_unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(observed.time_since_epoch()).count();
         view.observed_at = now;
         view.core_running = true;
-        view.uptime_seconds = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(now - started).count());
+        const auto uptime = std::chrono::duration_cast<std::chrono::milliseconds>(now - started).count();
+        view.observed_uptime_ms = static_cast<std::uint64_t>(uptime);
+        view.uptime_seconds = static_cast<std::uint64_t>(uptime / 1000);
         view.active_connections = counts.accepted - counts.closed;
         view.accepted_connections = counts.accepted;
         view.closed_connections = counts.closed;

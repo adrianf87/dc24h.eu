@@ -48,11 +48,29 @@ std::string chat_configuration_json(const chat::EffectiveSettings& settings) {
 }
 
 std::string search_json(const Snapshot& value) {
+    constexpr auto max_safe_integer = (std::uint64_t{1} << 53) - 1;
     std::string json{"{\"statistics\":{"};
-    for(std::size_t i=0;i<search::statistic_names.size();++i){
-        if(i){json+=',';}json+='\"';json+=search::statistic_names[i];json+="\":";json+=std::to_string(value.search.values[i]);
+    std::string exact;
+    for (std::size_t i = 0; i < search::statistic_names.size(); ++i) {
+        const auto key = search::statistic_names[i];
+        const auto count = std::to_string(value.search.values[i]);
+        if (i != 0) { json += ','; }
+        json += '\"';
+        json += key;
+        json += "\":";
+        json += count;
+        if (value.search.values[i] > max_safe_integer) {
+            if (!exact.empty()) { exact += ','; }
+            exact += '\"';
+            exact += key;
+            exact += "\":\"";
+            exact += count;
+            exact += '\"';
+        }
     }
-    json+=",\"tracked_searches\":"+std::to_string(value.search.tracked_searches)+"},\"configuration\":{";
+    json += ",\"tracked_searches\":" + std::to_string(value.search.tracked_searches) + "},";
+    if (!exact.empty()) { json += "\"statistics_exact\":{" + exact + "},"; }
+    json += "\"configuration\":{";
     const auto& s=value.search_settings;
     const auto boolean=[&](std::string_view key,bool enabled){json+='\"';json+=key;json+=enabled?"\":true,":"\":false,";};
     const auto number=[&](std::string_view key,std::uint64_t count){json+='\"';json+=key;json+="\":";json+=std::to_string(count);json+=',';};
@@ -144,6 +162,9 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
             const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
             // Keep the existing observation object readable by older adapters.
             json += ",\"observation_age_ms\":" + std::to_string(std::max(age, decltype(age){0}));
+        }
+        if (value.observed_uptime_ms) {
+            json += ",\"observation_uptime_ms\":" + std::to_string(*value.observed_uptime_ms);
         }
     }
     if (value.chat_settings) {

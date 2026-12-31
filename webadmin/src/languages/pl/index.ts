@@ -349,9 +349,10 @@ export const pl = {
   transferChartLabel: "Obserwowane żądania CTM i RCM na sekundę; wartości w tabeli ostatnich przedziałów",
 
   searchMonitorTitle: "Ostatnia aktywność",
-  searchMonitorNote: "Tempo jest szacowane między przyjętymi odczytami API z użyciem monotonicznego zegara przeglądarki. Tylko SCH/RES huba; bez UDP między klientami.",
+  searchMonitorNote: "Tempo wynika z odstępu między próbkami huba. Dla starszych hubów odstęp mierzy przeglądarka. Liczniki obejmują SCH i RES obsłużone przez hub.",
   searchSamplingLive: "Automatyczne odpytywanie włączone",
   searchSamplingPaused: "Automatyczne odpytywanie wstrzymane — ostatni zaobserwowany przedział",
+  searchSamplingStale: "Dane historyczne",
   searchQueriesPerSecond: "Zapytania / s",
   searchResultsPerSecond: "Wyniki / s",
   searchRefusalsPerSecond: "Odrzucone próby / s",

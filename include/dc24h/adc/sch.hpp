@@ -29,6 +29,7 @@ public:
     [[nodiscard]] std::variant<search::Query, search::QueryError, SchError> to_core_query() const;
     [[nodiscard]] std::variant<search::Filter, search::QueryError, SchError> to_filter() const;
 private:
+    friend class SearchRouter;
     friend std::variant<SchRequest, SchError> validate_sch(const Message& message);
     friend std::variant<SchRequest, ParseError, SchError> parse_sch(std::string_view body);
     SchRequest(Message message, search::QueryData criteria, search::Selection selection)

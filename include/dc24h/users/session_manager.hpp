@@ -112,8 +112,10 @@ public:
     // Current identified/ready membership only, ordered by local lifetime ID.
     // No profile copies; the caller stays on the owner thread while resolving.
     [[nodiscard]] std::vector<SessionId> public_users(std::uint64_t after = 0, std::size_t limit = 64) const;
-    // Owning snapshot of all ready session IDs in lifetime order, bounded by capacity().
-    [[nodiscard]] std::vector<SessionId> ready_users() const;
+    // Owning snapshot of ready session IDs in lifetime order, bounded by capacity().
+    // An optional selector reads each ready model without mutating the registry.
+    [[nodiscard]] std::vector<SessionId> ready_users(
+        const std::function<bool(const Session&)>& select = {}) const;
     // Ready sessions only, in lifetime-id order. Fixed buffers, no allocation.
     // A SID that is not 4 bytes, or a nickname outside 1..64 bytes without
     // controls, is omitted and marks the directory truncated. No CID, address,

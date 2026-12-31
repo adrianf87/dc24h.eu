@@ -718,7 +718,8 @@ export default function App({ mode }: { mode: WebAdminMode }) {
             </section>
           )}
           {page === "search" && <>
-            <SearchMonitoring samples={hub.searchSamples} autoRefresh={autoRefresh} clear={hub.clearSearchSamples} t={t} locale={locale} />
+            <SearchMonitoring samples={hub.searchSamples} autoRefresh={autoRefresh} stale={hub.connection === "stale"}
+              clear={hub.clearSearchSamples} t={t} locale={locale} />
             <SearchStatistics snapshot={snapshot} t={t} number={number} />
           </>}
           {page === "chat" && (

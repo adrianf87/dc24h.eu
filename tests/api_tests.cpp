@@ -297,6 +297,12 @@ void lifecycle() {
         if (stage != 0) {
             state.observed_unix_ms = sample_time;
             state.observed_at = std::chrono::steady_clock::now() - std::chrono::seconds(2);
+            state.observed_uptime_ms = 1250;
+        }
+        if (stage == 2) {
+            state.search.values[6] = std::numeric_limits<std::uint64_t>::max();
+            state.search.values[7] = 9'007'199'254'740'991;
+            state.search.values[8] = 9'007'199'254'740'992;
         }
         return state;
     };
@@ -321,6 +327,8 @@ void lifecycle() {
         require(starting.starts_with("HTTP/1.1 200 "));
         require(starting.find("\"observation\":") == std::string::npos);
         require(starting.find("\"observation_age_ms\":") == std::string::npos);
+        require(starting.find("\"observation_uptime_ms\":") == std::string::npos);
+        require(starting.find("\"statistics_exact\":") == std::string::npos);
         readiness = 1;
         require(request("/api/v1/ready").starts_with("HTTP/1.1 200 "));
         readiness = 2;
@@ -328,6 +336,10 @@ void lifecycle() {
         require(request("/api/v1/health").starts_with("HTTP/1.1 200 "));
         const auto cooldown = request("/api/v1/status");
         require(cooldown.find("\"observed_unix_ms\":" + std::to_string(sample_time)) != std::string::npos);
+        require(cooldown.find("\"observation_uptime_ms\":1250") != std::string::npos);
+        require(cooldown.find("\"query_queued\":18446744073709551615") != std::string::npos);
+        require(cooldown.find("\"statistics_exact\":{\"query_queued\":\"18446744073709551615\","
+                              "\"query_refused\":\"9007199254740992\"}") != std::string::npos);
         const auto age = cooldown.find("\"observation_age_ms\":");
         require(age != std::string::npos);
         require(std::stoull(cooldown.substr(age + std::string_view("\"observation_age_ms\":").size())) >= 2000);

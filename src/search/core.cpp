@@ -24,6 +24,13 @@ std::optional<ReplyPaths> Core::reply_paths(users::SessionId owner) const noexce
 }
 Preparation Core::prepare(users::SessionId sender, std::string_view source, const QueryData& data, const Selection& selection, const Audience& audience) const {
     if (const auto error = validate_sender(sender, source)) { return *error; }
+    const auto criteria = check_criteria(sender, data, selection, audience);
+    if (const auto* error = std::get_if<Error>(&criteria)) { return *error; }
+    if (const auto* error = std::get_if<QueryError>(&criteria)) { return *error; }
+    return make_plan(sender, source, std::get<CheckedCriteria>(criteria), audience);
+}
+std::variant<Core::CheckedCriteria, Error, QueryError> Core::check_criteria(
+    users::SessionId sender, const QueryData& data, const Selection& selection, const Audience& audience) const {
     auto compiled = FeatureFilter::create(selection);
     if (std::holds_alternative<FeatureError>(compiled)) { return Error::invalid_selection; }
     const auto& features = std::get<FeatureFilter>(compiled);
@@ -33,30 +40,29 @@ Preparation Core::prepare(users::SessionId sender, std::string_view source, cons
     if (const auto* error = std::get_if<QueryError>(&query)) { return *error; }
     const auto paths = reply_paths(sender);
     if (!paths) { return Error::sender_not_ready; }
-    std::vector<users::SessionId> recipients;
     if (audience.target) {
         const auto* target = sessions_.find(*audience.target);
         if (!target || !eligible(*target, features)) { return Error::recipient_unavailable; }
+    }
+    return CheckedCriteria{std::get<Query>(query), features, *paths};
+}
+Plan Core::make_plan(users::SessionId sender, std::string_view source,
+                     const CheckedCriteria& criteria, const Audience& audience) const {
+    const auto& features = criteria.features;
+    std::vector<users::SessionId> recipients;
+    if (audience.target) {
         recipients.push_back(*audience.target);
         if (audience.scope == Scope::echo && sender != *audience.target && eligible(*sessions_.find(sender), features)) {
             recipients.push_back(sender);
         }
-    } else if (selection.required_features.empty() && selection.excluded_features.empty()) {
+    } else if (features.selection().required_features.empty() && features.selection().excluded_features.empty()) {
         recipients = sessions_.ready_users();
     } else {
-        std::uint64_t after = 0;
-        for (;;) {
-            const auto page = sessions_.public_users(after, users::SessionManager::max_page_size);
-            for (const auto id : page) {
-                const auto* model = sessions_.find(id);
-                if (model && eligible(*model, features)) { recipients.push_back(id); }
-            }
-            if (page.size() < users::SessionManager::max_page_size) { break; }
-            after = page.back().value();
-        }
+        const auto select = [&](const users::Session& model) { return eligible(model, features); };
+        recipients = sessions_.ready_users(std::cref(select));
     }
-    return Plan({domain_, sender, std::string(source), std::get<Query>(query), features,
-                 std::move(recipients), *paths, audience.target});
+    return Plan({domain_, sender, std::string(source), criteria.query, features,
+                 std::move(recipients), criteria.paths, audience.target});
 }
 template<class IsActive>
 DispatchReport Core::dispatch_recipients(const Plan plan, const Sink& sink, IsActive is_active) const {
@@ -70,7 +76,7 @@ DispatchReport Core::dispatch_recipients(const Plan plan, const Sink& sink, IsAc
         }
     }
     for (std::size_t i = 0; i < data.recipients.size(); ++i) {
-        if (validate_sender(data.sender, data.source) || !is_active(plan)) {
+        if (validate_sender(data.sender, data.source) || !is_active()) {
             report.canceled = data.recipients.size() - i;
             break;
         }
@@ -86,17 +92,23 @@ std::variant<DispatchReport, Error> Core::dispatch(const Plan& plan, const Sink&
     if (!owns(plan)) { return Error::foreign_plan; }
     if (const auto error = validate_sender(plan.sender(), plan.source())) { return *error; }
     if (!sink) { return Error::missing_sink; }
-    return dispatch_recipients(plan, sink, [](const Plan&) { return true; });
+    return dispatch_recipients(plan, sink, [] { return true; });
 }
 StartResult Core::start(users::SessionId sender, std::string_view source, const QueryData& data,
                         users::TimePoint now, const Selection& selection, const Audience& audience) {
     if (const auto error = validate_sender(sender,source)) { return *error; }
     if (!data.token) { return TokenError::missing_token; }
-    auto prepared = prepare(sender,source,data,selection,audience);
-    if (const auto* error = std::get_if<Error>(&prepared)) { return *error; }
-    if (const auto* error = std::get_if<QueryError>(&prepared)) { return *error; }
-    const auto& plan = std::get<Plan>(prepared);
-    auto handle = tokens_.activate(sender, *plan.query().data().token, now);
+    const auto checked = check_criteria(sender, data, selection, audience);
+    if (const auto* error = std::get_if<Error>(&checked)) { return *error; }
+    if (const auto* error = std::get_if<QueryError>(&checked)) { return *error; }
+    const auto& criteria = std::get<CheckedCriteria>(checked);
+    const auto& token = *criteria.query.data().token;
+    const auto admission = tokens_.admit(sender, token, now);
+    if (const auto* error = std::get_if<TokenError>(&admission)) { return *error; }
+    // Build the snapshot after admission checks and publish only once it owns
+    // all recipients. A failed allocation leaves the token generation unused.
+    const auto plan = make_plan(sender, source, criteria, audience);
+    auto handle = tokens_.insert(std::get<ActiveSearch>(admission), token);
     if (const auto* error = std::get_if<TokenError>(&handle)) { return *error; }
     return ActivePlan(plan, std::get<TokenHandle>(std::move(handle)));
 }
@@ -104,13 +116,10 @@ std::variant<DispatchReport, Error, TokenError> Core::dispatch(const ActivePlan&
     const auto& plan = search.plan();
     if (!owns(plan)) { return Error::foreign_plan; }
     if (const auto error = validate_sender(plan.sender(), plan.source())) { return *error; }
-    if (!tokens_.active(search.handle(), now)) { return TokenError::inactive_search; }
+    const auto handle = search.handle();
+    if (!tokens_.active(handle, now)) { return TokenError::inactive_search; }
     if (!sink) { return Error::missing_sink; }
-    const auto generation = search.handle().search().id;
-    return dispatch_recipients(plan, sink, [this, now, generation](const Plan& snapshot) {
-        const auto active = tokens_.find(snapshot.sender(), *snapshot.query().data().token, now);
-        return active && active->id == generation;
-    });
+    return dispatch_recipients(plan, sink, [this, &handle] { return tokens_.registered(handle); });
 }
 bool Core::complete(const ActivePlan& search) noexcept {
     return owns(search.plan()) && tokens_.cancel(search.handle());

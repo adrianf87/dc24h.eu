@@ -348,9 +348,10 @@ export const us = {
   transferChartLabel: "Observed CTM and RCM requests per second; values available in recent intervals table",
 
   searchMonitorTitle: "Recent activity",
-  searchMonitorNote: "Rates are estimates between accepted API polls, using a monotonic browser clock. Hub SCH/RES only; direct client UDP is excluded.",
+  searchMonitorNote: "Rates use the hub's sampling clock when available and the browser clock for older hubs. Totals cover SCH and RES handled by this hub.",
   searchSamplingLive: "Automatic polling enabled",
   searchSamplingPaused: "Automatic polling paused — last observed interval",
+  searchSamplingStale: "Historical observations",
   searchQueriesPerSecond: "Queries / s",
   searchResultsPerSecond: "Results / s",
   searchRefusalsPerSecond: "Refused attempts / s",

@@ -298,11 +298,11 @@ std::vector<SessionId> SessionManager::public_users(std::uint64_t after, std::si
     }
     return result;
 }
-std::vector<SessionId> SessionManager::ready_users() const {
+std::vector<SessionId> SessionManager::ready_users(const std::function<bool(const Session&)>& select) const {
     std::vector<SessionId> result;
-    result.reserve(ready_members_.size());
-    for (const auto& entry : ready_members_) {
-        result.push_back(*SessionId::from_value(entry.first));
+    if (!select) { result.reserve(ready_members_.size()); }
+    for (const auto& [id, model] : ready_members_) {
+        if (!select || select(*model)) { result.push_back(*SessionId::from_value(id)); }
     }
     return result;
 }

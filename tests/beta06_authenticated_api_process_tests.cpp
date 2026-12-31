@@ -85,7 +85,14 @@ fs::path gateway_directory(const fs::path& root, const fs::path& temporary, cons
         std::pair{"status.ts", "7bd1abc9c38d8f9f62f990fa0aec12c6f992bfab"},
         std::pair{"access.ts", "4d4e16ddd76a34a68934f468e648fc572eeaf193"},
         std::pair{"management.ts", "04e21be677a9cf724ab4428e0aaf7ce6e88fc47d"},
-        std::pair{"roles.ts", "d2f9633c5274bd35441cb84319f12c6e2e9d51fc"}};
+        std::pair{"roles.ts", "d2f9633c5274bd35441cb84319f12c6e2e9d51fc"},
+        std::pair{"dashboard.ts", "6cc33927779499f818ad7f81f60f93953cd26785"},
+        std::pair{"mute.ts", "67a489e0a35188debda297e83d439aa90978b7b6"},
+        std::pair{"kick.ts", "5842501a332eb60952a44472285504fcaed32840"},
+        std::pair{"transfer-status.ts", "5149028f891530ecb74e1bbdf57bf7487703eba4"},
+        std::pair{"search-status.ts", "7004ab066435eb01e58f8b541a46b21792141221"},
+        std::pair{"configuration.ts", "c5004a4c88fcb5460890bd1bcff6a71d1b5d905c"},
+        std::pair{"moderation.ts", "d93b76ab72cd4329a49d3e8b485c8f1dcd18ac3b"}};
     const auto fixture = temporary / "historical-identity-gateway";
     private_directory(fixture);
     for (const auto& entry : fs::directory_iterator(live)) {
@@ -95,20 +102,27 @@ fs::path gateway_directory(const fs::path& root, const fs::path& temporary, cons
             fs::copy(entry.path(), fixture / name, fs::copy_options::recursive | fs::copy_options::copy_symlinks);
         }
     }
+    const auto parsers = fixture / "src/lib/beta05";
+    private_directory(parsers);
     for (const auto& [name, blob] : historical_parsers) {
-        const auto relative = fs::path("src/lib") / name;
-        const auto old = historical / "webadmin" / relative;
+        const auto old = historical / "webadmin/src/lib" / name;
         require(fs::is_regular_file(fs::symlink_status(old)) &&
                 trim(checked({"git", "-C", historical.string(), "hash-object", old.string()}, 10s)) == blob,
                 "Historical gateway parser differs from immutable source");
-        auto source = read_file(old);
-        if (std::string_view(name) == "status.ts") {
-            // Supply the error type imported by the current adapter. The
-            // pinned status parser itself continues to require the v11 shape.
-            source += "\nexport class UnsupportedStatusContract extends Error {}\n";
-        }
-        write_private_file(fixture / relative, source);
+        write_private_file(parsers / name, read_file(old));
     }
+    // The rollback gateway exercises the historical wire parsers while
+    // shared transports load their current status contract and limits.
+    const auto gateway = fixture / "server/remote-gateway.ts";
+    auto source = read_file(gateway);
+    for (const auto* name : {"status.ts", "access.ts", "management.ts"}) {
+        const auto current = std::string("\"../src/lib/") + name + '"';
+        const auto position = source.find(current);
+        require(position != source.npos && source.find(current, position + current.size()) == source.npos,
+                "Expected one wire parser import in the test gateway");
+        source.replace(position, current.size(), std::string("\"../src/lib/beta05/") + name + '"');
+    }
+    write_private_file(gateway, source);
     fs::create_directory_symlink(fs::canonical(live / "node_modules"), fixture / "node_modules");
     return fixture;
 }

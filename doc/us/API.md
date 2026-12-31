@@ -332,6 +332,8 @@ Missing/incorrect authentication gives 401 and `WWW-Authenticate: Bearer realm="
 
 On Linux and Windows, `observation.observed_unix_ms` records when the hub reactor last sampled its counters. The `observation` field appears after the first reactor sample. Local and Remote WebAdmin prefer the hub's `observation_age_ms`, measured with its monotonic clock. For earlier v1 hubs, the adapters subtract the sample timestamp from the host's current wall time and treat a sample up to 100 ms ahead as having an age of 0 ms. Local WebAdmin marks samples at least 15 seconds old as historical. Remote WebAdmin accepts samples up to 10 seconds old.
 
+`observation_uptime_ms` gives the elapsed monotonic time from hub startup to the reactor sample. The local adapter exposes this optional value as `observation.uptime_ms`. Search Monitoring uses it to measure the interval between samples.
+
 ## HTTP subset and resource limits
 
 The parser incrementally validates HTTP/1.1 framing, origin-form paths and CRLF endings. It requires exactly one Host with a registered name, IPv4 address or bracketed IP literal, optionally followed by a numeric port through 65535. It rejects duplicate headers, folded lines, controls, non-ASCII bytes, Transfer-Encoding, Expect, Upgrade and received trailing bytes. The limits are 8192 request bytes, 32 headers and 1024 request-line bytes. The maintenance service and selected hub POST routes accept bounded URL-encoded forms with an exact Content-Length. Other requests may omit the length or use `0`. Each connection serves one request at most.

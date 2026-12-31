@@ -82,12 +82,20 @@ void search_statistics(const char* binary, const char* openssl, bool encrypted) 
     }, 3s, "Unexpected search counters after processing search traffic");
     require(snapshot.at("search").at("configuration") == configuration, "Search settings changed");
     require(snapshot.at("chat") == chat_before, "Search traffic changed chat counters");
+    const auto sample_uptime = snapshot.at("observation_uptime_ms").get<std::uint64_t>();
+    require(sample_uptime / 1000 <= snapshot.at("server").at("uptime_seconds").get<std::uint64_t>(),
+            "Search snapshot was sampled after its status response");
     expect_private_values_absent(snapshot.dump(),
         {"StatsPrivate", "StatsSource", "StatsTarget", hub.secret, hub.config_path().string()});
 
     expected["tracked_searches"] = 0;
-    wait_for([&] { return hub.status().at("search").at("statistics") == expected; },
+    wait_for([&] {
+        snapshot = hub.status();
+        return snapshot.at("search").at("statistics") == expected;
+    },
              5s, "Idle hub did not expire the tracked search");
+    require(snapshot.at("observation_uptime_ms").get<std::uint64_t>() > sample_uptime,
+            "Token expiry did not advance the reactor observation time");
     source->send(query);
     expect_line(*target, query);
     expected.update(Json{{"queries_received", 4}, {"queries_routed", 2}, {"query_queued", 2}, {"tracked_searches", 1}});
