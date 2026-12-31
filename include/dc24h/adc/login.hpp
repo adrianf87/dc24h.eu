@@ -51,8 +51,8 @@ struct LoginLimits {
     std::optional<chat::FloodLimits> anti_flood{};
     chat::Policy chat{};
     std::optional<std::string> welcome_text{std::string(chat::default_welcome_message)};
-    std::optional<std::string> motd_text;
-    hub::Profile hub_profile;
+    std::optional<std::string> motd_text{};
+    hub::Profile hub_profile{};
     search::SecuritySettings search{};
     transfers::SecuritySettings transfers{};
     std::shared_ptr<const AuthenticationSource> authentication{};
@@ -87,9 +87,10 @@ public:
     void poll_command_bot();
     void update_hublist(std::shared_ptr<const hublist::Settings> settings) noexcept;
     void update_chat(chat::Policy policy, std::optional<std::string> welcome, const std::optional<std::string>& motd);
-    [[nodiscard]] hublist::Statistics hublist_statistics(users::TimePoint now = users::Clock::now()) noexcept;
-    void receive(Id id, const Message& message, chat::FloodClock::time_point chat_now = chat::FloodClock::now(),
-                 std::size_t frame_bytes = 0);
+    [[nodiscard]] hublist::Statistics hublist_statistics(users::TimePoint now = users::Clock::now()) const noexcept;
+    // Returns the aggregate chat outcome for this frame, including at saturation.
+    std::optional<chat::Event> receive(Id id, const Message& message,
+        chat::FloodClock::time_point chat_now = chat::FloodClock::now(), std::size_t frame_bytes = 0);
     // Trusted owner-thread capability update for a ready lifetime ID only.
     // Client INF/SUP never grants permissions. Revoking queries cancels that
     // owner's token windows; rate credits are preserved across permission changes.
@@ -168,6 +169,7 @@ public:
     // reservations and revoke authenticated access until a complete read succeeds.
     void replace_authentication(std::shared_ptr<const AuthenticationSource> policy);
     [[nodiscard]] chat::Statistics chat_statistics() const noexcept { return chat_statistics_; }
+    [[nodiscard]] chat::EffectiveSettings chat_settings() const noexcept;
     [[nodiscard]] transfers::Statistics transfer_statistics() const noexcept { return transfer_statistics_; }
     [[nodiscard]] bool closing(Id id) const;
     [[nodiscard]] bool must_close(Id id) const;
@@ -314,8 +316,6 @@ private:
     SharedHubMessageFrame motd_message_;
     SharedHubMessageFrame topic_message_;
     const users::TimePoint started_at_{users::Clock::now()};
-    users::TimePoint next_hublist_sample_{};
-    hublist::Statistics hublist_sample_{};
     UserList user_list_;
     UserLogin user_login_;
     InfUpdates inf_updates_;

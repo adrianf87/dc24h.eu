@@ -3,14 +3,19 @@
 
 namespace dc24h::adc {
 using namespace login_detail;
-using admin::HubCommand;
-using logging::JsonCategory;
+
+chat::EffectiveSettings LoginHub::chat_settings() const noexcept {
+    return {limits_.chat, limits_.anti_flood, limits_.welcome_text.has_value(), bool(motd_message_)};
+}
 
 void LoginHub::update_chat(chat::Policy policy, std::optional<std::string> welcome, const std::optional<std::string>& motd) {
     auto next_welcome = default_welcome(welcome) ? SharedHubMessageFrame{} : welcome_packet(welcome);
     auto next_motd = welcome_packet(motd);
-    message_router_.update_policy(policy);
-    kick_increment(chat_policy_sequence_);
+    if (policy != limits_.chat) {
+        message_router_.update_policy(policy);
+        limits_.chat = policy;
+        kick_increment(chat_policy_sequence_);
+    }
     limits_.welcome_text = std::move(welcome);
     welcome_message_ = std::move(next_welcome);
     motd_message_ = std::move(next_motd);
@@ -20,27 +25,29 @@ void LoginHub::route_chat(Id id, const Message& message, chat::Attempt& attempt)
     auto& sender=*peers_.at(id);
     try {
         const std::string command=std::string(1,static_cast<char>(message.type))+"MSG";
+        const auto refuse = [&](std::string_view code, std::string_view reason) {
+            (void)enqueue(sender, localized_status(*StatusCode::parse(code), reason, command));
+        };
         const auto feature = message.type == MessageType::broadcast ? bans::Feature::public_chat : bans::Feature::private_chat;
         if (feature_restricted(sender, feature)) {
-            (void)enqueue(sender, localized_status(*StatusCode::parse("125"), "Chat is temporarily restricted for this account", command));
+            refuse("125", "Chat is temporarily restricted for this account");
             return;
         }
         const auto unavailable=[&] {
-            (void)enqueue(sender,localized_status(*StatusCode::parse("140"),"Private message recipient unavailable",command));
+            refuse("140", "Private message recipient unavailable");
         };
         auto prepared=message_router_.prepare(sender.lifecycle.id(),message);
         if (const auto* error=std::get_if<RoutingError>(&prepared)) {
             switch (*error) {
             case RoutingError::muted:
                 kick_increment(mute_statistics_.values[message.type==MessageType::broadcast?6:7]);
-                (void)enqueue(sender,localized_status(*StatusCode::parse("125"),message.type==MessageType::broadcast?"Public chat is muted":"Private chat is muted",command));break;
+                refuse("125", message.type == MessageType::broadcast ? "Public chat is muted" : "Private chat is muted");
+                break;
             case RoutingError::recipient_unavailable: unavailable();break;
-            case RoutingError::text_limit:
-                (void)enqueue(sender,localized_status(*StatusCode::parse("100"),"Chat text limit exceeded",command));break;
-            case RoutingError::disabled:
-                (void)enqueue(sender,localized_status(*StatusCode::parse("125"),"Chat operation is disabled",command));break;
+            case RoutingError::text_limit: refuse("100", "Chat text limit exceeded"); break;
+            case RoutingError::disabled: refuse("125", "Chat operation is disabled"); break;
             case RoutingError::unsupported_type: case RoutingError::private_broadcast: case RoutingError::unsupported_group:
-                (void)enqueue(sender,localized_status(*StatusCode::parse("125"),"Command not implemented",command));break;
+                refuse("125", "Command not implemented"); break;
             case RoutingError::invalid_state: reject(sender,"244",command);break;
             case RoutingError::wrong_source: case RoutingError::invalid_message: reject(sender,"240",command);break;
             }
@@ -58,9 +65,13 @@ void LoginHub::route_chat(Id id, const Message& message, chat::Attempt& attempt)
         });
         if (const auto* error=std::get_if<chat::Error>(&result)) {
             if (*error==chat::Error::recipient_unavailable) { unavailable(); }
-            else if(*error==chat::Error::muted){
+            else if (*error == chat::Error::text_limit) {
+                refuse("100", "Chat text limit exceeded");
+            } else if (*error == chat::Error::disabled) {
+                refuse("125", "Chat operation is disabled");
+            } else if(*error==chat::Error::muted){
                 kick_increment(mute_statistics_.values[message.type==MessageType::broadcast?6:7]);
-                (void)enqueue(sender,localized_status(*StatusCode::parse("125"),"Chat is muted",command));
+                refuse("125", "Chat is muted");
             }else {
                 attempt.outcome(chat::Event::internal_error);
                 check_model(sessions_.force_close(sender.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));

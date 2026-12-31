@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Return a fixed unavailable response when the private password authority is unreachable or sends an invalid reply. Exercise bounded concurrent logins, anonymous refusals and recovery after 64 failed reads.
+- Require a single JSON content type on the native Stage IV private bridge and clear the bounded upstream response buffer when it is released.
+- Refuse query delimiters and inherited proxy mappings on the private Apache vhost. Align the Windows localhost gateway with the TLS 1.2 ECDHE and AEAD policy, and verify response content types during the HTTPS pilot.
+- Validate the written audit record format on startup and during archive and recovery. Keep parsing errors free of record contents, and add bilingual Build 96 approval and rollback checklists.
+- Verify Rolldown before building WebAdmin in Windows CI. Allow bounded cleanup of a verified staging directory after a Build 95 publication failure in the disposable Windows qualification.
+- Publish active chat modes, decoded text and Anti-Flood limits, and greeting switches in the authenticated status API and both WebAdmin Chat views.
+- Check the current chat policy before dispatching a prepared message. Preserve flood observations across reloads that change only greetings or other hub settings.
+- Keep Anti-Flood notices optional when queue space or memory is tight. Pass each fixed chat outcome directly to the rate-limited log even after its aggregate counter saturates.
+
 ## dc24h.eu RC.2 Build 96
 
 - Preserve the UTF-8 BOM, existing translations and line endings when the Linux installer adds missing language entries during an upgrade.

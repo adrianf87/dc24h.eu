@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseWindowsStatus, parseWindowsUsers, MAX_WINDOWS_STATUS_BYTES, MAX_WINDOWS_USERS_BYTES } from "../server/windows-status.ts";
 import { UnsupportedStatusContract } from "../src/lib/status.ts";
-import { snapshot } from "./fixtures.ts";
+import { dashboardSnapshot, snapshot } from "./fixtures.ts";
 
 test("Windows bridge accepts exact body limit with LF or CRLF and rejects truncated or oversized output", () => {
   const body = JSON.stringify(snapshot).padEnd(MAX_WINDOWS_STATUS_BYTES - 2, " ");
@@ -11,6 +11,16 @@ test("Windows bridge accepts exact body limit with LF or CRLF and rejects trunca
     assert.throws(() => parseWindowsStatus(Buffer.from(body + " " + ending)));
   }
   assert.throws(() => parseWindowsStatus(Buffer.from(JSON.stringify(snapshot))));
+});
+
+test("Windows bridge accepts a large status with an exact cumulative byte counter", () => {
+  const receivedBytes = "9007199254740993";
+  const status = { ...dashboardSnapshot,
+    network: { ...dashboardSnapshot.network, received_bytes: Number(receivedBytes) },
+    dashboard: { ...dashboardSnapshot.dashboard, bytes_received: receivedBytes },
+  };
+  const body = JSON.stringify(status).padEnd(17 * 1024, " ") + "\r\n";
+  assert.equal(parseWindowsStatus(Buffer.from(body)).network.received_bytes, receivedBytes);
 });
 
 test("Windows status rejects malformed UTF-8 rather than substituting replacement characters", () => {
@@ -38,8 +48,9 @@ test("Windows users applies its own wire limit and returns only the read-only di
     users: [{ ...user, ip: "192.0.2.5", account_id: 47 }] }));
   const body = Buffer.concat([json, Buffer.alloc(MAX_WINDOWS_USERS_BYTES - 2 - json.length, " ")]);
   assert.deepEqual(parseWindowsUsers(Buffer.concat([body, Buffer.from("\r\n")])), expected);
-  assert.ok(body.length > MAX_WINDOWS_STATUS_BYTES);
-  assert.throws(() => parseWindowsUsers(Buffer.concat([body, Buffer.from(" \r\n")])));
+  const oversizedUsers = Buffer.concat([body, Buffer.from(" \r\n")]);
+  assert.ok(oversizedUsers.length <= MAX_WINDOWS_STATUS_BYTES);
+  assert.throws(() => parseWindowsUsers(oversizedUsers));
   assert.throws(() => parseWindowsUsers(body));
   assert.throws(() => parseWindowsUsers(Buffer.from(JSON.stringify({ ...expected, users: [user, user] }) + "\n")));
 });

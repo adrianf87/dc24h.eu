@@ -156,8 +156,13 @@ export async function exercise(executable: string, directory: string) {
     throw new Error("Hub user directory did not converge");
   }
   try {
-    const [health] = await Promise.all([fetch(url + "health"), status(0)]);
+    const [health, initial] = await Promise.all([fetch(url + "health"), status(0)]);
     assert.equal(health.status, 200);
+    assert.deepEqual(initial.chat_configuration, {
+      max_text_bytes: 16384, public_enabled: true, private_enabled: true, actions_enabled: true,
+      welcome_enabled: true, motd_enabled: false,
+      anti_flood: { max_messages_per_second: 5, message_burst: 10, max_bytes_per_second: 32768, byte_burst: 131072 },
+    });
     const readiness = execFileSync(executable, ["--ready", tokenFile], { encoding: "utf8", timeout: 5000 });
     assert.deepEqual(JSON.parse(readiness), { status: "ready" });
     assert.deepEqual(await users(0), { schema: 1, truncated: false, users: [] });
@@ -186,15 +191,29 @@ export async function exercise(executable: string, directory: string) {
           await second.until(`BMSG ${first.sid} test${round}`);
           second.socket.write(`BMSG ${second.sid} reply${round}\n`);
           await first.until(`BMSG ${second.sid} reply${round}`);
+          const direct = `DMSG ${first.sid} ${second.sid} direct${round} PM${first.sid}`;
+          first.socket.write(direct + "\n");
+          assert.equal(await second.until(`DMSG ${first.sid}`), direct);
+          const echo = `EMSG ${first.sid} ${second.sid} action${round} PM${first.sid} ME1`;
+          first.socket.write(echo + "\n");
+          const echoes = await Promise.all([first.until(`EMSG ${first.sid}`), second.until(`EMSG ${first.sid}`)]);
+          assert.deepEqual(echoes, [echo, echo]);
           const query = `DSCH ${first.sid} ${second.sid} ANWinSearch TOWinSearch${round}`;
           first.socket.write(query + "\n");
           assert.equal(await second.until(`DSCH ${first.sid}`), query);
+          const result = `DRES ${second.sid} ${first.sid} FN/windows-file SI0 TR${"A".repeat(39)} TOWinSearch${round}`;
+          second.socket.write(result + "\n");
+          assert.equal(await first.until(`DRES ${second.sid}`), result);
           const offer = `DCTM ${first.sid} ${second.sid} ADC/1.0 1515 WinTransfer${round}`;
           first.socket.write(offer + "\n");
           assert.equal(await second.until(`DCTM ${first.sid}`), offer);
           const routed = count / 2 + 1;
           const snapshot = await status(2, routed);
           assert.equal(snapshot.dashboard?.search_queries, String(routed));
+          assert.equal(snapshot.search?.statistics.result_queued, routed);
+          const sampleUptimeMs = snapshot.observation?.uptime_ms;
+          assert.ok(sampleUptimeMs !== undefined);
+          assert.ok(BigInt(sampleUptimeMs) / 1000n <= BigInt(snapshot.server.uptime_seconds));
           assert.equal(snapshot.dashboard?.transfers_ctm, String(routed));
           const directory = await users(2);
           const expected = new Map([["WinUser0", first.sid], ["WinUser1", second.sid]]);
@@ -220,7 +239,11 @@ export async function exercise(executable: string, directory: string) {
         await users(0);
       }
     }
-    assert.equal((await status(0)).chat.public_dispatches, 8);
+    const chat = (await status(0)).chat;
+    assert.deepEqual(chat, {
+      received: 16, public_dispatches: 8, private_dispatches: 8, rejected: 0, flood_limited: 0, errors: 0,
+      queued: 28, unavailable: 0, refused: 0,
+    });
     await reloadTls(executable, directory, listener, config.adcs_port);
     await rotateApiToken(executable, directory);
     console.log("ADC + ADCS login, chat, search, transfer, TLS reload, status and users passed");
@@ -272,6 +295,9 @@ tls_handshake_timeout = 1
 partial_frame_timeout = 1
 [logging]
 connection_json_file = transport-logs/connections.jsonl
+[api]
+enabled = on
+token_file = api.token
 `);
   const hub = spawn(executable, ["--config", ini, "--stop-on-stdin"], { stdio: ["pipe", "pipe", "inherit"] });
   const exit = once(hub, "exit");
@@ -285,6 +311,9 @@ connection_json_file = transport-logs/connections.jsonl
     clients.push(stalled);
     await expectSocketClose(stalled);
 
+    const input = "\nmalformed-test-frame\nHSUP ADBASE";
+    const receivedBytes = Buffer.byteLength(input);
+    const sentBytes = { ADC: 0, ADCS: 0 };
     for (const secure of [false, true]) {
       const socket = secure
         ? secureConnect({ host, port: 16128, ca: readFileSync(join(directory, "server.pem")), servername: "localhost" })
@@ -292,12 +321,45 @@ connection_json_file = transport-logs/connections.jsonl
       clients.push(socket);
       const closed = expectSocketClose(socket);
       let output = "";
+      let receivedFin = false;
+      socket.once("end", () => { receivedFin = true; });
       socket.setEncoding("utf8").on("data", data => { output += data; });
       await once(socket, secure ? "secureConnect" : "connect");
-      socket.write("\nmalformed-test-frame\nHSUP ADBASE");
+      socket.write(input);
       await closed;
       assert.match(output, /(?:^|\n)ISTA 240 /);
+      if (!secure) assert(receivedFin, "ADC terminal output was followed by a reset");
+      sentBytes[secure ? "ADCS" : "ADC"] = Buffer.byteLength(output);
     }
+
+    const status = () => parseSnapshot(JSON.parse(execFileSync(executable,
+      ["--status", join(directory, "api.token")], { encoding: "utf8", timeout: 5000 })));
+    async function waitForClosed(count: number) {
+      let snapshot = status();
+      for (let attempt = 0; snapshot.network.closed_connections !== count && attempt < 30; ++attempt) {
+        await pause(100);
+        snapshot = status();
+      }
+      assert.equal(snapshot.network.closed_connections, count);
+      return snapshot;
+    }
+    const sample = await waitForClosed(3);
+    assert.equal(sample.network.accepted_connections, 3);
+    assert.equal(sample.network.active_connections, 0);
+    assert.equal(sample.network.received_bytes, receivedBytes * 2);
+    assert.equal(sample.network.sent_bytes, sentBytes.ADC + sentBytes.ADCS);
+    assert.equal(sample.users.successful_logins, 0);
+
+    const halfOpen = connect({ host, port: 16127, allowHalfOpen: true });
+    clients.push(halfOpen);
+    await once(halfOpen, "connect");
+    const fin = once(halfOpen, "end", { signal: AbortSignal.timeout(6000) });
+    halfOpen.resume();
+    halfOpen.write(input);
+    await fin;
+    assert.equal(status().user_capacity?.sessions.reserved, 1);
+    assert.equal((await waitForClosed(4)).user_capacity?.sessions.reserved, 0);
+    halfOpen.destroy();
 
     hub.stdin.end("stop\n");
     const [code] = await exit;
@@ -308,13 +370,15 @@ connection_json_file = transport-logs/connections.jsonl
     const timeout = events.find(record => record.event === "handshake_timeout");
     assert.equal(timeout?.tls_timeout_stage, "no_tls_bytes_read");
     assert.equal(timeout?.transport, "ADCS");
-    for (const transport of ["ADC", "ADCS"]) {
+    for (const transport of ["ADC", "ADCS"] as const) {
       const terminal = events.find(record => record.event === "partial_frame_timeout" && record.transport === transport);
       assert.equal(terminal?.terminal_cause, "partial_frame_timeout");
       assert.equal(terminal.adc_status, 240);
       assert.ok(terminal.peer_port > 0);
       assert.match(terminal.local_endpoint, /^127\.0\.0\.1:1612[78]$/);
-      assert.ok(terminal.received_bytes > 0 && terminal.sent_bytes > 0 && terminal.sent_frames > 0);
+      assert.equal(terminal.received_bytes, receivedBytes);
+      assert.equal(terminal.sent_bytes, sentBytes[transport]);
+      assert.ok(terminal.sent_frames > 0);
       assert.equal(terminal.keepalives, 1);
       assert.ok(terminal.invalid_frames >= 1);
       if (transport === "ADCS") {

@@ -38,9 +38,10 @@ void TcpServer::Reactor::update_access_policy() {
     if(auto policy=std::atomic_load(&server.pending_bans_);policy!=current_bans){
         const auto closed=static_cast<std::uint64_t>(login.replace_bans(policy));
         current_bans=std::move(policy);
-        if(server.ban_applied_.load()!=std::numeric_limits<std::uint64_t>::max()){server.ban_applied_.fetch_add(1);}
-        const auto before=server.ban_closed_.load();
-        server.ban_closed_.store(before+std::min(closed,std::numeric_limits<std::uint64_t>::max()-before));
+        auto& refresh = totals.ban_refresh;
+        constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+        if (refresh.applied != maximum) { ++refresh.applied; }
+        refresh.sessions_closed += std::min(closed, maximum - refresh.sessions_closed);
         if (closed != 0) { server.logger_.event_json(JsonCategory::admin, "ban_policy_enforced", {{"connections_closed", closed}}); }
     }
     login.replace_authentication(std::atomic_load(&server.pending_authentication_));

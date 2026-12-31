@@ -34,7 +34,7 @@ Zweryfikowany użytkownik czekający na powitanie jest identified, zajmuje limit
 
 ## Publikacja i API
 
-Tylko reaktor odczytuje SessionManager i zapisuje wartości w zmiennych atomowych Network przed oczekiwaniem oraz przy wyjściu. API odczytuje `users.online` i `monitoring.sessions_ready` z tej samej zmiennej. Liczby aktywnych połączeń i użytkowników online mieszczą się w granicach odpowiednich sum historycznych i wartości szczytowych. Inne zależności, w tym suma aktywnych i zamkniętych połączeń, mogą się zmieniać w trakcie aktualizacji reaktora. Liczby aktywnych połączeń i użytkowników online wracają do zera po zwykłym lub wyjątkowym zakończeniu reaktora. Sumy historyczne pozostają dostępne w obiekcie C++ TcpServer po zakończeniu `run()`. Wątek HTTP kończy pracę podczas zamykania procesu.
+Reaktor publikuje liczniki transportu, fazy sesji, wykorzystanie limitów i czas pomiaru w jednej próbce przed oczekiwaniem na zdarzenia sieciowe. Jeśli wątek API odczytuje poprzednią próbkę, na Linuksie reaktor ponawia publikację w następnym obiegu. API odczytuje `users.online` i `monitoring.sessions_ready` z tego samego licznika sesji gotowych. Gotowość nasłuchu i stan wątku bazy są odczytywane niezależnie. Ostatnia próbka zeruje bieżące liczniki i zachowuje sumy historyczne, również po błędzie reaktora. Wątek HTTP kończy pracę podczas zamykania procesu.
 
 `GET /api/v1/status` zachowuje dotychczasowe pola v1 i dodaje:
 
@@ -48,11 +48,13 @@ Tylko reaktor odczytuje SessionManager i zapisuje wartości w zmiennych atomowyc
 | `network.peak_connections` | Najwięcej jednocześnie przyjętych gniazd, także anonimowych i closing |
 | `network.received_bytes/sent_bytes` | Faktycznie odebrane/wysłane bajty aplikacji z ramkami ADC, bez narzutu TLS |
 
-`active_connections` liczy przyjęte gniazda, a `accepted_connections` sumuje ich przyjęcia, nie próby accept4 i nie logowania. Błędna identyfikacja po przyjęciu zwiększa accepted/closed, nie transport rejected. Odrzucone gniazdo nie zwiększa closed. Połączenia HTTP API nie wchodzą do liczników huba. Dotychczasowe statystyki ADCS/security zachowują znaczenie. Bajty opisują protokół huba, nie transfery plików P2P. W stanie bez zmian accepted = active + closed; jednoczesne niezależne odczyty nie gwarantują tej równości.
+`active_connections` liczy przyjęte gniazda, a `accepted_connections` sumuje ich przyjęcia, nie próby accept4 i nie logowania. Błędna identyfikacja po przyjęciu zwiększa accepted/closed, nie transport rejected. Odrzucone gniazdo nie zwiększa closed. Połączenia HTTP API nie wchodzą do liczników huba. Dotychczasowe statystyki ADCS/security zachowują znaczenie. Bajty opisują protokół huba, nie transfery plików P2P. W obrębie jednej próbki liczba accepted jest sumą active i closed.
 
 Pola w JSON API mają postać liczb. Dostęp do nich wymaga zgodności UID dla gniazda uniksowego i prawidłowego tokena Bearer. Gdy licznik bajtów przekracza zakres bezpiecznych liczb całkowitych JavaScriptu, WebAdmin wyświetla i eksportuje dokładny zapis dziesiętny z podsumowania `dashboard`. Większe liczniki bajtów wymagają tego zapisu. Pozostałe pola liczbowe nadal wymagają bezpiecznych liczb całkowitych.
 
 ## WebAdmin i zgodność
+
+Lokalny WebAdmin stosuje limit odpowiedzi statusu 24 KiB dla gniazda uniksowego, interfejsu Windows i odczytu w przeglądarce. W limicie mieszczą się pełne dane konfiguracji i pojemności wraz z licznikami łącznymi.
 
 Przegląd pokazuje online, szczyt, poprawne logowania i zamknięte połączenia. Połączenia pokazują szczyt gniazd, wszystkie odmowy i sumy bajtów. Domyślny język to EN/US, dostępny jest PL. Dotychczasowy monitoring, nawigacja i wykres pozostają dostępne. Nieznane pola są usuwane przed wyświetleniem/eksportem. Brak lub błędna wartość licznika unieważnia odczyt, usuwa stare wartości i wyłącza eksport.
 

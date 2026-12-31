@@ -362,12 +362,19 @@ test("unconfigured chat page displays unavailable counters and retains navigatio
 });
 
 test("search statistics and effective configuration are bilingual and safe to export", async ({ page }, testInfo) => {
+  const exactQueued = "18446744073709551615";
   await page.route("**/admin-api/v1/status", route => route.fulfill({ json: { ...data,
-    search: { ...searchSnapshot, token: "SearchPrivate", configuration: { ...searchSnapshot.configuration, password: "SearchPrivate" } } } }));
+    search: { ...searchSnapshot, token: "SearchPrivate",
+      statistics: { ...searchSnapshot.statistics, query_queued: Number(exactQueued) },
+      statistics_exact: { query_queued: exactQueued },
+      configuration: { ...searchSnapshot.configuration, password: "SearchPrivate" } } } }));
   await page.goto("/#search");
   await expect(page.getByRole("heading", { name: "Search monitoring", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Search", exact: true })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByTestId("search-query-statistics").locator(".metric-value")).toHaveText(Array.from({ length: 10 }, (_, i) => String(i + 1)));
+  const queryValues = page.getByTestId("search-query-statistics").locator(".metric-value");
+  const queries = Array.from({ length: 10 }, (_, i) => String(i + 1));
+  queries[6] = new Intl.NumberFormat("en-US").format(BigInt(exactQueued));
+  await expect(queryValues).toHaveText(queries);
   await expect(page.getByTestId("search-result-statistics").locator(".metric-value")).toHaveText(Array.from({ length: 9 }, (_, i) => String(i + 11)));
   await expect(page.locator('[data-setting="max_active_per_user"]')).toHaveText("8");
   await expect(page.getByText(/Direct client UDP is outside/)).toBeVisible();
@@ -375,12 +382,14 @@ test("search statistics and effective configuration are bilingual and safe to ex
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export snapshot", exact: true }).click();
   const exported = JSON.parse(await readFile((await (await download).path())!, "utf8"));
-  expect(exported.search).toEqual(searchSnapshot); expect(JSON.stringify(exported)).not.toContain("SearchPrivate");
+  expect(exported.search).toEqual({ ...searchSnapshot, statistics: { ...searchSnapshot.statistics, query_queued: exactQueued } });
+  expect(JSON.stringify(exported)).not.toContain("SearchPrivate");
   await page.screenshot({ path: testInfo.outputPath("search-desktop.png"), fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 320, height: 844 });
   await page.getByRole("combobox").selectOption("pl");
   await expect(page.getByRole("heading", { name: "Monitoring wyszukiwań", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Efektywna konfiguracja", exact: true })).toBeVisible();
+  await expect(queryValues.nth(6)).toHaveText(new Intl.NumberFormat("pl-PL").format(BigInt(exactQueued)));
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("search-mobile-pl.png"), fullPage: true });
 });
@@ -492,6 +501,54 @@ test("search monitor drops stale baselines after errors, missing search, resets 
   await expect(rates).toHaveText(["0", "0", "0", "0"]);
   await page.clock.runFor(16000);
   await page.getByRole("button", { name: "Refresh now", exact: true }).click();
+  await expect(rates).toHaveText(["—", "—", "—", "—"]);
+});
+
+test("search monitor reads reactor time even when wall-clock samples coincide", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-11-13T12:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-11-13T12:00:01Z"));
+  const current = { ...data, search: structuredClone(searchSnapshot),
+    observation: { schema: 1, observed_unix_ms: 1_794_571_200_000, uptime_ms: 3_654_000, source_age_ms: 0 } };
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: current }));
+  await page.goto("/#search");
+  await expect(page.getByText("API connected", { exact: true })).toBeVisible();
+  const monitor = page.getByTestId("search-monitoring");
+  const rates = monitor.getByTestId("search-rates").locator(".metric-value");
+  const refresh = page.getByRole("button", { name: "Refresh now", exact: true });
+  const poll = async () => {
+    const response = page.waitForResponse("**/admin-api/v1/status");
+    await page.clock.runFor(5000);
+    await (await response).finished();
+    await expect(refresh).toBeEnabled();
+  };
+  current.observation.uptime_ms += 3000;
+  current.search.statistics.results_received += 15;
+  await poll();
+  await expect(rates).toHaveText(["0", "5", "0", "0"]);
+  for (let n = 0; n < 3; n++) await poll();
+  await expect(monitor.getByText("Historical observations", { exact: true })).toBeVisible();
+  await expect(rates).toHaveText(["0", "5", "0", "0"]);
+  current.observation.uptime_ms = 100;
+  current.search.statistics.results_received += 1;
+  await poll();
+  await expect(monitor.getByText("Automatic polling enabled", { exact: true })).toBeVisible();
+  await expect(rates).toHaveText(["—", "—", "—", "—"]);
+
+  current.observation.uptime_ms = 3100;
+  current.search.statistics.results_received += 6;
+  await poll();
+  await expect(rates).toHaveText(["0", "2", "0", "0"]);
+  const manual = async () => {
+    const response = page.waitForResponse("**/admin-api/v1/status");
+    await refresh.click();
+    await (await response).finished();
+    await expect(refresh).toBeEnabled();
+  };
+  current.observation.uptime_ms = 3500;
+  await manual();
+  await expect(rates).toHaveText(["0", "2", "0", "0"]);
+  current.observation.uptime_ms = 3300;
+  await manual();
   await expect(rates).toHaveText(["—", "—", "—", "—"]);
 });
 
@@ -609,6 +666,50 @@ test("transfer monitor drops stale baselines after errors, missing transfers, re
   await page.clock.runFor(16000);
   await page.getByRole("button", { name: "Refresh now", exact: true }).click();
   await expect(rates).toHaveText(["—", "—", "—", "—"]);
+});
+
+test("transfer monitor measures reactor intervals and labels frozen observations", async ({ page }) => {
+  const time = new Date("2026-12-12T12:00:00Z");
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(time.getTime() + 1000));
+  const transfers = structuredClone(transferSnapshot);
+  const observation = { schema: 1, observed_unix_ms: time.getTime(), uptime_ms: 3_654_000, source_age_ms: 0 };
+  let includeTransfers = true;
+  await page.route("**/admin-api/v1/status", route => route.fulfill({
+    json: { ...data, observation, ...(includeTransfers ? { transfers } : {}) },
+  }));
+  await page.goto("/#connections");
+  await expect(page.getByText("API connected", { exact: true })).toBeVisible();
+  const monitor = page.getByTestId("transfer-monitoring");
+  const rates = monitor.getByTestId("transfer-rates").locator(".metric-value");
+  const refresh = page.getByRole("button", { name: "Refresh now", exact: true });
+  const poll = async () => {
+    const response = page.waitForResponse("**/admin-api/v1/status");
+    await page.clock.runFor(5000);
+    await (await response).finished();
+    await expect(refresh).toBeEnabled();
+  };
+
+  observation.uptime_ms += 3000;
+  transfers.statistics.ctm_received += 6;
+  await poll();
+  await expect(rates).toHaveText(["2", "0", "0", "0"]);
+  for (let n = 0; n < 3; n++) await poll();
+  await expect(monitor.getByText("Historical observations", { exact: true })).toBeVisible();
+  await expect(rates).toHaveText(["2", "0", "0", "0"]);
+
+  includeTransfers = false;
+  await poll();
+  await expect(rates).toHaveText(["—", "—", "—", "—"]);
+  includeTransfers = true;
+  observation.uptime_ms = 100;
+  await poll();
+  await expect(monitor.getByText("Automatic polling enabled", { exact: true })).toBeVisible();
+  await expect(rates).toHaveText(["—", "—", "—", "—"]);
+  observation.uptime_ms += 3000;
+  transfers.statistics.ctm_received += 9;
+  await poll();
+  await expect(rates).toHaveText(["3", "0", "0", "0"]);
 });
 
 test("transfer startup configuration is bilingual, read-only, safe to export and backward compatible", async ({ page }, testInfo) => {
@@ -738,12 +839,37 @@ test("successful polls cannot keep a frozen hub sample fresh", async ({ page }) 
   await page.clock.setSystemTime(time.getTime() + 25_000);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(badge).toHaveText("Snapshot is stale");
+  await page.clock.setSystemTime(time.getTime() + 5_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(badge).toHaveText("Snapshot is stale");
   const refresh = page.getByRole("button", { name: "Refresh now" });
   await refresh.click();
   await expect.poll(() => queries).toBe(4);
   await expect(refresh).toBeEnabled();
   await expect(badge).toHaveText("Snapshot is stale");
   await expect(points).toHaveCount(2);
+});
+
+test("snapshot age continues accumulating after a wall-clock correction", async ({ page }) => {
+  const time = new Date("2026-12-12T12:00:00Z");
+  await page.clock.install({ time: new Date(time.getTime() - 1000) });
+  await page.clock.pauseAt(time);
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
+    ...data, observation: { schema: 1, observed_unix_ms: time.getTime(), source_age_ms: 0 },
+  } }));
+  await page.goto("/");
+  const badge = page.locator(".connection-status .badge");
+  await expect(badge).toHaveText("API connected");
+  await page.getByRole("switch").click();
+  await expect(badge).toHaveText("Refresh paused");
+
+  await page.clock.setSystemTime(time.getTime() + 10_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(badge).toHaveText("Refresh paused");
+  await page.clock.setSystemTime(time.getTime());
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.clock.runFor(5_000);
+  await expect(badge).toHaveText("Snapshot is stale");
 });
 
 test("polling waits five seconds, preserves a pending read across toggles and recovers after timeout", async ({ page }) => {

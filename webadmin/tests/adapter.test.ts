@@ -241,7 +241,7 @@ test("response byte cap, deadline and upstream truncation release slots", async 
       res.write("{", () => res.destroy());
       return;
     }
-    const size = behavior === "exact" ? 16_384 : 16_385;
+    const size = 24 * 1024 + (behavior === "exact" ? 0 : 1);
     res.end(base.slice(0, -2) + "x".repeat(size - Buffer.byteLength(base)) + '"}');
   });
   assert.equal((await get()).status, 200);
@@ -340,11 +340,15 @@ test("socket replacement and unsafe ancestors fail closed until the adapter rest
 test("the documented local trust boundary includes a second local UID", { skip: process.geteuid?.() !== 0 }, async t => {
   const { port } = await fixture(t);
   const target = "http://127.0.0.1:" + port + healthPath;
-  const program = "import urllib.request,sys; print(urllib.request.urlopen(sys.argv[1], timeout=2).read().decode())";
+  const program = `
+    const response = await fetch(process.argv[1], { signal: AbortSignal.timeout(2000) });
+    if (!response.ok) process.exit(1);
+    process.stdout.write(await response.text());
+  `;
   const result = await new Promise<string>((resolve, reject) => {
     // The test runner alone changes the UID. The client makes an ordinary
     // request to this fixture's read-only health endpoint.
-    execFile("/usr/bin/python3", ["-c", program, target], {
+    execFile(process.execPath, ["--input-type=module", "-e", program, target], {
       uid: 65534, gid: 65534, cwd: tmpdir(), timeout: 5000,
     }, (error, stdout) => error ? reject(error) : resolve(stdout));
   });

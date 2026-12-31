@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { snapshot as base, dashboardSnapshot as full } from "./fixtures.ts";
+import { MAX_STATUS_RESPONSE_BYTES } from "../src/lib/status.ts";
+import { chatConfiguration, snapshot as base, dashboardSnapshot as full } from "./fixtures.ts";
 
 const { dashboard } = full;
 
@@ -38,7 +39,11 @@ test("dashboard renders the fixed summary, keeps secrets out of export and suppo
   const exported = JSON.parse(await readFile((await (await download).path())!, "utf8"));
   expect(exported.dashboard.kicks_succeeded).toBe("18446744073709551615");
   expect(JSON.stringify(exported)).not.toContain("DashboardSecret");
-  await page.getByRole("link", { name: "Open details", exact: true }).nth(2).click();
+  await page.getByRole("link", { name: "Open details · Users", exact: true }).click();
+  await expect(page).toHaveURL(/#users$/);
+  await expect(page.getByRole("heading", { name: "Online users", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Dashboard", exact: true }).click();
+  await page.getByRole("link", { name: "Open details · Chat", exact: true }).click();
   await expect(page).toHaveURL(/#chat$/);
   await expect(page.getByRole("heading", { name: "Chat statistics", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -65,12 +70,14 @@ test("a malformed dashboard clears the snapshot", async ({ page }) => {
 test("Connections displays and exports exact application byte totals in both locales", async ({ page }) => {
   const received = "9007199254740993";
   const sent = "18446744073709551615";
+  const json = JSON.stringify({
+    ...full,
+    network: { ...base.network, received_bytes: received, sent_bytes: sent },
+    dashboard: { ...dashboard, bytes_received: received, bytes_sent: sent },
+  });
+  let body = json + " ".repeat(MAX_STATUS_RESPONSE_BYTES - Buffer.byteLength(json));
   await page.route("**/admin-api/v1/status", (route) => route.fulfill({
-    json: {
-      ...full,
-      network: { ...base.network, received_bytes: received, sent_bytes: sent },
-      dashboard: { ...dashboard, bytes_received: received, bytes_sent: sent },
-    },
+    contentType: "application/json", body,
   }));
   await page.goto("/#connections");
   const counters = page.getByTestId("connection-statistics").locator(".metric-value");
@@ -85,6 +92,11 @@ test("Connections displays and exports exact application byte totals in both loc
   await expect(page.getByText("Odebrane bajty", { exact: true })).toBeVisible();
   await expect(counters.nth(2)).toHaveText(new Intl.NumberFormat("pl-PL").format(BigInt(received)));
   await expect(counters.nth(3)).toHaveText(new Intl.NumberFormat("pl-PL").format(BigInt(sent)));
+
+  body += " ";
+  await page.getByRole("button", { name: "Odśwież teraz" }).click();
+  await expect(page.getByText("Nieprawidłowa odpowiedź API", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Eksportuj stan" })).toBeDisabled();
 });
 
 test("Chat displays and exports a saturated queue counter in both locales", async ({ page }) => {
@@ -92,18 +104,27 @@ test("Chat displays and exports a saturated queue counter in both locales", asyn
   await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
     ...full,
     chat: { ...base.chat, queued: Number(queued) },
+    chat_configuration: chatConfiguration,
     dashboard: { ...dashboard, chat_queued: queued },
   } }));
   await page.goto("/#chat");
   const value = page.getByTestId("chat-queue-statistics").locator(".metric-value").first();
   await expect(value).toHaveText("18,446,744,073,709,551,615");
+  const configuration = page.getByTestId("chat-configuration");
+  await expect(configuration.getByRole("heading", { name: "Effective chat settings" })).toBeVisible();
+  await expect(configuration.getByText("4,096", { exact: true })).toBeVisible();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export snapshot", exact: true }).click();
   const exported = JSON.parse(await readFile((await (await download).path())!, "utf8"));
   expect(exported.chat.queued).toBe(queued);
+  expect(exported.chat_configuration).toEqual(chatConfiguration);
 
   await page.getByRole("combobox").selectOption("pl");
   await expect(value).toHaveText(new Intl.NumberFormat("pl-PL").format(BigInt(queued)));
+  await expect(configuration.getByRole("heading", { name: "Obowiązujące ustawienia czatu" })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 780 });
+  await expect(configuration.getByText("Pojemność limitu bajtów po dekodowaniu")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await page.goto("/#dashboard");
   const dashboardChat = page.getByTestId("dashboard-chat");
   await expect(dashboardChat.getByText("Kopie w kolejce", { exact: true })).toBeVisible();

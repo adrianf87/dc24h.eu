@@ -27,6 +27,7 @@ inline constexpr std::string_view default_language = "us";
 struct LanguagePack {
     std::string code;
     std::map<std::string, std::string, std::less<>> messages;
+    [[nodiscard]] bool operator==(const LanguagePack&) const = default;
 };
 
 [[nodiscard]] inline std::optional<bool> parse_send_user_info(std::string_view value) noexcept {
@@ -66,12 +67,15 @@ struct Profile {
 };
 
 inline bool valid_profile(const Profile& profile) {
+    const auto description_ok = [](std::string_view value) {
+        return value.size() <= max_field_bytes && text::valid_public_text(std::string("DE").append(value));
+    };
     return text::valid_hub_name(profile.name) &&
-        profile.description.size() <= max_field_bytes && text::valid_public_text(profile.description) &&
+        description_ok(profile.description) &&
         profile.topic.size() <= max_field_bytes && text::valid_public_text(profile.topic) &&
         !profile.bot_nickname.empty() && profile.bot_nickname.size() <= users::max_nickname_bytes &&
-        text::valid_public_text(profile.bot_nickname, true) &&
-        profile.bot_description.size() <= max_field_bytes && text::valid_public_text(profile.bot_description) &&
+        text::valid_public_text(std::string("NI").append(profile.bot_nickname), true) &&
+        description_ok(profile.bot_description) &&
         profile.share_limits.valid() && (!profile.user_capacity || profile.user_capacity->valid());
 }
 }

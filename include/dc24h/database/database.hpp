@@ -160,4 +160,12 @@ struct BackupReport { std::uint64_t bytes{}, rows{}; };
 // One transaction. A lost commit acknowledgement is not replayed.
 [[nodiscard]] BackupReport restore(Connection& connection, const std::string& path);
 
+struct BackupVerification {
+    unsigned int schema_version{};
+    std::uint64_t bytes{}, application_rows{};
+};
+// Checks the private archive format and its migration history against this build.
+// The reported schema comes from the migration ledger. This operation is offline.
+[[nodiscard]] BackupVerification verify_backup(const std::string& path);
+
 } // namespace dc24h::database

@@ -17,7 +17,7 @@ void TcpServer::Reactor::disconnect(Iterator iterator, Cause cause, std::optiona
     const bool was_ready = login.session_model(id).was_ready();
     auto& connection = iterator->second;
     if (connection.tls && !connection.tls_ready) {
-        server.adcs_incomplete_.fetch_add(1);
+        ++totals.adcs_incomplete;
         peer_limiter.release_tls_handshake(connection.peer_key);
     }
     if (connection.tls_close_sent_at && !connection.tls_close_notify_received) {
@@ -25,7 +25,7 @@ void TcpServer::Reactor::disconnect(Iterator iterator, Cause cause, std::optiona
     }
     const auto remaining = connection.decoder.buffered_bytes();
     if (const auto error = connection.decoder.finish()) {
-        server.adc_invalid_.fetch_add(1);
+        ++totals.adc_invalid;
         ++connection.invalid_frames;
         log_adc_input(server.logger_, "adc_invalid_frame", id, connection, remaining, adc::parse_error_name(*error));
         warn_once(Warning::invalid_frame, "ADC invalid frame rejected; payload omitted");
@@ -40,15 +40,17 @@ void TcpServer::Reactor::disconnect(Iterator iterator, Cause cause, std::optiona
     deadlines.erase(connection.deadline);
     peer_limiter.release(connection.peer_key, !was_ready);
     connections.erase(iterator);
-    server.active_.fetch_sub(1);
-    server.closed_.fetch_add(1);
+    ++totals.closed;
     // Transport cleanup is already committed when LoginHub announces departure.
     const bool announce = server.listener_state_.load() != ListenerState::inactive && cause != Cause::shutdown;
     login.disconnect(id, announce, cause, Clock::now());
 }
 
 void TcpServer::Reactor::count_security_close(Connection& connection) {
-    if (!connection.security_counted) { connection.security_counted=true; server.security_closed_.fetch_add(1); }
+    if (!connection.security_counted) {
+        connection.security_counted = true;
+        ++totals.security_closed;
+    }
 }
 
 void TcpServer::Reactor::begin_close(Iterator iterator, adc::CloseReason reason, Clock::time_point now) {

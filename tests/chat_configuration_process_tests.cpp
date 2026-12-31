@@ -71,6 +71,13 @@ void disabled_operations(const std::string& binary, const std::string& openssl, 
             }
         }
         check_private_status(hub);
+        const auto status = hub.status();
+        const auto& configuration = status.at("chat_configuration");
+        require(configuration.at("public_enabled") == (key != "public_enabled") &&
+            configuration.at("private_enabled") == (key != "private_enabled") &&
+            configuration.at("actions_enabled") == (key != "actions_enabled") &&
+            configuration.at("welcome_enabled") == false && configuration.at("motd_enabled") == false,
+            "API did not describe the active chat switches");
         source->send("BMSG " + observer->sid + " CFGSecretForged");
         const auto terminal = source->drain_until_closed();
         require(terminal.starts_with("ISTA 240 "), "Missing terminal response for invalid sender SID");
@@ -147,6 +154,12 @@ void decoded_text_limit(const std::string& binary, const std::string& openssl, b
     source->send(recovery);
     expect_all(peers, recovery);
     check_private_status(hub);
+    const auto status = hub.status();
+    const auto& configuration = status.at("chat_configuration");
+    require(configuration.at("max_text_bytes") == 4 && configuration.at("welcome_enabled") == true &&
+        configuration.at("anti_flood") == nlohmann::json{{"max_messages_per_second", 1000}, {"message_burst", 1000},
+            {"max_bytes_per_second", 16777216}, {"byte_burst", 16777216}},
+        "API did not report the effective text and Anti-Flood limits");
     expect_private_values_absent(hub.stop(), {"CFGSecret"});
 }
 

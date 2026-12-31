@@ -291,6 +291,58 @@ void command_line_user_ceiling() {
         "Restart lost the saved limit or reused a runtime revision");
 }
 
+void reload_language_pack() {
+    using namespace dc24h::configuration;
+    Fixture fixture;
+    require(fs::create_directories(fixture.dir / "language/pl"), "Cannot create language directory");
+    const auto catalog = fixture.write("Topic\tTemat\n", "language/pl/messages.tsv");
+    const auto ini = fixture.write("[hub]\nprofile_file=profile.ini\n");
+    fixture.write("name=Test Hub\ndescription=Direct Connect\ntopic=Test\nlanguage=pl\n", "profile.ini");
+    const auto settings = load_file(ini.string());
+    HubProfile profile(settings);
+    Hublist hublist(settings);
+    const auto before = profile.get();
+    require(before->language_code() == "pl" && before->message("Topic") == "Temat",
+        "Startup language pack missing");
+    reload_hub_files(settings, profile, hublist);
+    require(profile.get() == before, "Reload published a profile with identical settings and translations");
+
+    fixture.write("name=Test Hub\ndescription=New description\ntopic=Test\nlanguage=pl\n", "profile.ini");
+    reload_hub_files(settings, profile, hublist);
+    const auto changed = profile.get();
+    require(changed->description == "New description" && changed->language_pack == before->language_pack,
+        "Profile reload replaced an unchanged translation pack");
+
+    fixture.write("Topic\tBieżący temat\n", "language/pl/messages.tsv");
+    reload_hub_files(settings, profile, hublist);
+    require(profile.get()->message("Topic") == "Bieżący temat", "Reload ignored updated translations");
+    require(changed->message("Topic") == "Temat", "Reload modified previous profile snapshot");
+
+    require(fs::remove(catalog), "Cannot remove language pack fixture");
+    reload_hub_files(settings, profile, hublist);
+    require(profile.get()->language_code() == "us" && profile.get()->message("Topic") == "Topic",
+        "Removed translation catalog did not fall back to US English");
+}
+
+void saved_profiles_with_bom() {
+    using namespace dc24h::configuration;
+    Fixture fixture;
+    const auto full = fixture.write("\xEF\xBB\xBFname=Test Hub\r\ndescription=Direct Connect\r\ntopic=Test",
+        "profile.ini");
+    const auto legacy = fixture.write("\xEF\xBB\xBFTest Hub\r\n", "hub-name.txt");
+    Settings settings;
+    settings.hub_profile_file = full.string();
+    const HubProfile profile(settings);
+    require(profile.get()->name == "Test Hub" && profile.get()->topic == "Test", "UTF-8 BOM changed the saved profile");
+    settings.hub_profile_file.clear();
+    settings.hub_name_file = legacy.string();
+    const HubProfile name(settings);
+    require(name.get()->name == "Test Hub", "UTF-8 BOM changed the legacy hub name");
+
+    fixture.write("Test \xEF\xBB\xBFHub\r\n", "hub-name.txt");
+    invalid([&] { (void)HubProfile(settings); });
+}
+
 void logger_file() {
     Fixture fx;
     const auto path = fx.dir / "events.log";
@@ -571,6 +623,8 @@ int main() {
         unicode_configuration_fields();
         user_limits();
         command_line_user_ceiling();
+        reload_language_pack();
+        saved_profiles_with_bom();
         configuration_diagnostics();
         transfer_limits();
         search_limits();

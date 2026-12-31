@@ -42,11 +42,11 @@ Parser-rejected raw frames, pre-LoginHub security/transport denials, input ignor
 
 ## Network, API and WebAdmin
 
-Network copies all nine totals into independent atomic counters on its existing publication cycle and on exit. API threads never access mutable session/chat models. `/api/v1/status` gains the fixed numeric object `chat`; existing local Unix socket and bearer authentication remain required. API snapshots sample fields independently and may transiently straddle an update; the arithmetic identity above is not a transaction guarantee for HTTP samples. Totals survive disconnects within the running process, then reset on restart.
+The reactor publishes all nine totals in one status observation. API workers read that observation and return the numeric `chat` object from `/api/v1/status` after authentication. Totals survive disconnects within the running process and reset on restart.
 
 WebAdmin validates and allowlists all nine fields. It uses numbers through JavaScript's safe integer limit and requires matching decimal strings from `dashboard` for larger values. The panel formats these values exactly through `UINT64_MAX` and retains them as strings in snapshot exports. Older responses still work with safe integers. The overview shows public/private dispatch attempts, rejections and flood refusals in US/PL. Queue acceptance remains distinct from delivery.
 
-Chat accounting always runs, even when event logging is disabled or fails. Network sends a fixed event to Logger only when the corresponding outcome counter advances; a counter already saturated at uint64 maximum no longer produces that event. The hub/Core perform no logger, filesystem or database I/O.
+Accounting and logging use the same fixed per-frame outcome. Totals can saturate while outcome events continue. Accounting also runs with logging disabled and during sink failures.
 
 ## Verification
 

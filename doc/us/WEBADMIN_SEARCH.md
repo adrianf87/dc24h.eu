@@ -26,7 +26,7 @@ Cumulative counters and all 16 read-only settings from [Search Configuration](SE
 
 `lib/search-monitoring.ts` keeps up to **30 observations**, giving at most 29 intervals. Each observation owns an allowlisted copy of the 19 cumulative counters, server version/uptime and a monotonic browser timestamp. It excludes the token-window gauge, configuration and unknown API fields. The shared `useHub` hook retains this bounded history while navigating between pages or changing language. Nothing is persisted in local/session storage, a database or a server-side history.
 
-Rates are estimates: `(new counter - previous counter) / elapsed seconds`. Browser `performance.now()` measures time between successfully parsed responses; server uptime is only a reset signal. These are observed interval averages, not instantaneous load, configured rate limits or network-delivery rates. Independent API counter sampling remains valid; no received/outcome sum equality is imposed.
+The rate is the change in a counter divided by the elapsed seconds between observations. When the API provides `observation_uptime_ms`, WebAdmin uses the hub reactor's monotonic clock for intervals and chart positions. Older APIs use `performance.now()` on receipt. The reactor clock keeps network and parsing delays out of interval lengths.
 
 | Display | Counter deltas used |
 | --- | --- |
@@ -37,11 +37,11 @@ Rates are estimates: `(new counter - previous counter) / elapsed seconds`. Brows
 
 Refused-attempt rates cover validation/state/source/policy and sender/recipient quota outcomes. They do not add queue-refusal copies, ignored queries or internal errors to this attempt metric. A single query can queue many recipient copies. The underlying cumulative details remain available to distinguish outcomes.
 
-The first accepted snapshot is a baseline: all four rates show em dashes and the chart waits for two observations. Equal counters in a later interval correctly produce zero activity. Polls less than **one second** apart update the ordinary snapshot but do not append an observation; their eventual increments remain included relative to the retained baseline. Intervals up to **15 seconds** are accepted. A longer gap, backward timestamp, version change, lower uptime or decrease in **any** of the 19 cumulative counters starts a new baseline without a negative rate or a connecting line across the reset. Gauge decreases do not reset rate history.
+The first accepted snapshot establishes a baseline. The four rates appear after a second observation. Equal counters in that interval give zero activity. Samples less than **one second** apart update the snapshot and accumulate their deltas into the next interval. The browser starts a new window after a sampling method change, a gap over **15 seconds**, a backward timestamp, a version change, a lower uptime or a decrease in any of the **19 cumulative counters**. The token-window gauge is independent of these rates.
 
 A failed HTTP request, timeout, malformed response, unsafe numeric value or missing search extension clears search observations. Older APIs without `search` retain the established unavailable-data state. Recovery begins from a fresh baseline. An aborted superseded request cannot clear a newer request's state. The monitor never fills missing intervals with zero or bridges an outage.
 
-Disabling automatic polling keeps the last observed interval and explicitly labels polling as paused. Manual refresh still works. **Clear local observations** clears this browser history only: it sends no API mutation and leaves cumulative counters/settings untouched. The next accepted poll establishes a fresh baseline. Reloading the browser also discards observations. Snapshot export remains the fixed allowlisted cumulative API snapshot; it does not export browser timing or derived history.
+Disabling automatic polling keeps the last sampled interval and labels polling as paused. While automatic polling is enabled, a stale reactor sample is labeled historical. Manual refresh also collects observations. **Clear local observations** resets the browser history and the next accepted poll establishes a baseline. Reloading the browser starts a new history. Snapshot export contains the allowlisted cumulative API snapshot.
 
 Reset detection uses available version/uptime/counter signals. A restart that has already caught up with every previous counter and uptime cannot be distinguished with this API contract. No process identity/epoch endpoint or durable monitoring service is claimed.
 

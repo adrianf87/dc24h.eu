@@ -2,7 +2,7 @@
 // pinned owner-private path, including every ancestor, and reject replaced
 // leaves instead of following a symlink in an intermediate directory.
 import { constants } from "node:fs";
-import { closeSync, fstatSync, lstatPrivateLeaf, openPrivateLeaf, readFileSync } from "./remote-private-fs.ts";
+import { closeSync, fstatSync, lstatPrivateLeaf, openPrivateLeaf, readPrivateBytes } from "./remote-private-fs.ts";
 import type { PrivateFileStat } from "./remote-private-fs.ts";
 
 const safe = (s: PrivateFileStat, limit: number): boolean =>
@@ -24,11 +24,15 @@ export function readPrivateJsonRequest(path: string, limit: number): unknown {
   try {
     const opened = fstatSync(fd);
     if (!safe(opened, limit) || !unchanged(before, opened)) throw Error("Unsafe private request");
-    const bytes = readFileSync(fd);
+    const bytes = readPrivateBytes(fd, opened.size);
     try {
-      if (bytes.length !== opened.size || !unchanged(opened, fstatSync(fd)) ||
+      if (!unchanged(opened, fstatSync(fd)) ||
           !unchanged(opened, lstatPrivateLeaf(path))) throw Error("Private request changed during read");
-      return JSON.parse(bytes.toString("utf8")) as unknown;
+      try {
+        return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)) as unknown;
+      } catch {
+        throw Error("Invalid private JSON request");
+      }
     } finally { bytes.fill(0); }
   } finally { closeSync(fd); }
 }

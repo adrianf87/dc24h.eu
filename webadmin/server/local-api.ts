@@ -12,7 +12,7 @@ import { isAbsolute, dirname, relative, resolve } from "node:path";
 import { request } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
-import { parseSnapshot, UnsupportedStatusContract } from "../src/lib/status.ts";
+import { MAX_STATUS_RESPONSE_BYTES, parseSnapshot, UnsupportedStatusContract } from "../src/lib/status.ts";
 import { MAX_USERS_RESPONSE_BYTES, parseHubUsers } from "../src/lib/users.ts";
 import { accountMiddleware } from "./account-api.ts";
 import type { AccountNativeCall } from "./account-api.ts";
@@ -33,6 +33,11 @@ const configurationError = () => new Error("Invalid local API adapter configurat
 const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
 const previewBundle = /^\/assets\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:css|js)$/;
 const privateFileExtension = /\.(?:token|password|key|pem|p12|pfx|ini|conf|sql|log)(?:\.|$)/i;
+const responseLimits = {
+  "/admin-api/v1/health": 16 * 1024,
+  "/admin-api/v1/status": MAX_STATUS_RESPONSE_BYTES,
+  "/admin-api/v1/users": MAX_USERS_RESPONSE_BYTES,
+};
 
 function trustedDirectories(path: string, uid: bigint) {
   // A root-owned sticky directory such as /tmp protects entries owned by
@@ -269,9 +274,8 @@ export function middleware(source: Credentials | WindowsBridge | null, administr
       if (response.statusCode === 429) return fail(429, "api_busy");
       if (response.statusCode === 401) return fail(502, "api_unauthorized");
       if (response.statusCode !== 200) return fail(502, "api_unavailable");
-      const maxBytes = path === "/admin-api/v1/users" ? MAX_USERS_RESPONSE_BYTES : 16_384;
       let data: unknown;
-      try { data = await readPrivateApiJson(response, maxBytes); }
+      try { data = await readPrivateApiJson(response, responseLimits[path]); }
       catch (reason) {
         fail(502, reason instanceof InvalidPrivateApiResponse ? "invalid_api_response" : "api_unavailable");
         return;

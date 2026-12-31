@@ -41,26 +41,41 @@ double decimal(const Json& value) {
 }
 
 struct Case {
+    enum class Outcome { passed, failed, skipped };
+
     std::string name;
     std::string status = "run";
     std::string time;
     bool failed = false;
     bool skipped = false;
 
-    bool passed() const { return !failed && !skipped; }
+    Outcome outcome() const {
+        if (failed) {
+            return Outcome::failed;
+        }
+        if (status == "notrun" || status == "disabled" || status == "skipped") {
+            return Outcome::skipped;
+        }
+        if (status != "run" && status != "passed") {
+            return Outcome::failed;
+        }
+        return skipped ? Outcome::skipped : Outcome::passed;
+    }
+
+    bool passed() const { return outcome() == Outcome::passed; }
 };
 
 struct Junit {
     XML_Parser parser;
-    std::vector<Case> cases;
     const std::set<std::string>* required;
+    bool qualification;
+    std::vector<Case> cases{};
     std::size_t depth = 0;
-    bool summary;
-    std::map<std::size_t, std::size_t> active;
-    std::exception_ptr failure;
-    bool qualification = false;
+    std::size_t suite_depth = 0;
+    std::map<std::size_t, std::size_t> active{};
+    std::exception_ptr failure{};
     std::size_t transcript_depth = 0;
-    std::string transcript;
+    std::string transcript{};
 };
 
 bool legacy_skipped(std::string_view transcript) {
@@ -91,8 +106,12 @@ void xml_start(void* data, const char* name, const char** attributes) noexcept {
     try {
         ++xml.depth;
         const std::string_view tag(name);
-        if (xml.summary && xml.depth == 1) {
-            require(tag == "testsuite" || tag == "testsuites", "Unexpected JUnit root");
+        const bool suite = tag == "testsuite" || tag == "testsuites";
+        if (xml.depth == 1) {
+            require(suite, "Unexpected JUnit root");
+        }
+        if (suite && xml.depth == xml.suite_depth + 1) {
+            xml.suite_depth = xml.depth;
         }
         if (const auto parent = xml.active.find(xml.depth - 1); parent != xml.active.end()) {
             auto& item = xml.cases[parent->second];
@@ -103,9 +122,10 @@ void xml_start(void* data, const char* name, const char** attributes) noexcept {
                 xml.transcript.clear();
             }
         }
-        if (tag != "testcase" || xml.depth == 1) {
+        if (tag != "testcase") {
             return;
         }
+        require(xml.depth == xml.suite_depth + 1, "JUnit case is outside a test suite");
         Case item;
         for (; *attributes; attributes += 2) {
             const std::string_view key(*attributes);
@@ -141,6 +161,9 @@ void xml_end(void* data, const char*) noexcept {
             XML_StopParser(xml.parser, XML_FALSE);
         }
     }
+    if (xml.suite_depth == xml.depth) {
+        --xml.suite_depth;
+    }
     xml.active.erase(xml.depth--);
 }
 
@@ -168,7 +191,7 @@ std::vector<Case> read_junit_cases(const fs::path& path, const std::set<std::str
     std::unique_ptr<std::remove_pointer_t<XML_Parser>, decltype(&XML_ParserFree)>
         parser(XML_ParserCreateNS(nullptr, '|'), XML_ParserFree);
     require(parser != nullptr, "Cannot initialize JUnit parser");
-    Junit xml{parser.get(), {}, required, 0, summary, {}, {}, qualification, 0, {}};
+    Junit xml{parser.get(), required, qualification};
     XML_SetUserData(parser.get(), &xml);
     XML_SetElementHandler(parser.get(), xml_start, xml_end);
     XML_SetStartDoctypeDeclHandler(parser.get(), xml_doctype);
@@ -221,9 +244,10 @@ Json suite_summary(const fs::path& path, DurationGroups mode) {
     std::size_t failed = 0, skipped = 0;
     std::map<std::string, std::vector<double>> durations;
     for (const auto& item : cases) {
-        failed += item.failed;
-        skipped += item.skipped;
-        if (mode == DurationGroups::none) {
+        const auto outcome = item.outcome();
+        failed += outcome == Case::Outcome::failed;
+        skipped += outcome == Case::Outcome::skipped;
+        if (mode == DurationGroups::none || (outcome == Case::Outcome::skipped && item.time.empty())) {
             continue;
         }
         const auto seconds = decimal(item.time);
@@ -267,8 +291,10 @@ QualificationCases qualification_junit(const fs::path& path) {
         QualificationCases result;
         for (const auto& test : cases) {
             const auto valid = std::regex_match(test.name, safe_name) && !std::regex_search(test.name, unexpected_token);
+            const auto outcome = test.outcome();
             result.emplace_back(valid ? test.name : "case " + std::to_string(result.size() + 1),
-                                test.failed ? "FAIL" : (test.skipped || test.status == "notrun") ? "SKIP" : "PASS");
+                                outcome == Case::Outcome::failed ? "FAIL" :
+                                outcome == Case::Outcome::skipped ? "SKIP" : "PASS");
         }
         return result;
     } catch (const std::exception&) {
@@ -297,8 +323,9 @@ Json ci_ctest_selection_summary(const fs::path& junit, const fs::path& selection
     Json skipped = Json::array();
     for (const auto& test : cases) {
         require(expected.erase(test.name) == 1, "Unexpected or duplicate CTest result");
-        require(!test.failed, "CTest reported a failure");
-        if (test.skipped || test.status == "notrun" || test.status == "disabled") {
+        const auto outcome = test.outcome();
+        require(outcome != Case::Outcome::failed, "CTest reported a failure or invalid case status");
+        if (outcome == Case::Outcome::skipped) {
             skipped.push_back(test.name);
         } else {
             require(test.status == "run", "Unexpected CTest status");
@@ -531,9 +558,8 @@ ClientStates junit_states(const fs::path& junit, const std::set<std::string>& re
     ClientStates states;
     for (const auto& [name, item] : cases) {
         const auto seconds = decimal(item.time);
-        const auto status_ok = browser || item.status == "run" || item.status == "passed";
         const auto duration_ok = std::isfinite(seconds) && (browser ? seconds > 0 : seconds >= 0);
-        states.emplace(name, item.passed() && status_ok && duration_ok ? "passed" : "failed");
+        states.emplace(name, item.passed() && duration_ok ? "passed" : "failed");
     }
     return states;
 }
@@ -545,8 +571,7 @@ ClientStates client_tests(const fs::path& junit) {
         if (const auto it = cases.find(name); it != cases.end()) {
             const auto& item = it->second;
             const auto seconds = decimal(item.time);
-            states[name] = item.passed() && (item.status == "run" || item.status == "passed") &&
-                std::isfinite(seconds) && seconds >= 0 ? "passed" : "failed";
+            states[name] = item.passed() && std::isfinite(seconds) && seconds >= 0 ? "passed" : "failed";
         }
     }
     return states;

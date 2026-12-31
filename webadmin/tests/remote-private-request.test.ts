@@ -41,6 +41,24 @@ test("passkey recovery rejects aliases anywhere in the private request path", ()
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("private JSON requests enforce their byte limit and reject malformed UTF-8", t => {
+  const root = mkdtempSync(join(tmpdir(), "dc24h-request-encoding-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "request.json");
+  const valid = Buffer.from('{"approver":"Łukasz"}');
+  writeFileSync(path, valid, { mode: 0o600 });
+  assert.deepEqual(readPrivateJsonRequest(path, valid.length), { approver: "Łukasz" });
+  assert.throws(() => readPrivateJsonRequest(path, valid.length - 1), /Unsafe private request/);
+
+  const invalid = Buffer.concat([Buffer.from('{"approver":"'), Buffer.of(0xff), Buffer.from('"}')]);
+  writeFileSync(path, invalid);
+  assert.throws(() => readPrivateJsonRequest(path, invalid.length), { message: "Invalid private JSON request" });
+
+  const bom = Buffer.concat([Buffer.of(0xef, 0xbb, 0xbf), valid]);
+  writeFileSync(path, bom);
+  assert.throws(() => readPrivateJsonRequest(path, bom.length), { message: "Invalid private JSON request" });
+});
+
 test("TOTP offline recovery requires two distinct acknowledgments without exposing seeds", () => {
   const root = mkdtempSync(join(tmpdir(), "dc24h-totp-request-")); chmodSync(root, 0o700);
   try {

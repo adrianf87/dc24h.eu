@@ -50,40 +50,75 @@ IniField ini_field(std::string_view key) {
     if (key == "general_language") { return {"general", "language"}; }
     throw std::invalid_argument("Unknown review option");
 }
-std::string patch_ini(std::string source, const std::vector<std::pair<std::string, std::string>>& changes) {
-    for (const auto& [name, value] : changes) {
-        const auto target = ini_field(name);
-        std::string section;
-        bool found = false;
-        std::size_t pos = 0;
-        while (pos < source.size()) {
-            const auto end = source.find('\n', pos);
-            const auto line_end = end == std::string::npos ? source.size() : end;
-            std::string_view line(source.data() + pos, line_end - pos);
-            const bool cr = !line.empty() && line.back() == '\r';
-            if (cr) { line.remove_suffix(1); }
-            if (pos == 0 && line.starts_with("\xEF\xBB\xBF")) { line.remove_prefix(3); }
-            const auto text = trim(line);
-            if (text.size() >= 3 && text.front() == '[' && text.back() == ']') {
-                section = trim(std::string_view(text).substr(1, text.size() - 2));
-            } else if (section == target.section) {
-                const auto equal = text.find('=');
-                if (equal != std::string::npos && trim(std::string_view(text).substr(0, equal)) == target.key) {
-                    source.replace(pos, line_end - pos, std::string(target.key) + " = " + value + (cr ? "\r" : ""));
-                    found = true;
-                    break;
+void patch_field(std::string& source, IniField target, const std::string& value, bool compact) {
+    const auto first_break = source.find('\n');
+    std::string_view newline = first_break != std::string::npos && first_break > 0 &&
+        source[first_break - 1] == '\r' ? "\r\n" : "\n";
+    std::optional<std::size_t> insert_at;
+    bool in_target_section = false;
+    std::size_t pos = 0;
+    while (pos < source.size()) {
+        const auto end = source.find('\n', pos);
+        const auto line_end = end == std::string::npos ? source.size() : end;
+        std::string_view line(source.data() + pos, line_end - pos);
+        const bool crlf = line.ends_with('\r');
+        if (crlf) { line.remove_suffix(1); }
+        if (pos == 0) { line = text::without_utf8_bom(line); }
+        const auto text = trim(line);
+        const auto next_line = end == std::string::npos ? line_end : end + 1;
+        if (text.size() >= 3 && text.front() == '[' && text.back() == ']') {
+            in_target_section = trim(std::string_view(text).substr(1, text.size() - 2)) == target.section;
+        } else if (text.empty() || text.front() == '#' || text.front() == ';') {
+            pos = next_line;
+            continue;
+        } else if (in_target_section) {
+            const auto equal = line.find('=');
+            if (equal != std::string::npos && trim(line.substr(0, equal)) == target.key) {
+                // Reviewable settings have nonempty values in a validated INI.
+                const auto start = line.find_first_not_of(" \t", equal + 1);
+                const auto finish = line.find_last_not_of(" \t");
+                const auto old_size = finish - start + 1;
+                if (!compact && line_end - pos - old_size + value.size() <= max_ini_line_bytes) {
+                    const auto offset = static_cast<std::size_t>(line.data() - source.data());
+                    source.replace(offset + start, old_size, value);
+                } else {
+                    source.replace(pos, line_end - pos, std::string(target.key) + "=" + value + (crlf ? "\r" : ""));
                 }
+                return;
             }
-            if (end == std::string::npos) { break; }
-            pos = end + 1;
         }
-        if (!found) {
-            if (!source.empty() && source.back() != '\n') { source += '\n'; }
-            source += std::string("[") + target.section + "]\n" + target.key + " = " + value + "\n";
+        if (in_target_section) {
+            insert_at = next_line;
+            if (end != std::string::npos) { newline = crlf ? "\r\n" : "\n"; }
         }
+        pos = next_line;
     }
-    if (source.size() > max_file_bytes) { throw std::invalid_argument("Configuration exceeds size limit"); }
-    return source;
+
+    const auto position = insert_at.value_or(source.size());
+    const bool ends_without_newline = position == source.size() && !source.empty() && !source.ends_with('\n');
+    std::string addition;
+    if (ends_without_newline) { addition += newline; }
+    if (!insert_at) {
+        addition += std::string("[") + target.section + "]";
+        addition += newline;
+    }
+    addition += std::string(target.key) + (compact ? "=" : " = ") + value;
+    if (!ends_without_newline) { addition += newline; }
+    source.insert(position, addition);
+}
+
+std::string patch_ini(std::string_view original, const std::vector<std::pair<std::string, std::string>>& changes) {
+    const auto serialize = [&](bool compact) {
+        std::string source(original);
+        for (const auto& [name, value] : changes) { patch_field(source, ini_field(name), value, compact); }
+        return source;
+    };
+    auto updated = serialize(false);
+    // At the file limit, use a compact spelling for changed fields so padding
+    // does not prevent an otherwise valid edit.
+    if (updated.size() > max_file_bytes) { updated = serialize(true); }
+    if (updated.size() > max_file_bytes) { throw std::invalid_argument("Configuration exceeds size limit"); }
+    return updated;
 }
 
 void authorize_idle_disable(IdleDisableAuthorization authorization) {

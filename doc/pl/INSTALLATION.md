@@ -1,6 +1,6 @@
 # Instalacja na Debian / Ubuntu
 
-[Windows Server 2022 i 2025 x64 — instalacja i aktualizacja](WINDOWS.md)
+[Windows Server 2019, 2022 i 2025 x64 — instalacja i aktualizacja](WINDOWS.md)
 
 Dla istniejącej instalacji z tym samym rekordem i parametrami zobacz eksperymentalny [tryb aktualizacji offline](SERVER_UPGRADE.md). Nie zastępuj go destrukcyjnym resetem.
 

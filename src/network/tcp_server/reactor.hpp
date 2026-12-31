@@ -33,6 +33,10 @@ struct TcpServer::Reactor {
     std::size_t& next_listener;
     std::optional<tcp_detail::Clock::time_point>& drain_deadline;
 
+    Statistics totals{};
+    std::uint64_t published_presence_revision{};
+    Clock::time_point next_descriptor_sample{};
+
     enum class Warning { invalid_frame, connection_limit, idle, tls_failure, handshake_timeout, peer_io, admission_quota,
         tls_handshake_limit, frame_quota, partial_frame, login_timeout, output_timeout, negotiation_limit, identity_limit,
         authentication_limit, session_id_limit, session_limit, tcp_protection, admission_memory, parser_memory,
@@ -62,7 +66,7 @@ struct TcpServer::Reactor {
     bool expire(Iterator iterator, Clock::time_point now);
     bool finish_terminal_close(Iterator iterator, std::optional<std::uint32_t> readiness);
     void refresh_client(Iterator entry, Clock::time_point now);
-    void note_reactor(std::uint64_t milliseconds) noexcept;
+    void publish_statistics(std::optional<Clock::time_point> work_started, bool wait_for_readers = false) noexcept;
     void update_access_policy();
     void update_running_hub();
     void admit_client(tcp_detail::Fd& client, const sockaddr_storage& remote, bool secure);

@@ -17,7 +17,7 @@ int main(int argc, char* argv[]) try {
         parsed = dc24h::configuration::parse_arguments(argc, argv);
         language = parsed.settings.logging.language;
         database_action = parsed.check_database || parsed.migrate_database || parsed.database_status ||
-            !parsed.backup_database.empty() || !parsed.restore_database.empty();
+            !parsed.backup_database.empty() || !parsed.restore_database.empty() || !parsed.verify_database_backup.empty();
         if (!database_action && !parsed.show_help && !parsed.show_version && !parsed.show_configuration) {
             apply_hub_environment(parsed.settings);
         }

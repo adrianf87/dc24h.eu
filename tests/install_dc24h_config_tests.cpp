@@ -3,6 +3,7 @@
 #include "hub_config.hpp"
 #include "release.hpp"
 #include "support.hpp"
+#include "dc24h/text/configuration_text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -305,6 +306,18 @@ void language_catalog_merge(const fs::path& source) {
             "A catalog with no missing keys need not gain a final newline");
     require(dc24h::installer::merge_language_catalog(bom, stock) == stock,
             "Upgrade must preserve a leading BOM without inserting another one");
+
+    const std::string fitted = "\r\nA\tB\r\n";
+    const std::string last_line = "\r\nKeep\tCustom";
+    auto almost_full = bom + "# Existing catalog\r\n#";
+    almost_full.resize(dc24h::text::max_configuration_file_bytes - fitted.size() - last_line.size(), 'x');
+    almost_full += last_line;
+    const std::string new_messages = "Longer message\tTranslation\nA\tB\nC\tD\n";
+    const auto at_limit = dc24h::installer::merge_language_catalog(almost_full, new_messages);
+    require(at_limit == almost_full + fitted,
+            "Upgrade exceeded the runtime catalog limit or missed a translation that fit");
+    require(dc24h::installer::merge_language_catalog(at_limit, new_messages) == at_limit,
+            "Repeated merge exceeded the limit");
 }
 
 int main(int argc, char** argv) {

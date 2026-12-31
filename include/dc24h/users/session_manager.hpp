@@ -46,6 +46,10 @@ struct PresenceDirectory {
     std::uint32_t count{0};
     std::array<PresenceUser, presence_capacity> users{};
 };
+struct ShareTotals {
+    std::uint64_t bytes{};
+    std::uint64_t files{};
+};
 
 // One owner/thread. Models and public identity indexes have one owner. Borrowed
 // references are const; all managed mutations pass through this registry.
@@ -112,8 +116,10 @@ public:
     // Current identified/ready membership only, ordered by local lifetime ID.
     // No profile copies; the caller stays on the owner thread while resolving.
     [[nodiscard]] std::vector<SessionId> public_users(std::uint64_t after = 0, std::size_t limit = 64) const;
-    // Owning snapshot of all ready session IDs in lifetime order, bounded by capacity().
-    [[nodiscard]] std::vector<SessionId> ready_users() const;
+    // Owning snapshot of ready session IDs in lifetime order, bounded by capacity().
+    // An optional selector reads each ready model without mutating the registry.
+    [[nodiscard]] std::vector<SessionId> ready_users(
+        const std::function<bool(const Session&)>& select = {}) const;
     // Ready sessions only, in lifetime-id order. Fixed buffers, no allocation.
     // A SID that is not 4 bytes, or a nickname outside 1..64 bytes without
     // controls, is omitted and marks the directory truncated. No CID, address,
@@ -124,6 +130,8 @@ public:
     // Constant-time owning snapshot, on the owner thread only. Failed/repeated
     // operations do not count as new transitions. Totals saturate at UINT64_MAX.
     [[nodiscard]] Statistics statistics() const noexcept { return statistics_; }
+    // Current ready users' declared values, saturated at UINT64_MAX.
+    [[nodiscard]] ShareTotals ready_share_totals() const noexcept;
     [[nodiscard]] std::size_t size() const noexcept { return sessions_.size(); }
     [[nodiscard]] std::size_t capacity() const noexcept { return limits_.max_sessions; }
     [[nodiscard]] bool sessions_full() const noexcept { return size() >= capacity(); }
@@ -145,9 +153,16 @@ private:
     void apply_role_change(Session& session, accounts::Role role, unsigned rank, TimePoint now) noexcept;
     void erase_identity(SessionId id) noexcept;
     void record_transition(Phase before, const Session& model) noexcept;
+    void update_ready_share(ShareTotals previous, ShareTotals current) noexcept;
+    struct ShareSum {
+        std::uint64_t low{};
+        std::size_t high{};
+        void replace(std::uint64_t previous, std::uint64_t current) noexcept;
+        [[nodiscard]] std::uint64_t capped() const noexcept;
+    };
     struct NearLimitTime {
         std::optional<TimePoint> since;
-        Clock::duration elapsed{};
+        std::uint64_t elapsed_ticks{};
         void observe(std::size_t reserved, std::size_t maximum, TimePoint now) noexcept;
         [[nodiscard]] std::uint64_t seconds(TimePoint now) const noexcept;
     };
@@ -165,6 +180,7 @@ private:
         return {};
     }
     Statistics statistics_{};
+    ShareSum ready_shared_bytes_, ready_shared_files_;
     Limits limits_;
     ClosingObserver closing_;
     std::uint64_t presence_revision_{};
@@ -173,6 +189,10 @@ private:
     NearLimitTime sessions_near_limit_, users_near_limit_;
     std::uint64_t greatest_id_{};
     std::map<std::uint64_t, std::unique_ptr<Session>> sessions_;
+    // Both indexes hold public members in lifetime order. Moving a node to
+    // ready_members_ keeps readiness allocation-free and bounds ready-only reads.
+    std::map<std::uint64_t, const Session*> identified_members_;
+    std::map<std::uint64_t, const Session*> ready_members_;
     UserRegistry users_;
     NickManager nicknames_;
 };

@@ -1,4 +1,4 @@
-import { readCounter } from "./dashboard.ts";
+import { isUint64Decimal, readCounter } from "./dashboard.ts";
 import type { DashboardSnapshot, StatusCounter } from "./dashboard.ts";
 
 export const SEARCH_COUNTERS = [
@@ -25,13 +25,25 @@ const integer = (value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number
 };
 export function parseSearch(value: unknown, dashboard?: DashboardSnapshot): SearchSnapshot {
   const root = record(value), stats = record(root.statistics), config = record(root.configuration);
-  const exact: Partial<Record<SearchCounter, string>> = {
+  const exactStats = root.statistics_exact === undefined ? undefined : record(root.statistics_exact);
+  const dashboardStats: Partial<Record<SearchCounter, string>> = {
     queries_received: dashboard?.search_queries,
     queries_routed: dashboard?.search_routed,
     queries_rejected: dashboard?.search_rejected,
     results_received: dashboard?.search_results,
   };
-  const statistics = Object.fromEntries(SEARCH_COUNTERS.map(key => [key, readCounter(stats[key], exact[key])])) as SearchSnapshot["statistics"];
+  const statistics = Object.fromEntries(SEARCH_COUNTERS.map(key => {
+    const value = stats[key];
+    const wide = exactStats?.[key];
+    const dashboardValue = dashboardStats[key];
+    if (wide !== undefined && (!isUint64Decimal(wide) ||
+        (dashboardValue !== undefined && wide !== dashboardValue))) {
+      throw new Error("Invalid exact search counter");
+    }
+    // The local adapter emits validated wide counters as decimal strings.
+    const normalized = isUint64Decimal(value) && !Number.isSafeInteger(Number(value)) ? value : undefined;
+    return [key, readCounter(value, wide ?? dashboardValue ?? normalized)];
+  })) as SearchSnapshot["statistics"];
   statistics.tracked_searches = integer(stats.tracked_searches, 0, 65535);
   const configuration = {} as SearchSnapshot["configuration"];
   for (const key of SEARCH_FLAGS) {

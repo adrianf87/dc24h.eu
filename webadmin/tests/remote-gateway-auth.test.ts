@@ -42,10 +42,10 @@ function harness(mfaConfigured = true, strictAudit = false, rateLimits?: RemoteR
     if (path === "/api/v1/admin/access") {
       if (state.loginFailure) throw failure(state.loginFailure);
       const form = new URLSearchParams(body);
-      if (form.get("actor_id") !== "7" || form.get("proof") !== "correct") throw failure(403);
+      if (form.get("actor_id") !== "7" || form.get("proof") !== "correct" || !state.active) throw failure(403);
       return {
         maintenance: true, restart_required: true, expires_in: 600,
-        actor: { id: state.actor, role: state.role, status: state.active ? "active" : "disabled" },
+        actor: { id: state.actor, role: state.role, status: "active" },
         grant, session: apiSession, csrf: apiCsrf,
         permissions: PERMISSION_KEYS.map((key) => ({
           key, granted: true, implemented: true,
@@ -262,7 +262,12 @@ test("bad passwords, unknown accounts and lost API return generic refusals", asy
     const refused = await h.login();
     assert.equal(refused.status, code === 503 ? 503 : 403);
     assert.equal(refused.body, code === 503 ? '{"error":"unavailable"}' : '{"error":"login_refused"}');
+    assert.deepEqual(h.events, [code === 503 ? "api_unavailable" : "login_refused"]);
   }
+  const h = harness();
+  h.state.managementFailure = 503;
+  assert.equal((await h.login()).status, 503);
+  assert.deepEqual(h.events, ["api_unavailable"], "grant revalidation reports its outage only once");
 });
 
 test("every protected read rechecks permissions and denies a revoked grant or reduced role", async () => {
@@ -605,19 +610,33 @@ test("login limiter caps password checks for a single actor", async () => {
 test("bounded burst of login and anonymous requests cannot bypass rate limits or expose the API", async () => {
   // Deterministic in-process pressure test, never an external load generator.
   const h = harness();
-  const attempted = await Promise.all(Array.from({ length: 16 }, () => h.login()));
+  let admitted = 0;
+  let signalAdmitted!: () => void;
+  let releaseLogins!: () => void;
+  const allAdmitted = new Promise<void>(resolve => { signalAdmitted = resolve; });
+  const held = new Promise<void>(resolve => { releaseLogins = resolve; });
+  h.state.managementGate = async () => {
+    if (++admitted === 4) signalAdmitted();
+    await held;
+  };
+  const attempts = Promise.all(Array.from({ length: 16 }, () => h.login()));
+  await allAdmitted;
+  try {
+    const responses = await Promise.all(Array.from({ length: 128 }, (_, index) =>
+      h.call(index % 2 ? "/remote/v1/summary" : "/remote/v1/not-allowed")));
+    assert.equal(responses.filter((response) => response.status === 401).length, 64);
+    assert.equal(responses.filter((response) => response.status === 404).length, 64);
+    assert.ok(responses.every((response) => !response.body.includes(grant) && !response.body.includes(apiCsrf)));
+    assert.equal(h.calls.filter((item) => item === "GET /api/v1/status").length, 0);
+    assert.ok(!h.events.includes("login_ok"), "all admitted logins are held during the anonymous requests");
+  } finally { releaseLogins(); }
+  const attempted = await attempts;
   assert.equal(attempted.filter((response) => response.status === 200).length, 4);
   assert.equal(attempted.filter((response) => response.status === 429).length, 12);
   assert.equal(h.calls.filter((item) => item === "POST /api/v1/admin/access").length, 4);
   const cookies = attempted.filter((response) => response.status === 200)
     .map((response) => response.cookies[0]!.split(";")[0]!);
   assert.equal(new Set(cookies).size, 4);
-  const responses = await Promise.all(Array.from({ length: 128 }, (_, index) =>
-    h.call(index % 2 ? "/remote/v1/summary" : "/remote/v1/not-allowed")));
-  assert.equal(responses.filter((response) => response.status === 401).length, 64);
-  assert.equal(responses.filter((response) => response.status === 404).length, 64);
-  assert.ok(responses.every((response) => !response.body.includes(grant) && !response.body.includes(apiCsrf)));
-  assert.equal(h.calls.filter((item) => item === "GET /api/v1/status").length, 0);
   for (const cookie of cookies) {
     assert.equal((await h.call("/remote/v1/session", "GET", "", { cookie })).status, 200);
   }
@@ -627,6 +646,10 @@ test("64 simultaneous failed status reads return no stale data and recover after
   const h = harness();
   const issued = await h.login();
   const cookie = issued.cookies[0]!.split(";")[0]!;
+  const summary = () => h.call("/remote/v1/summary", "GET", "", { cookie });
+  const before = await summary();
+  assert.equal(before.status, 200);
+  assert.equal(JSON.parse(before.body).network.accepted_connections, snapshot.network.accepted_connections);
   const count = 64;
   let started = 0;
   let signalAll!: () => void;
@@ -638,15 +661,17 @@ test("64 simultaneous failed status reads return no stale data and recover after
     await gate;
     throw new Error("PRIVATE_DATABASE_FAILURE_DO_NOT_LEAK");
   };
-  const pending = Array.from({ length: count }, () =>
-    h.call("/remote/v1/summary", "GET", "", { cookie }));
+  const pending = Array.from({ length: count }, summary);
   await allStarted;
   release();
   const results = await Promise.all(pending);
   assert.ok(results.every((response) => response.status === 503 && response.body === '{"error":"unavailable"}'));
   assert.ok(results.every((response) => !response.body.includes("PRIVATE_DATABASE_FAILURE_DO_NOT_LEAK")));
-  h.state.statusResponse = async () => snapshot;
-  assert.equal((await h.call("/remote/v1/summary", "GET", "", { cookie })).status, 200);
+  const accepted = snapshot.network.accepted_connections + 1;
+  h.state.statusResponse = async () => ({ ...snapshot, network: { ...snapshot.network, accepted_connections: accepted } });
+  const recovered = await summary();
+  assert.equal(recovered.status, 200);
+  assert.equal(JSON.parse(recovered.body).network.accepted_connections, accepted);
   assert.ok(h.events.includes("api_unavailable"));
 });
 
@@ -897,13 +922,14 @@ test("a delayed summary refusal leaves a replacement browser cookie intact", asy
   assert.equal((await h.call("/remote/v1/session", "GET", "", { cookie })).status, 200);
 });
 
-test("private Unix HTTP rejects invalid, oversized, truncated and slow status responses and recovers", async (t) => {
+test("private Unix HTTP rejects login and status transport faults and recovers", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "dc24h-remote-api-"));
   const socket = join(dir, "api.sock");
   const h = harness(true, false, undefined, undefined, socket);
   const validStatus = JSON.stringify(snapshot);
   const sendStatus = (res: ServerResponse) => res.end(validStatus);
   let statusResponse: (res: ServerResponse) => void = sendStatus;
+  let invalidProofResponse: "media" | "schema" | undefined;
   const server = createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     if (req.url === "/api/v1/status") {
@@ -916,6 +942,14 @@ test("private Unix HTTP rejects invalid, oversized, truncated and slow status re
       if (req.url === "/api/v1/admin/access") {
         const parts = [];
         for await (const part of req) parts.push(part as Buffer);
+        if (invalidProofResponse === "media") {
+          res.setHeader("Content-Type", "text/plain").end("private proof response");
+          return;
+        }
+        if (invalidProofResponse === "schema") {
+          res.end('{"unexpected":"private proof response"}');
+          return;
+        }
         response = await h.fakeUpstream(config, req.url, "POST", Buffer.concat(parts).toString());
       } else if (req.url === "/api/v1/management") {
         const session = {
@@ -935,8 +969,21 @@ test("private Unix HTTP rejects invalid, oversized, truncated and slow status re
     await new Promise<void>((resolve) => { server.close(() => resolve()); });
     rmSync(dir, { recursive: true, force: true });
   });
+  const unavailableLogin = async () => {
+    const priorEvents = h.events.length;
+    const login = await h.login();
+    assert.deepEqual(login, { status: 503, body: '{"error":"unavailable"}', cookies: [] });
+    assert.deepEqual(h.events.slice(priorEvents), ["api_unavailable"]);
+  };
+  await unavailableLogin();
   server.listen(socket);
   await once(server, "listening");
+  invalidProofResponse = "media";
+  await unavailableLogin();
+  invalidProofResponse = "schema";
+  await unavailableLogin();
+  invalidProofResponse = undefined;
+  h.advance(60_001);
 
   const login = await h.login();
   assert.equal(login.status, 200);

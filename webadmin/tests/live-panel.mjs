@@ -77,6 +77,11 @@ try {
   await expect(page.getByTestId("user-statistics").locator(".metric-value")).toHaveText(["2", "2", "2", "0"]);
   assert.deepEqual(snapshot.chat, { received: 5, public_dispatches: 1, private_dispatches: 2,
     rejected: 2, flood_limited: 0, errors: 0, queued: 5, unavailable: 0, refused: 0 });
+  assert.deepEqual(snapshot.chat_configuration, {
+    max_text_bytes: 64, public_enabled: true, private_enabled: true, actions_enabled: true,
+    welcome_enabled: true, motd_enabled: false,
+    anti_flood: { max_messages_per_second: 5, message_burst: 10, max_bytes_per_second: 32768, byte_burst: 131072 },
+  });
   assert.ok(!(await status.text()).includes("WebChatSecret"));
   assert.ok(!(await status.text()).includes(secret));
   assert.ok(!(await page.content()).includes(secret));
@@ -93,6 +98,9 @@ try {
   await page.getByRole("link", { name: "Chat", exact: true }).click();
   await expect(page.getByTestId("chat-details").locator(".metric-value"))
     .toHaveText(["5", "1", "2", "2", "0", "0", "5", "0", "0"]);
+  const chatSettings = page.getByTestId("chat-configuration");
+  await expect(chatSettings.getByRole("heading", { name: "Effective chat settings" })).toBeVisible();
+  await expect(chatSettings.getByText("64", { exact: true })).toBeVisible();
   assert.ok(!(await page.content()).includes("WebChatSecret"));
   await page.screenshot({ path: "test-results/live-chat-desktop.png", animations: "disabled", fullPage: true });
   await page.getByRole("link", { name: "Search", exact: true }).click();
@@ -149,7 +157,7 @@ try {
   assert.equal(snapshot.configuration.roles.operations.find(p=>p.key==="users.mute").implemented,true);
   assert.deepEqual(errors, []);
   console.log(
-    "Real C++ API → local adapter → React: live search/transfer rates, counters, secret isolation, desktop and mobile PL OK",
+    "Live chat settings, search and transfer rates, counters and privacy passed through the C++ API, local adapter and React",
   );
 } finally {
   await browser.close();

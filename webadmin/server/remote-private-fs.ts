@@ -88,6 +88,21 @@ export const readSync = (file: PrivateDescriptor, bytes: Buffer, offset: number,
 export const writeSync = (file: PrivateDescriptor, bytes: Buffer, offset = 0, length = bytes.length - offset) =>
   typeof file === "number" ? fs.writeSync(file, bytes, offset, length) : windows().write(file, bytes, offset, length, -1);
 
+// The caller validates the size before reading and checks file identity again
+// afterwards. Concurrent growth cannot make this read exceed that size.
+export function readPrivateBytes(file: PrivateDescriptor, size: number): Buffer {
+  const bytes = Buffer.alloc(size);
+  try {
+    let offset = 0;
+    while (offset < size) {
+      const count = readSync(file, bytes, offset, size - offset, offset);
+      if (!count) throw Error("Private file truncated during read");
+      offset += count;
+    }
+    return bytes;
+  } catch (error) { bytes.fill(0); throw error; }
+}
+
 export function readFileSync(file: PrivateDescriptor): Buffer {
   if (typeof file === "number") return fs.readFileSync(file);
   const bytes = Buffer.alloc(fstatSync(file).size);

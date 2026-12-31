@@ -33,14 +33,11 @@ std::variant<StatusDelivery, StatusRoutingError> StatusRouter::prepare(users::Se
         if (!target || !matches(*target, message)) { return StatusRoutingError::recipient_unavailable; }
         recipients.push_back(target->id());
         if (message.type == MessageType::echo && target->id() != sender) { recipients.push_back(sender); }
+    } else if (message.type == MessageType::broadcast) {
+        recipients = sessions_.ready_users();
     } else {
-        std::uint64_t cursor = 0;
-        for (;;) {
-            const auto page = sessions_.public_users(cursor, users::SessionManager::max_page_size);
-            if (page.empty()) { break; }
-            for (const auto id : page) { if (matches(*sessions_.find(id), message)) { recipients.push_back(id); } }
-            cursor = page.back().value();
-        }
+        const auto select = [&](const users::Session& session) { return matches(session, message); };
+        recipients = sessions_.ready_users(std::cref(select));
     }
     auto safe = public_status(message);
     auto wire = std::get<std::string>(serialize(safe));

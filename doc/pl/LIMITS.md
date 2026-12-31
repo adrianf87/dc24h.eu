@@ -37,7 +37,7 @@ WebAdmin pokazuje zapisany limit i efektywną pojemność z ostatniego odczytu. 
 
 W profilu konfigurowalnym przez WebAdmin opcja **Przywróć limit z konfiguracji** usuwa zapisane nadpisanie wybranego zakresu. To samo robi `!webadmin set users.max_users_0 default` dla rangi Guest. Hub wraca do wartości z pliku INI lub opcji startowej. Zapisanie zera dla rangi utrzymuje jawne wyłączenie jej dodatkowego limitu, również po kolejnych przeładowaniach. [Polecenia huba](HUB_COMMANDS.md)
 
-Podgląd w WebAdminie pokazuje efektywny pułap i wolne miejsca po zapisie przy ostatnio odczytanej zajętości. Panel sygnalizuje też oczekiwanie reaktora na wczytanie zapisanej wersji. Liczniki pokazują bramkę, która odrzuciła próbę, oraz czas z zajętością co najmniej 90% puli sesji i puli użytkowników.
+Podgląd w WebAdminie pokazuje efektywny pułap i wolne miejsca po zapisie przy ostatnio odczytanej zajętości. Panel sygnalizuje też oczekiwanie reaktora na wczytanie zapisanej wersji. Liczniki pokazują bramkę, która odrzuciła próbę, oraz czas z zajętością co najmniej 90% puli sesji i puli użytkowników. Czas jest mierzony zegarem monotonicznym. Rezerwacje są uwzględniane do zakończenia sprzątania sesji.
 
 Gdy lista powitalna nie mieści się w kolejce wyjściowej, hub zamyka połączenie przed przyznaniem miejsca użytkownika. Przy dużych listach można ustawić większy `output_per_client_bytes` w sekcji `[network]` i uruchomić hub ponownie. Windows przyjmuje też to samo pole jako liczbę w samodzielnym profilu JSON. Wspólny budżet wyjściowy wszystkich sesji wynosi 16 MiB.
 

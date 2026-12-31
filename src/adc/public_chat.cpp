@@ -45,6 +45,6 @@ std::variant<chat::DispatchReport, chat::Error> PublicChat::dispatch(const Publi
     const auto deliver = [&](users::SessionId recipient,const chat::Broadcast&) {
         return sink(recipient,message.frame());
     };
-    return core_.dispatch(message.admission(),std::cref(deliver));
+    return core_.dispatch(message.admission(), std::cref(deliver), policy_);
 }
 } // namespace dc24h::adc

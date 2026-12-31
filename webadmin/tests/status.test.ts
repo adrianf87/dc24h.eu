@@ -4,7 +4,7 @@ import { parseSnapshot, parseRemoteSummary, duration, UnsupportedStatusContract 
 import { parseRemoteSummaryResponse } from "../src/lib/remote-status.ts";
 import { ROLE_KEYS } from "../src/lib/roles.ts";
 import { parseUserCapacityUsage, parseUserLimits, previewUserLimit } from "../src/lib/user-limits.ts";
-import { snapshot } from "./fixtures.ts";
+import { chatConfiguration, snapshot } from "./fixtures.ts";
 test("accepts the C++ status contract and strips unrecognized fields", () => {
   assert.deepEqual(
     parseSnapshot({
@@ -36,6 +36,28 @@ test("the local panel can read MariaDB reachability from new hub versions", () =
     enabled: true, reachable: true, checked_unix_ms: Number.MAX_SAFE_INTEGER,
   } }));
 });
+test("the status projection preserves effective chat limits and strips message content", () => {
+  const candidate = { ...snapshot, chat_configuration: {
+    ...chatConfiguration,
+    welcome_message: "private fixture",
+    motd: "private fixture",
+    anti_flood: { ...chatConfiguration.anti_flood, peer: "private fixture" },
+  } };
+  const projected = parseSnapshot(candidate);
+  assert.deepEqual(projected.chat_configuration, chatConfiguration);
+  assert.deepEqual(parseSnapshot(projected), projected);
+  assert.deepEqual(parseRemoteSummary(candidate), parseRemoteSummary(snapshot));
+  assert.equal(parseSnapshot(snapshot).chat_configuration, undefined);
+  assert.equal(parseSnapshot({ ...snapshot, chat_configuration: { ...chatConfiguration, anti_flood: null } })
+    .chat_configuration?.anti_flood, null);
+  for (const invalid of [
+    { max_text_bytes: 0 }, { max_text_bytes: 16385 }, { private_enabled: "off" }, { welcome_enabled: undefined },
+    { anti_flood: undefined }, { anti_flood: [] },
+    { anti_flood: { ...chatConfiguration.anti_flood, message_burst: 1_000_001 } },
+    { anti_flood: { ...chatConfiguration.anti_flood, max_bytes_per_second: 16_777_217 } },
+    { anti_flood: { ...chatConfiguration.anti_flood, byte_burst: 16383 } },
+  ]) assert.throws(() => parseSnapshot({ ...snapshot, chat_configuration: { ...chatConfiguration, ...invalid } }));
+});
 test("the local adapter measures source age with the server clock", () => {
   const observation = { schema: 1, observed_unix_ms: 12_000 };
   const candidate = { ...snapshot, observation: { ...observation, source_age_ms: 0, private_path: "never-forward" } };
@@ -63,6 +85,19 @@ test("the adapters use the hub's monotonic age when the wall clock changes", () 
   const old = { ...sample, observation_age_ms: 15_000 };
   assert.equal(parseSnapshot(old, 60_125).observation?.source_age_ms, 15_000);
   assert.throws(() => parseRemoteSummary(old, 60_125));
+});
+test("the local adapter carries the reactor's elapsed time across normalization", () => {
+  const observation = { schema: 1, observed_unix_ms: 60_000 };
+  const raw = { ...snapshot, observation, observation_uptime_ms: 0, observation_age_ms: 125 };
+  const local = parseSnapshot(raw, 30_000);
+  assert.deepEqual(local.observation, { ...observation, uptime_ms: 0, source_age_ms: 125 });
+  assert.deepEqual(parseSnapshot(JSON.parse(JSON.stringify(local))), local);
+  assert.deepEqual(parseRemoteSummary(raw, 30_000).observation, { schema: 1, source_age_ms: 125 });
+  for (const invalid of [-1, 0.5, "125", null, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => parseSnapshot({ ...raw, observation_uptime_ms: invalid }));
+    assert.throws(() => parseSnapshot({ ...raw, observation_uptime_ms: undefined,
+      observation: { ...observation, uptime_ms: invalid } }));
+  }
 });
 test("status requires the dc24h product ID, brand and API version on both paths", () => {
   assert.throws(() => parseSnapshot({ ...snapshot, api_version: "v2" }), UnsupportedStatusContract);
@@ -98,8 +133,17 @@ test("accepts bounded alpha, beta, RC and stable product versions with API v1", 
 test("the public hub name is independent of the software identity", () => {
   const server = { ...snapshot.server, hub_name: "Polska Północ", hub_name_editable: true };
   assert.deepEqual(parseSnapshot({ ...snapshot, server }).server, server);
-  for (const hub_name of ["", "Polska\nEurope", "Po\u200blska", "ą".repeat(33)]) {
+  for (const hub_name of ["", "Polska\nEurope", "Po\u200blska", "ą".repeat(33), "\u0301Polska"]) {
     assert.throws(() => parseSnapshot({ ...snapshot, server: { ...server, hub_name } }));
+  }
+});
+test("profile status preserves the native bot nickname range and requires NFC ADC parameters", () => {
+  const server = { ...snapshot.server, hub_description: "Północ", hub_topic: "\u0301Rozmowy",
+    bot_nickname: "Ż".repeat(128), bot_description: "Pomoc" };
+  assert.deepEqual(parseSnapshot({ ...snapshot, server }).server, server);
+  for (const invalid of [{ hub_description: "\u0301Opis" }, { bot_nickname: "\u0301Pomoc" },
+    { bot_description: "\u0301Pomoc" }, { bot_nickname: `${server.bot_nickname}x` }]) {
+    assert.throws(() => parseSnapshot({ ...snapshot, server: { ...server, ...invalid } }));
   }
 });
 test("local status preserves reservations above a newly lowered limit", () => {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import type { IncomingMessage } from "node:http";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
@@ -35,5 +36,22 @@ test("the private API reader erases received buffers before settling", async () 
     await checked;
     assert.ok(body.every(byte => byte === 0), result);
     if (result !== "partial") assert.ok(tail.every(byte => byte === 0), result);
+  }
+});
+
+test("the private API reader rejects bad headers before the body and erases arriving bytes", async () => {
+  for (const headersDistinct of [
+    { "content-type": ["text/plain"] },
+    { "content-type": ["application/json", "text/plain"] },
+    { "content-type": ["application/json"], "content-length": ["101"] },
+  ]) {
+    const stream = new PassThrough();
+    const response = Object.assign(stream, { headersDistinct }) as unknown as IncomingMessage;
+    await assert.rejects(readPrivateApiJson(response, 100), /invalid_api_response/);
+    const body = Buffer.from('{"sample":"private fixture"}');
+    const ended = once(stream, "end");
+    stream.end(body);
+    await ended;
+    assert.ok(body.every(byte => byte === 0));
   }
 });

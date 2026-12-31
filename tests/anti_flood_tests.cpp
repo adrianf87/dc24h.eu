@@ -141,8 +141,37 @@ void command_flood_notices() {
     require(hub.chat_statistics() == chat::Statistics{{4, 0, 0, 0, 4}},
         "Chat statistics must include all command and bot denials and exclude admitted commands");
 }
+
+void optional_notice_under_output_pressure() {
+    adc::LoginLimits limits;
+    limits.output_per_client = 512;
+    limits.anti_flood = chat::FloodLimits{1, 1, 32768, 131072};
+    adc::LoginHub hub(limits);
+    const auto sid = join(hub, 1);
+    const auto now = chat::FloodClock::time_point{};
+    const auto prefix = "BMSG " + sid + ' ';
+    const auto full = prefix + std::string(limits.output_per_client - prefix.size() - 1, 'x');
+    const auto message = parse(prefix + "Recovered");
+    require(hub.receive(1, parse(full), now) == chat::Event::public_dispatch, "Initial dispatch did not fill the queue");
+    const auto front = hub.output_for_write(1);
+    require(front.size() == limits.output_per_client, "Queue pressure fixture did not fill the output budget");
+    const auto pinned_tail = front.substr(7);
+    hub.consume(1, 7);
+    require(hub.receive(1, message, now) == chat::Event::flood_limited && hub.ready(1) &&
+        hub.queued_bytes() == limits.output_per_client && hub.output_for_write(1).data() == pinned_tail.data(),
+        "A flood notice changed a full queue or closed the sender");
+    require(drain(hub, 1) == full.substr(7) + '\n' && hub.queued_bytes() == 0, "Pinned output or queue charge was lost");
+
+    require(hub.receive(1, message, now + 1s) == chat::Event::public_dispatch &&
+        drain(hub, 1) == prefix + "Recovered\n", "The sender did not recover after the queue drained and credit refilled");
+    deny_allocations = true;
+    const auto outcome = hub.receive(1, message, now + 1s);
+    deny_allocations = false;
+    require(outcome == chat::Event::flood_limited && hub.ready(1) && hub.output(1).empty(),
+        "Failure to allocate an optional flood notice closed the sender");
+}
 }
 int main() {
-    try { buckets_and_bounds(); live_adapter(); command_flood_notices(); std::cout << "PASS: bounded anti-flood buckets, fractional refill, denial suppression, protocol precedence and private isolation\n"; }
+    try { buckets_and_bounds(); live_adapter(); command_flood_notices(); optional_notice_under_output_pressure(); std::cout << "PASS: bounded anti-flood buckets, fractional refill, denial suppression, protocol precedence and private isolation\n"; }
     catch (const std::exception& error) { deny_allocations=false; std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }

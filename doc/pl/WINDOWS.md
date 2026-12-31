@@ -1,6 +1,6 @@
-# Windows Server 2022 i 2025 x64
+# Windows Server 2019, 2022 i 2025 x64
 
-Build 96 obsługuje Windows Server 2022 i 2025 x64. Hub współdzieli z Linuksem kod C++20 odpowiedzialny za logowanie ADC, Tiger/192, konta, czat, wyszukiwanie, transfery, bany, limity, migracje SQL i zasady TLS. Windows używa Winsock i IOCP do obsługi połączeń oraz buforów BIO do wymiany danych TLS przez gniazda z 64-bitowymi uchwytami.
+Build 96 obsługuje Windows Server 2019, 2022 i 2025 x64. Hub współdzieli z Linuksem kod C++20 odpowiedzialny za logowanie ADC, Tiger/192, konta, czat, wyszukiwanie, transfery, bany, limity, migracje SQL i zasady TLS. Windows używa Winsock i IOCP do obsługi połączeń oraz buforów BIO do wymiany danych TLS przez gniazda z 64-bitowymi uchwytami. [Zakres testów CI dla Windows](GITHUB_CI.md#windows-server-2019--kwalifikacja-qemukvm)
 
 Profil Windows obsługuje natywne usługi huba i WebAdmina, kopie zapasowe z odtworzeniem offline oraz wdrażanie odnowionych certyfikatów ADCS. Panel Stage IV obsługuje konta, bany, moderację, zmianę ustawień na żywo i obsługę hosta. Prywatny Remote WebAdmin obsługuje TOTP i WebAuthn oraz zapisuje stan na NTFS. [Konfiguracja usług Stage IV](STAGE_IV_DEDICATED_SERVICE.md) · [Konfiguracja Remote WebAdmin](REMOTE_GATEWAY.md)
 

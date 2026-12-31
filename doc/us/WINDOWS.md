@@ -1,6 +1,6 @@
-# Windows Server 2022 and 2025 x64
+# Windows Server 2019, 2022 and 2025 x64
 
-Build 96 targets Windows Server 2022 and 2025 x64. The native hub shares C++20 ADC login, Tiger/192, accounts, chat, search, transfers, bans, quotas, SQL migrations and OpenSSL policy with Linux. Windows uses Winsock and IOCP for connections and memory BIOs for TLS over 64-bit socket handles.
+Build 96 targets Windows Server 2019, 2022 and 2025 x64. The native hub shares C++20 ADC login, Tiger/192, accounts, chat, search, transfers, bans, quotas, SQL migrations and OpenSSL policy with Linux. Windows uses Winsock and IOCP for connections and memory BIOs for TLS over 64-bit socket handles. [Windows CI coverage](GITHUB_CI.md#windows-server-2019--qemukvm-qualification)
 
 The Windows profile supports native hub and WebAdmin services, offline backup and recovery, and deployment of renewed ADCS certificates. Stage IV supports account and ban management, live moderation and configuration, and host maintenance. Private Remote WebAdmin supports TOTP and WebAuthn with NTFS-backed state. [Stage IV service setup](STAGE_IV_DEDICATED_SERVICE.md) · [Remote WebAdmin setup](REMOTE_GATEWAY.md)
 

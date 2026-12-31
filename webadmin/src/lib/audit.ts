@@ -30,14 +30,15 @@ export function parseAuditEvent(value: unknown): AuditEvent {
   return {id: row.id, occurred_at: row.occurred_at, action: row.action as AuditEvent["action"], actor_id: row.actor_id,
     target_kind: kind, target_id: row.target_id, outcome: row.outcome};
 }
-export function parseAudit(value: unknown) {
+export function parseAudit(value: unknown, after = "0") {
   if (!value || typeof value !== "object") throw new Error("Invalid audit history");
   const body = value as Record<string, unknown>;
-  if (body.maintenance !== true || body.restart_required !== true || !Array.isArray(body.events) || body.events.length > 16 || !(body.next_after === null || id(body.next_after))) {
+  if ((after !== "0" && !id(after)) || body.maintenance !== true || body.restart_required !== true ||
+      !Array.isArray(body.events) || body.events.length > 16 || !(body.next_after === null || id(body.next_after))) {
     throw new Error("Invalid audit history");
   }
   const events = body.events.map(parseAuditEvent);
-  if (events.some((event, index) => index && BigInt(event.id) <= BigInt(events[index - 1].id)) ||
+  if (events.some((event, index) => BigInt(event.id) <= BigInt(events[index - 1]?.id ?? after)) ||
       (body.next_after !== null && (events.length !== 16 || body.next_after !== events.at(-1)?.id))) {
     throw new Error("Invalid audit page");
   }

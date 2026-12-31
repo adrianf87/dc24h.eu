@@ -28,7 +28,7 @@ std::variant<RoutedSearch,SearchRoutingError> SearchRouter::prepare(users::Sessi
     if (const auto* error = std::get_if<SchError>(&checked)) {
         return *error == SchError::no_criteria ? SearchRoutingError::no_criteria : SearchRoutingError::invalid_message;
     }
-    const auto& request = std::get<SchRequest>(checked);
+    auto& request = std::get<SchRequest>(checked);
     search::Audience audience;
     if (message.target) {
         audience.scope = message.type == MessageType::echo ? search::Scope::echo : search::Scope::direct;
@@ -39,7 +39,7 @@ std::variant<RoutedSearch,SearchRoutingError> SearchRouter::prepare(users::Sessi
     auto encoded = serialize(request.message());
     auto* wire = std::get_if<std::string>(&encoded);
     if (!wire) { return SearchRoutingError::invalid_message; }
-    auto frame = share_frame<SearchFrame>(SearchFrame::Passkey{}, request.message(), std::move(*wire));
+    auto frame = share_frame<SearchFrame>(SearchFrame::Passkey{}, std::move(request.message_), std::move(*wire));
     auto attempt = std::make_shared<RoutedSearch::Attempt>();
     if (request.criteria().token) {
         auto prepared = core_.start(sender,*message.source,request.criteria(),now,request.selection(),audience);

@@ -228,7 +228,7 @@ All routes require authentication. JSON keys/protocol errors remain EN/US regard
 
 During accept cooldown, shutdown or restart, `/api/v1/ready` returns 503. The hub API returns 503 with `{"error":"shutting_down"}` for new authenticated write requests until its socket closes.
 
-`network.listeners_started` records completed listener startup and stays true while sockets are bound during cooldown. `network.accepting` requires all listeners to be watched. `network.accept_cooldown` indicates a scheduled retry, and `network.accept_pauses` counts entries into cooldown. `network.connection_capacity_available` reports space under the global connection and session ceilings. These fields are sampled independently of connection activity.
+`network.listeners_started` records completed listener startup and stays true while sockets are bound during cooldown. `network.accepting` requires all listeners to be watched. `network.accept_cooldown` indicates a scheduled retry, and `network.accept_pauses` counts entries into cooldown. `network.connection_capacity_available` reports space under the global connection and session ceilings. Listener flags reflect the current admission state. Counters and capacity come from the last reactor observation.
 
 Build 54 returns decimal strings in `monitoring` for `tracked_ips`, `tracked_ipv6_64` and `tracked_ipv6_48`, plus `history_rejected`, `accept_rate_pauses`, `tls_rate_rejected`, `input_rate_closed` and `parser_work_closed`. The table gauges include active entries and inactive entries with retained history. Each gauge has a ceiling of 65536. Rate pauses count toward `network.accept_pauses`.
 
@@ -242,11 +242,15 @@ Build 54 returns decimal strings in `monitoring` for `tracked_ips`, `tracked_ipv
 }
 ```
 
+The optional `chat_configuration` object in `/api/v1/status` describes the policy applied in the reactor observation. `max_text_bytes` is an integer. The `public_enabled`, `private_enabled`, `actions_enabled`, `welcome_enabled` and `motd_enabled` fields are booleans. `anti_flood` contains the four numeric `[chat]` budget keys or is `null` when the guard is disabled. [Chat configuration](CHAT_CONFIGURATION.md)
+
 The Unix API accepts `application/x-www-form-urlencoded` with `name` for a rename or all three fields for a profile update. The name can contain up to 64 UTF-8 bytes. The single-line `description` and `topic` can contain up to 256 UTF-8 bytes each and can be empty. The hub saves the change and sends it to connected ADC and ADCS clients.
 
 The Stage IV WebAdmin uses `POST /stage4/v1/admin` with operation `hub.profile.set` and the three profile fields. Operation `hub.name.set` accepts `name`. Both require a WebAdmin session, its CSRF token and the configuration permission.
 
 Both profile APIs accept `bot_nickname` and `bot_description` together with the hub fields. These settings are stored in `[hub] profile_file` and appear in the `server` object of the status response.
+
+The bot nickname can contain up to 256 UTF-8 bytes. Names and descriptions must remain NFC when combined with their ADC field names (`NI` and `DE`). Invalid values are rejected before the profile is saved.
 
 Both profile APIs also accept an optional `send_user_info` field alongside `name`, `description` and `topic`. Send the string `"0"` to disable the private login message or `"1"` to enable it. The saved value is returned as a number in `send_user_info` and in `server.hub_send_user_info` on status reads. Omitting the field preserves the saved value.
 
@@ -322,11 +326,13 @@ alpha-0.9.12 does not add a route or a status field. The benchmark runs only ins
 
 alpha-0.9.11 adds a `monitoring` object on this same status response. It is one process sample plus session and latency gauges. Health stays `{"status":"ok"}`. The JSON example above is unchanged. See [Monitoring](MONITORING.md).
 
-Counters are independently sampled atomics, not one transactional snapshot. `core_running` reports the Core lifecycle only, not complete ADC login/readiness. Uptime uses a steady clock from transport/API composition after optional database setup; it is not wall-clock process age. `database.enabled` reports startup configuration. When the hub runs with MariaDB enabled, `database.reachable` reports the most recent availability observation from the database worker, and `database.checked_unix_ms` records its completion time in Unix milliseconds. No request runs SQL. Peer addresses, nicknames, frames, file paths, secrets and administrative settings are never returned. Unknown paths (including query strings) give 404 after authentication; other methods give 405 with `Allow: GET`. HEAD is unsupported (405), with no response body.
+Transport, session and capacity counters describe one reactor observation. Process and database measurements have their own sampling times. `core_running` reports the Core lifecycle only, not complete ADC login/readiness. Uptime uses a steady clock from transport/API composition after optional database setup; it is not wall-clock process age. `database.enabled` reports startup configuration. When the hub runs with MariaDB enabled, `database.reachable` reports the most recent availability observation from the database worker, and `database.checked_unix_ms` records its completion time in Unix milliseconds. No request runs SQL. Peer addresses, nicknames, frames, file paths, secrets and administrative settings are never returned. Unknown paths (including query strings) give 404 after authentication; other methods give 405 with `Allow: GET`. HEAD is unsupported (405), with no response body.
 
 Missing/incorrect authentication gives 401 and `WWW-Authenticate: Bearer realm="dc24h-admin"` before route/method lookup. Error bodies are fixed JSON such as `{"error":"unauthorized"}`, `not_found`, `method_not_allowed`, `bad_request` and `headers_too_large`; no input or exception text is echoed. The token's length/format is not secret, and no remote brute-force resistance is claimed for processes already running as the service UID.
 
 On Linux and Windows, `observation.observed_unix_ms` records when the hub reactor last sampled its counters. The `observation` field appears after the first reactor sample. Local and Remote WebAdmin prefer the hub's `observation_age_ms`, measured with its monotonic clock. For earlier v1 hubs, the adapters subtract the sample timestamp from the host's current wall time and treat a sample up to 100 ms ahead as having an age of 0 ms. Local WebAdmin marks samples at least 15 seconds old as historical. Remote WebAdmin accepts samples up to 10 seconds old.
+
+`observation_uptime_ms` gives the elapsed monotonic time from hub startup to the reactor sample. The local adapter exposes this optional value as `observation.uptime_ms`. Search Monitoring uses it to measure the interval between samples.
 
 ## HTTP subset and resource limits
 
@@ -346,7 +352,7 @@ References: [RFC 9112 HTTP/1.1 framing](https://www.rfc-editor.org/rfc/rfc9112.h
 
 `core::Server(Logger&, TcpServer* = nullptr)` uses non-owning dependencies. `run()` is blocking and single-use; `request_stop()` is thread safe and idempotent, including before startup; `state()` returns the mutex-protected lifecycle state. Network exceptions enter `stopped` before propagating.
 
-`network::Options` includes plaintext/TLS endpoint vectors, TLS credential paths, maximum connections and idle timeout. `parse_endpoint` accepts numeric IPv4:port or bracketed IPv6:port. `TcpServer` validates limits in its constructor, then opens listeners in `run()`. Stop wakes eventfd without closing sockets from another thread. `statistics()` independently samples atomic active/accepted/rejected/received_bytes, ADC counters and ADCS handshake/incomplete counters; it is not a transactional snapshot.
+`network::Options` includes plaintext/TLS endpoint vectors, TLS credential paths, maximum connections and idle timeout. `parse_endpoint` accepts numeric IPv4:port or bracketed IPv6:port. `TcpServer` validates limits in its constructor, then opens listeners in `run()`. Stop wakes eventfd without closing sockets from another thread. `statistics()` returns the last complete reactor observation with the current listener flags and ban-worker health.
 
 `adc::parse_line`, `recognize_command`, `Message`, `ParseResult` and `StreamDecoder::feed/finish/buffered_bytes` are defined in `dc24h/adc/parser.hpp`. See [ADC_PROTOCOL.md](ADC_PROTOCOL.md) for ownership, limits and callback semantics.
 

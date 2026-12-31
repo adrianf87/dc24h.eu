@@ -34,3 +34,11 @@ test("malformed audit pages and unknown actions fail closed",()=>{
  assert.throws(()=>parseAudit({...page([event],null),maintenance:false}));
  assert.throws(()=>parseAudit({...page([event],null),restart_required:false}));
 });
+test("audit pages advance from their requested cursor without rounding IDs", () => {
+  const after = "9007199254740992";
+  const next = { ...event, id: "9007199254740993" };
+  assert.deepEqual(parseAudit(page([next], null), after), page([next], null));
+  assert.deepEqual(parseAudit(page([], null), after), page([], null));
+  assert.throws(() => parseAudit(page([next], null), next.id));
+  assert.throws(() => parseAudit(page([event, next], null), after));
+});

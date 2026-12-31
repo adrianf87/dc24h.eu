@@ -61,12 +61,13 @@ może doprowadzić do naruszenia bezpieczeństwa.
    ```
 
    Narzędzie zawsze łączy się z `localhost:8443` przez HTTPS z kontrolą
-   certyfikatu. Wysyła pięć **nieuwierzytelnionych GET** i sprawdza, że
-   portal działa, dane bez sesji oraz panel administracji pozostają
-   zablokowane, a odpowiedzi mają no-store i nosniff; portal musi zwracać
-   `Content-Type: text/html`. Nie wysyła hasła,
-   TOTP, cookie ani tokenu; odmowa następuje przy przekierowaniu, błędzie
-   certyfikatu lub niespodziewanym sukcesie. Nie zastępuje audytu serwera.
+   certyfikatu. Wysyła pięć **nieuwierzytelnionych żądań GET** i sprawdza
+   typ `text/html` portalu, odpowiedzi JSON odmowy dostępu bez sesji
+   w obu trasach danych oraz niedostępność panelu administracji i
+   `/admin-api`. Każda odpowiedź musi mieć nagłówki no-store i nosniff.
+   Portal i odpowiedzi JSON muszą deklarować pojedynczy typ treści
+   z opcjonalnym parametrem kodowania UTF-8.
+   Kontrola wykrywa przekierowania, błędy certyfikatu i nieoczekiwany sukces.
 6. Otwórz na tej samej stacji `https://localhost:8443/remote.html`.
    Zaufaj certyfikatowi poprawną metodą systemową — **nie** ignoruj
    ostrzeżeń TLS. Zaloguj się hasłem i TOTP, potwierdź wyłącznie zbiorcze

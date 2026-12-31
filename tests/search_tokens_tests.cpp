@@ -151,6 +151,41 @@ void core_lifecycle() {
     auto hash = start(core,wire.criteria());
     require(hash.plan().query().data().tth == TthRoot{} && hash.handle().token() == "Żółw token", "SCH/TTH token projection changed");
     require(core.prune_searches(at(60)) == 1 && std::get<TokenError>(core.dispatch(hash,sink,at(60))) == TokenError::inactive_search, "Expired search dispatched");
+    const auto expiring = start(core, query(), at(60));
+    const Core::Sink expire = [&](auto, const Plan&) {
+        require(core.expire_searches(at(120)) == 1, "Expected the current token to expire inside the sink");
+        return true;
+    };
+    require(std::get<DispatchReport>(core.dispatch(expiring, expire, at(60))) == DispatchReport{1,0,0,2},
+            "Expiry during dispatch did not stop pending deliveries");
+}
+void refusal_before_fanout() {
+    users::SessionManager sessions(300);
+    for (std::uint64_t n = 1; n <= 300; ++n) { add(sessions, n); }
+    Core core(sessions, {1, 1, 60s});
+    const auto active = start(core);
+    const auto fresh = query("fresh token");
+    const Selection selection{{}, {"TCP6"}};
+    const Audience direct{Scope::direct, id(2)};
+
+    // Measure the allocations for validating a directed request with the
+    // same criteria. Refusing the broadcast must fit the same small budget.
+    long budget = 0;
+    for (; budget < 50; ++budget) {
+        allocation_budget = budget;
+        try {
+            const auto refused = core.start(id(1), "SID1", fresh, at(0), selection, direct);
+            allocation_budget = -1;
+            require(std::get<TokenError>(refused) == TokenError::total_limit, "Expected a token limit refusal");
+            break;
+        } catch (const std::bad_alloc&) { allocation_budget = -1; }
+    }
+    require(budget < 50, "Could not measure directed refusal allocations");
+    allocation_budget = budget;
+    const auto refused = core.start(id(1), "SID1", fresh, at(0), selection);
+    allocation_budget = -1;
+    require(std::get<TokenError>(refused) == TokenError::total_limit, "Token refusal traversed the broadcast audience");
+    require(core.complete(active) && start(core, fresh).handle().search().id == 2, "Refused search consumed a generation");
 }
 void allocation_campaigns() {
     users::SessionManager sessions(2); add(sessions,1); const auto token = std::string(128,'x');
@@ -180,7 +215,8 @@ void allocation_campaigns() {
 }
 } // namespace
 int main() {
-    try { validation_and_scopes(); bounds_cleanup_and_exhaustion(); lifetime_and_domains(); core_lifecycle(); allocation_campaigns();
+    try { validation_and_scopes(); bounds_cleanup_and_exhaustion(); lifetime_and_domains(); core_lifecycle();
+        refusal_before_fanout(); allocation_campaigns();
         std::cout << "PASS: session-bound search tokens, deadlines, generations, Core lifecycle and allocation rollback\n";
     } catch (const std::exception& error) { allocation_budget = -1; std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }

@@ -1,13 +1,15 @@
-# Remote WebAdmin — dc24h.eu RC.2 Build 88
+# Remote WebAdmin — dc24h.eu RC.2 Build 96
 
-Build `0.9.20-rc.2+build.88` keeps the loopback HTTPS gateway and its five
+Build `0.9.20-rc.2+build.96` provides the loopback HTTPS gateway and its five
 core routes for sign-in, session inspection, aggregate monitoring and logout.
 The existing passkey routes manage authentication devices. Each call to the
 private C++ API has a four-second deadline. A successful response must contain
 one `Content-Type` header with `application/json` and an optional UTF-8 charset.
 Invalid, oversized or interrupted status responses return 503 without metrics.
-The local Vite adapter and the Stage IV bridge use the same JSON reader. It
-checks UTF-8 and clears the byte buffers when a response succeeds or fails.
+For password plus TOTP login, the gateway returns a fixed 503 response if
+the password authority is unreachable or sends an invalid proof response.
+The local Vite adapter and the native Stage IV bridge enforce the same JSON
+media type. Both erase their buffered response bytes when releasing them.
 
 A login challenge is bound to the session present when it was issued, including
 when the browser was signed out. A change to that session requires a fresh
@@ -20,6 +22,9 @@ authorization. Losing either store invalidates browser sessions and withholds
 the result. Device writes require fresh authentication at the time of the
 write. The gateway rejects WebAuthn ceremonies from cross-origin contexts.
 The Apache vhost requires `localhost` SNI and the `localhost:8443` Host header.
+It rejects query delimiters on API routes and uses an explicit loopback proxy
+mapping for the allowed routes. The gateway verifies the format of its own
+audit records before accepting an existing log or publishing an archive.
 
 The installer ships `remote-private-init.mjs`, `remote-mfa-tool.mjs` and
 `remote-passkey-recovery.mjs` in `/opt/dc24h/webadmin/dist/`. With the gateway
@@ -30,6 +35,8 @@ options in the corresponding procedure. [TOTP maintenance](BETA_0.4_STAGE_I.md) 
 ## Native Windows Server, Build 94
 
 The optional `dc24h-remote` service exposes the private read-only portal at `https://localhost:8443`. Run the database-enabled package with Node.js 24 LTS in `%ProgramFiles%\nodejs` and the [Stage IV account service](STAGE_IV_DEDICATED_SERVICE.md). The remote service uses its own Windows virtual identity and separate authenticated named pipes for C++ password proof, authorization and read-only live metrics. The browser uses the same password plus TOTP or password plus WebAuthn sign-in and device management.
+
+Build 96 accepts TLS 1.3 and TLS 1.2 with ECDHE and AES-GCM or ChaCha20-Poly1305.
 
 1. In a maintenance window, stop the hub, the Stage IV account service and its public gateway. Prepare private UTF-8 JSON with a `tls` object containing `certificate` and `key` as PEM strings. Use a valid dedicated server certificate with DNS SAN `localhost`, and establish certificate trust on any client that uses the portal. Run elevated PowerShell on the server.
 

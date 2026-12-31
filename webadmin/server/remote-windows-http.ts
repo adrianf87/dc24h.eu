@@ -7,6 +7,13 @@ import { TLSSocket } from "node:tls";
 import { WEBADMIN_VERSION } from "../src/lib/status.ts";
 
 const assetPath = /^assets\/[A-Za-z0-9._-]+\.(?:js|css|woff2|svg|png)$/;
+const cipherSuites = [
+  "TLS_AES_256_GCM_SHA384",
+  "TLS_CHACHA20_POLY1305_SHA256",
+  "TLS_AES_128_GCM_SHA256",
+  "ECDHE+AESGCM",
+  "ECDHE+CHACHA20",
+].join(":");
 const types = new Map([[".js", "text/javascript"], [".css", "text/css"], [".html", "text/html; charset=utf-8"],
   [".woff2", "font/woff2"], [".svg", "image/svg+xml"], [".png", "image/png"]]);
 
@@ -52,7 +59,7 @@ export function remoteWindowsHttps({ origin, certificate, key }: { origin: strin
       identity.checkHost(url.hostname, { subject: "never", wildcards: false }) !== url.hostname ||
       Date.now() < Date.parse(identity.validFrom) || Date.now() >= Date.parse(identity.validTo))
     throw Error("A certificate for the localhost Remote WebAdmin origin is required");
-  const server = createServer({ cert: certificate, key, minVersion: "TLSv1.2", handshakeTimeout: 5000,
+  const server = createServer({ cert: certificate, key, minVersion: "TLSv1.2", ciphers: cipherSuites, handshakeTimeout: 5000,
     maxHeaderSize: 16_384, keepAliveTimeout: 2000,
   }, (req, res) => {
     if (!(req.socket instanceof TLSSocket) || req.socket.remoteAddress !== "127.0.0.1" || req.socket.servername !== "localhost" ||

@@ -1,6 +1,6 @@
 # GitHub Actions CI
 
-[Windows Server 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
+[Windows Server 2019, 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
 
 The ncdc cross-interface fixtures reserve ports on both loopback addresses, retaining the conflicting listener until the client is ready. Allocation-only EADDRINUSE collisions choose a fresh pair with bounded retries; test failures are never retried. `integration.ncdc_ports` covers deterministic TCP/UDP collisions and cleanup.
 
@@ -8,7 +8,7 @@ The `Check status` workflow runs on GitHub-hosted `ubuntu-22.04`, `ubuntu-24.04`
 
 The application job builds C++ Release, runs the full CTest inventory including hosted systemd tests, builds and tests WebAdmin with Node.js 24, and runs Chromium/Playwright on each Ubuntu image. It runs both a runtime-only audit and `npm audit --include=dev --include=prod --audit-level=high`. ASan and UBSan run on all three images and jointly gate `CI (C++ and WebAdmin)`. Separate workflows cover CodeQL, bounded TSAN and fuzzing, Stage III offline and loopback qualification, and Stage IV storage and integration tests. Public Stage III probes run on Ubuntu 22.04 only after manual Owner dispatch. [Dependencies](DEPENDENCIES.md) · [Beta baseline](BETA.md)
 
-The Stage V security and end-to-end workflow runs isolated checks for C++, WebAdmin, Chromium, and the MariaDB-backed public gateway on all three Ubuntu images. Pull requests with relevant source, configuration, or test changes use the PR head. Pushes to `main` qualify the resulting main commit. The reports include the source SHA, a SHA-256 manifest, and separate outcomes for service installation, MariaDB-backed C++ authorization, and SMTP. [Stage V workflow](../../.github/workflows/stage5-security-e2e.yml)
+The Stage V security and end-to-end workflow runs isolated checks for C++, WebAdmin, Chromium, and the MariaDB-backed public gateway on all three Ubuntu images. Pull requests with relevant source, configuration, or test changes use the PR head. Pushes to `main` qualify the resulting main commit. Every required native test must appear in the CTest JUnit report with a passing result. The reports include the source SHA, a SHA-256 manifest, and separate outcomes for service installation, MariaDB-backed C++ authorization, ncdc certificate pins, loopback endurance, and SMTP. After the runner image and checkout pass verification, `qualification.json` records the GitHub Actions run ID, attempt number, and Ubuntu image. [Stage V workflow](../../.github/workflows/stage5-security-e2e.yml) · [Required native tests](../../.github/stage5-ubuntu-native-tests.json)
 
 The Stage IV installer test builds the native programs the installation inventory requires, including `dc24h-service-controller`. It checks install, reinstall, refusal and rollback on all three Ubuntu images. [Stage IV workflow](../../.github/workflows/public-stage4-design.yml)
 
@@ -16,10 +16,11 @@ Concurrency uses one group per workflow and ref with `cancel-in-progress: false`
 
 ## Windows Server 2022 and 2025 x64
 
-The `Windows Server` workflow runs on Build 94 pushes and on pull requests to
-`main`. Both images test the native hub, MariaDB, a Build 93 upgrade with rollback,
-and Local, Stage IV and Remote WebAdmin. The Windows services use the Node.js 24
-runtime selected by CI. [Windows workflow](../../.github/workflows/windows.yml)
+The `Windows Server` workflow runs on pushes and pull requests targeting `main`
+or the Build 92–96 release branches. Both images test the native hub, MariaDB,
+a Build 95 upgrade with rollback, and Local, Stage IV and Remote WebAdmin.
+The Windows services use the Node.js 24 runtime selected by CI.
+[Windows workflow](../../.github/workflows/windows.yml)
 
 The `Main Branch Protection` ruleset requires both GitHub Actions checks on the current PR commit.
 
@@ -28,6 +29,30 @@ The `Main Branch Protection` ruleset requires both GitHub Actions checks on the 
 
 GitHub requires a successful run for each check in the repository within the last
 seven days. [GitHub required checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+
+## Windows Server 2019 — QEMU/KVM qualification
+
+The `Windows Server 2019 qualification` workflow installs an x64 evaluation guest
+from a SHA-256-pinned Microsoft ISO on a GitHub-hosted Ubuntu 24.04 runner with KVM.
+It runs on pushes and pull requests targeting `main` or the Build 92–96 release
+branches and supports manual dispatch. The guest verifies Windows build 17763 and
+the source SHA. It runs the portable MSVC tests, WebAdmin builds, contract and
+Chromium tests, native CTest and the database-free build. It also runs the shared
+Windows installer, ADC, ADCS, MariaDB, upgrade, rollback and Local, Stage IV and
+Remote WebAdmin checks. The fixture on build 17763 verifies and copies the original
+Build 95 payload and starts the old hub through SCM. The candidate installer runs
+the upgrade plan, rolls back a failed service startup, and applies a successful upgrade.
+[Workflow](../../.github/workflows/windows-2019-qualification.yml) · [Microsoft evaluation media](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2019)
+
+Use the check name `Windows Server 2019 QEMU/KVM — Full Qualification` in the
+`Main Branch Protection` ruleset. The check verifies the source SHA, run ID and
+attempt, host and guest identity, and checksums for both reports and the CTest
+results. The guest report records how Build 95 was prepared and its inventory
+checksum. The check publishes `qualification.json` and `SHA256SUMS` in the
+`windows-2019-full-qualification-<run-id>-<attempt>` artifact. The tested ZIP is in
+`dc24h-windows-2019-x64-<attempt>`. To regenerate evidence, rerun all workflow jobs together.
+On failure, `failure.log` in the `windows-2019-boot-diagnostics-<attempt>` artifact
+records the failed phase and exit code.
 
 ## Debian 11, 12 and 13 — QEMU/KVM qualification
 

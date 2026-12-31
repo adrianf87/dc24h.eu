@@ -116,14 +116,16 @@ public:
     void check() const {
         for (const auto& child : children_) {
             siginfo_t status{};
-            if (::waitid(P_PID, static_cast<id_t>(child.pid), &status, WEXITED | WNOHANG | WNOWAIT) < 0) {
-                if (errno == EINTR) {
-                    continue;
-                }
+            int result;
+            do {
+                result = ::waitid(P_PID, static_cast<id_t>(child.pid), &status, WEXITED | WNOHANG | WNOWAIT);
+            } while (result < 0 && errno == EINTR);
+            if (result < 0) {
                 throw std::runtime_error("Cannot check " + child.name);
             }
             if (status.si_pid != 0) {
-                throw std::runtime_error(child.name + " exited");
+                const char* reason = status.si_code == CLD_EXITED ? " exited with code " : " exited on signal ";
+                throw std::runtime_error(child.name + reason + std::to_string(status.si_status));
             }
         }
     }
@@ -167,6 +169,9 @@ void supervise(std::vector<Program> programs, const std::filesystem::path& auth_
         while (!stopping) {
             children.check();
             if (probe()) {
+                if (!stopping) {
+                    children.check();
+                }
                 return !stopping;
             }
             if (std::chrono::steady_clock::now() >= deadline) {

@@ -26,7 +26,7 @@ Poniżej pozostaje 19 liczników łącznych, wskaźnik okien tokenów i 16 ustaw
 
 `lib/search-monitoring.ts` przechowuje do **30 obserwacji**, czyli najwyżej 29 przedziałów. Każda ma własną dozwoloną kopię 19 liczników łącznych, wersję/czas pracy serwera i monotoniczny czas przeglądarki. Pomija wskaźnik okien tokenów, konfigurację i nieznane pola API. Wspólny hook `useHub` zachowuje tę ograniczoną historię przy nawigacji i zmianie języka. Nie zapisuje jej w local/session storage, bazie ani historii serwera.
 
-Tempo jest szacunkiem: `(nowy licznik - poprzedni licznik) / czas w sekundach`. `performance.now()` przeglądarki mierzy odstęp między poprawnie odczytanymi odpowiedziami; czas pracy serwera służy jedynie do wykrywania zerowania. Są to średnie obserwowane w przedziale, nie chwilowe obciążenie, skonfigurowane limity ani tempo dostarczania przez sieć. Liczniki API są próbkowane niezależnie; nie wymaga się zgodności sum odebrań i wyników końcowych.
+Tempo to różnica licznika podzielona przez liczbę sekund między obserwacjami. Gdy API podaje `observation_uptime_ms`, WebAdmin wyznacza odstępy i pozycje na wykresie według monotonicznego zegara reaktora. Dla starszych API przeglądarka używa `performance.now()` w chwili odebrania odpowiedzi. Czas pobierania i parsowania odpowiedzi nie wpływa na odstępy mierzone przez reaktor.
 
 | Widok | Różnice liczników |
 | --- | --- |
@@ -37,11 +37,11 @@ Tempo jest szacunkiem: `(nowy licznik - poprzedni licznik) / czas w sekundach`. 
 
 Odrzucone próby obejmują walidację/stan/źródło/politykę i limity nadawcy/odbiorcy. Nie dodaje się do nich odrzuconych kopii kolejek, ignorowanych zapytań ani błędów wewnętrznych. Jedno zapytanie może zakolejkować wiele kopii. Szczegóły łączne pozostają dostępne do rozróżniania wyników.
 
-Pierwsza migawka stanowi punkt początkowy: cztery karty pokazują kreski, a wykres oczekuje na dwie obserwacje. Równe liczniki w następnym przedziale poprawnie dają zero. Odczyty częstsze niż **sekunda** aktualizują zwykłą migawkę, ale nie dopisują obserwacji; ich przyrosty zostają później uwzględnione względem zachowanego punktu początkowego. Przyjmowane są odstępy do **15 sekund**. Dłuższa przerwa, cofnięcie czasu, zmiana wersji, spadek czasu pracy lub któregokolwiek z **19** liczników rozpoczyna nowe okno bez ujemnych wartości i linii łączącej zerowanie. Spadek wskaźnika okien tokenów nie zeruje historii tempa.
+Pierwsza migawka wyznacza punkt początkowy. Cztery wartości tempa pojawiają się po drugiej obserwacji. Stałe liczniki w tym przedziale oznaczają zerową aktywność. Próbki oddalone o mniej niż **sekundę** aktualizują migawkę, a ich przyrost trafia do kolejnego przedziału. Przeglądarka rozpoczyna nowe okno po zmianie metody pomiaru, przerwie ponad **15 sekund**, cofnięciu znacznika czasu, zmianie wersji, spadku czasu pracy lub któregokolwiek z **19 liczników łącznych**. Wskaźnik okien tokenów jest niezależny od tych pomiarów.
 
 Błąd HTTP, timeout, błędna odpowiedź, niebezpieczna liczba lub brak rozszerzenia wyszukiwania czyści obserwacje. Starsze API bez `search` zachowuje stan niedostępnych danych. Powrót połączenia zaczyna nowe okno. Anulowane poprzednie żądanie nie może wyczyścić stanu nowszego. Brakujące przedziały nie są zastępowane zerami ani łączone ponad awarią.
 
-Wyłączenie automatycznego odpytywania zachowuje ostatni przedział i jawnie pokazuje wstrzymanie. Odświeżanie ręczne nadal działa. **Wyczyść lokalne obserwacje** usuwa tylko historię tej przeglądarki, bez żądania zapisu i bez zmiany liczników/ustawień serwera. Następny odczyt ustala nowy punkt początkowy. Przeładowanie strony też usuwa obserwacje. Eksport pozostaje oczyszczoną migawką łączną API, bez czasów przeglądarki i wyliczonej historii.
+Wyłączenie automatycznego odpytywania zachowuje ostatni przedział oraz pokazuje stan wstrzymania. Podczas automatycznego odpytywania przestarzała próbka reaktora jest oznaczona jako historyczna. Odświeżanie ręczne również zbiera obserwacje. **Wyczyść lokalne obserwacje** zeruje historię przeglądarki, a kolejny przyjęty odczyt wyznacza punkt początkowy. Przeładowanie strony rozpoczyna nową historię. Eksport zawiera dozwolone pola zbiorczej migawki API.
 
 Wykrywanie restartu używa dostępnych sygnałów wersji/czasu pracy/liczników. Restart, po którym wszystkie liczniki i czas pracy zdążyły dogonić poprzednie wartości, jest nierozróżnialny w tym kontrakcie. Nie dodano identyfikatora procesu/epoki ani trwałej usługi monitoringu.
 

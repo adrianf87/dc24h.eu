@@ -359,6 +359,8 @@ test("hublist API validates numbered mutations and the target projection", () =>
     registration_interval: 21600, address: "", website: "", network: "", owner: "",
     published: [], registration: null, targets: [target] };
   assert.equal(parseHublistSettings(data).entries, undefined);
+  assert.throws(() => parseHublistSettings({ ...data, network: "\u0301Sieć" }));
+  assert.throws(() => parseHublistSettings({ ...data, owner: "\u0300Właściciel" }));
   const entries = [null, { address: "", port: null, target: null }, null, null,
     { address: "registry.example.test", port: 2501, target }];
   assert.deepEqual(parseHublistSettings({ ...data, entries }).entries, entries);

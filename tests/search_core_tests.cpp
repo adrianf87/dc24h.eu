@@ -158,7 +158,8 @@ void state_and_ownership() {
 void recipients_and_features() {
     users::SessionManager sessions(400); add(sessions,1,3,{"BASE","TCP4"}); Core core(sessions);
     for (std::uint64_t value=2; value<=270; ++value) { add(sessions,value,3,value%2==0 ? std::vector<std::string>{"BASE","TCP4"} : std::vector<std::string>{"BASE","TCP6"}); }
-    add(sessions,271,0); add(sessions,272,1); add(sessions,273,2); add(sessions,274);
+    add(sessions,271,0); add(sessions,272,1);
+    add(sessions,273,2,{"BASE","TCP4"}); add(sessions,274,3,{"BASE","TCP4"});
     require(!sessions.begin_close(id(274),users::CloseCause::shutdown,{}), "Close failed");
     auto all=prepare(core);
     require(all.recipients().size()==270 && all.recipients().front()==id(1) && all.recipients().back()==id(270), "Multipage selection includes unready or skips ready source");

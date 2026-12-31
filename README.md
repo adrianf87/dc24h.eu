@@ -8,11 +8,13 @@ dc24h.eu is a Direct Connect hub with IPv4 and IPv6 support for both ADC (`adc:/
 
 The Build 84 source update makes Search Core hold the original recipient plan and token generation throughout dispatch. [Search Core (EN)](doc/us/SEARCH_CORE.md) · [PL](doc/pl/SEARCH_CORE.md)
 
-The Build 59–64 acceptance checklist tracks installation, recovery and release evidence. [EN](doc/us/RC2_ACCEPTANCE.md) · [PL](doc/pl/RC2_ACCEPTANCE.md)
+The Build 96 checklist covers Owner approval and rollback for the private Remote WebAdmin pilot. [EN](doc/us/SERVER_UPGRADE.md#build-96-manual-approval-and-rollback) · [PL](doc/pl/SERVER_UPGRADE.md#build-96-i-ręczna-zgoda-na-uruchomienie-oraz-wycofanie)
+
+The Build 59–64 acceptance checklist records earlier installation, recovery and release evidence. [EN](doc/us/RC2_ACCEPTANCE.md) · [PL](doc/pl/RC2_ACCEPTANCE.md)
 
 - **Hub** — C++20, OpenSSL, and MariaDB for persistent account data.
 - **WebAdmin** — React and TypeScript with Vite tooling, backed by a loopback Node.js/TypeScript gateway and Apache2 HTTPS.
-- **Windows Server 2022 and 2025 x64** — native ADC/ADCS and SCM services, shared hub policies, MariaDB, Stage IV management, private Remote WebAdmin, GeoLite2, and offline backup and recovery. [Windows installation (EN)](doc/us/WINDOWS.md) · [PL](doc/pl/WINDOWS.md)
+- **Windows Server 2019, 2022 and 2025 x64** — native ADC/ADCS and SCM services, shared hub policies, MariaDB, Stage IV management, private Remote WebAdmin, GeoLite2, and offline backup and recovery. [Windows installation (EN)](doc/us/WINDOWS.md) · [PL](doc/pl/WINDOWS.md)
 - **Linux targets** — Debian 11, 12 and 13, and Ubuntu 22.04, 24.04, and 26.04 LTS.
 - **TLS operations** — Certbot and systemd for the approved Ubuntu deployment. [Operator guide (EN)](doc/us/TLS_AUTO_RENEWAL.md) · [PL](doc/pl/TLS_AUTO_RENEWAL.md)
 
@@ -20,7 +22,7 @@ The Build 59–64 acceptance checklist tracks installation, recovery and release
 
 [![dc24h.eu Check status on main](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml)
 
-GitHub Actions runs the C++ and WebAdmin checks on hosted Ubuntu runners. Separate QEMU/KVM workflows qualify Debian 11, 12 and 13. [Windows CI](https://github.com/adrianf87/dc24h.eu/actions/workflows/windows.yml) tests the two Windows Server images. Check the run for the commit you plan to use. [GitHub Actions](https://github.com/adrianf87/dc24h.eu/actions) · [Ubuntu CI](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml) · [Debian qualification](https://github.com/adrianf87/dc24h.eu/actions/workflows/debian-vm-stage5.yml) · [CI guide (EN)](doc/us/GITHUB_CI.md) · [PL](doc/pl/GITHUB_CI.md)
+GitHub Actions runs the C++ and WebAdmin checks on hosted Ubuntu runners. Separate QEMU/KVM workflows qualify Debian 11, 12 and 13 and Windows Server 2019. Windows Server 2022 and 2025 use native hosted runners. Check the run for the commit you plan to use. [GitHub Actions](https://github.com/adrianf87/dc24h.eu/actions) · [Ubuntu CI](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml) · [Debian qualification](https://github.com/adrianf87/dc24h.eu/actions/workflows/debian-vm-stage5.yml) · [Windows Server 2019](.github/workflows/windows-2019-qualification.yml) · [Windows Server 2022 and 2025](.github/workflows/windows.yml) · [CI guide (EN)](doc/us/GITHUB_CI.md) · [PL](doc/pl/GITHUB_CI.md)
 
 Build 89 adds a Debian 11 amd64 profile for native builds, installation and upgrading. Bullseye is available for manual Stage I–V KVM qualification. [Installer profile](doc/us/INSTALLATION.md#debian-11-amd64) · [CI coverage](doc/us/GITHUB_CI.md#debian-11-bullseye)
 

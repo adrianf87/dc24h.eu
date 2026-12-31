@@ -102,25 +102,25 @@ struct Options {
 };
 
 struct Statistics {
-    std::size_t active;
-    std::uint64_t accepted;
-    std::uint64_t rejected;
-    std::uint64_t received_bytes;
-    std::uint64_t adc_frames;
-    std::uint64_t adc_unknown;
-    std::uint64_t adc_invalid;
-    std::uint64_t adc_keepalives;
-    std::uint64_t adcs_handshakes;
-    std::uint64_t adcs_incomplete;
-    std::uint64_t security_rejected;
-    std::uint64_t security_closed;
+    std::size_t active{};
+    std::uint64_t accepted{};
+    std::uint64_t rejected{};
+    std::uint64_t received_bytes{};
+    std::uint64_t adc_frames{};
+    std::uint64_t adc_unknown{};
+    std::uint64_t adc_invalid{};
+    std::uint64_t adc_keepalives{};
+    std::uint64_t adcs_handshakes{};
+    std::uint64_t adcs_incomplete{};
+    std::uint64_t security_rejected{};
+    std::uint64_t security_closed{};
     std::uint64_t closed{};
     std::uint64_t sent_bytes{};
     std::size_t peak_connections{};
     std::size_t online_users{};
     std::size_t peak_online_users{};
     std::uint64_t successful_logins{};
-    // Current phase gauges and accept-to-ready latency. Independently sampled.
+    // Current phase gauges and accept-to-ready latency.
     std::uint64_t sessions_accepted{}, sessions_negotiating{}, sessions_identified{};
     std::uint64_t sessions_ready{}, sessions_closing{}, sessions_closed{};
     std::uint64_t sessions_created{}, sessions_completed{};
@@ -139,6 +139,7 @@ struct Statistics {
     std::optional<users::CapacityStatus> user_capacity_status{};
     std::optional<std::int64_t> observed_unix_ms{};
     std::optional<std::chrono::steady_clock::time_point> observed_at{};
+    std::optional<chat::EffectiveSettings> chat_settings{};
 };
 
 class TcpServer final {
@@ -154,7 +155,7 @@ public:
     void run(const std::function<void()>& ready = {}, const std::function<void()>& draining = {});
     // Thread-safe, idempotent, retained before run(). Wakes epoll via eventfd.
     void request_stop() noexcept;
-    // Atomic counters; fields are independently sampled, not a transaction.
+    // Last complete reactor observation, with current listener and ban-worker state.
     [[nodiscard]] Statistics statistics() const noexcept;
     // Startup completed and the entire configured listener set is watched.
     // False during accept cooldown and shutdown. Independent of free slots.
@@ -175,7 +176,7 @@ public:
     void note_ban_refresh(bool success) noexcept;
     // Bounded single-slot handoff; the reactor alone changes live sessions.
     [[nodiscard]] bool run_moderation(std::function<void(adc::LoginHub&)> action);
-    // Plain copy of ready sessions. The mutex guards this copy only.
+    // Plain copy of ready sessions from the reactor's last publication.
     // Session models stay on the reactor thread.
     [[nodiscard]] users::PresenceDirectory presence() const;
     [[nodiscard]] std::optional<hublist::Statistics> hublist_statistics(
@@ -195,10 +196,6 @@ private:
     std::atomic<bool> used_{false};
     enum class ListenerState { inactive, accepting, cooldown };
     std::atomic<ListenerState> listener_state_{ListenerState::inactive};
-    std::atomic<std::uint64_t> accept_pauses_{0};
-    std::atomic<std::uint64_t> tracked_ips_{0}, tracked_ipv6_64_{0}, tracked_ipv6_48_{0};
-    std::atomic<std::uint64_t> history_rejected_{0}, accept_rate_pauses_{0}, tls_rate_rejected_{0};
-    std::atomic<std::uint64_t> input_rate_closed_{0}, parser_work_closed_{0};
     mutable std::mutex hublist_mu_;
     std::shared_ptr<const hublist::Settings> sampled_hublist_;
     hublist::Statistics hublist_statistics_;
@@ -207,39 +204,11 @@ private:
     std::shared_ptr<const bans::Directory> pending_bans_;
     std::shared_ptr<const adc::AuthenticationSource> pending_authentication_;
     std::atomic<bool> ban_degraded_{false};
-    std::atomic<std::uint64_t> ban_reads_{0},ban_failures_{0},ban_applied_{0},ban_closed_{0};
+    std::atomic<std::uint64_t> ban_reads_{0},ban_failures_{0};
     std::atomic<bans::Timestamp> ban_last_success_{0};
-    std::atomic<std::size_t> active_{0};
-    std::atomic<std::uint64_t> accepted_{0};
-    std::atomic<std::uint64_t> rejected_{0};
-    std::atomic<std::uint64_t> received_bytes_{0};
-    std::atomic<std::uint64_t> adc_frames_{0};
-    std::atomic<std::uint64_t> adc_unknown_{0};
-    std::atomic<std::uint64_t> adc_invalid_{0};
-    std::atomic<std::uint64_t> adc_keepalives_{0};
-    std::atomic<std::uint64_t> adcs_handshakes_{0};
-    std::atomic<std::uint64_t> adcs_incomplete_{0};
-    std::atomic<std::uint64_t> security_rejected_{0};
-    std::atomic<std::uint64_t> security_closed_{0};
-    std::atomic<std::uint64_t> closed_{0}, sent_bytes_{0};
-    std::atomic<std::size_t> peak_connections_{0}, online_users_{0}, peak_online_users_{0};
-    std::atomic<std::uint64_t> successful_logins_{0};
-    std::atomic<std::uint64_t> sessions_accepted_{0}, sessions_negotiating_{0}, sessions_identified_{0};
-    std::atomic<std::uint64_t> sessions_closing_{0}, sessions_closed_{0};
-    std::atomic<std::uint64_t> sessions_created_{0}, sessions_completed_{0};
-    std::atomic<std::uint64_t> login_samples_{0}, login_last_ms_{0}, login_max_ms_{0};
-    std::atomic<std::uint64_t> reactor_samples_{0}, reactor_last_ms_{0}, reactor_max_ms_{0};
-    std::atomic<std::int64_t> observed_unix_ms_{0};
-    std::atomic<std::chrono::steady_clock::time_point> observed_at_{};
-    std::array<std::atomic<std::uint64_t>, chat::statistic_names.size()> chat_statistics_{};
-    std::array<std::atomic<std::uint64_t>, search::statistic_names.size()> search_statistics_{};
-    std::atomic<std::uint64_t> tracked_searches_{};
-    std::array<std::atomic<std::uint64_t>, transfers::statistic_names.size()> transfer_statistics_{};
-    std::array<std::atomic<std::uint64_t>, admin::kick_statistic_names.size()> kick_statistics_{};
-    std::array<std::atomic<std::uint64_t>, admin::mute_statistic_names.size()> mute_statistics_{};
-    mutable std::mutex user_snapshot_mu_;
+    mutable std::mutex snapshot_mu_;
+    Statistics published_statistics_{};
     users::PresenceDirectory presence_{};
-    std::optional<users::CapacityStatus> user_capacity_status_{};
 };
 
 } // namespace dc24h::network

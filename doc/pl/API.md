@@ -241,11 +241,15 @@ Build 54 zwraca w `monitoring` ciągi dziesiętne `tracked_ips`, `tracked_ipv6_6
 }
 ```
 
+Opcjonalny obiekt `chat_configuration` w `/api/v1/status` opisuje ustawienia zastosowane w migawce reaktora. `max_text_bytes` jest liczbą całkowitą. Pola `public_enabled`, `private_enabled`, `actions_enabled`, `welcome_enabled` i `motd_enabled` mają wartości logiczne. `anti_flood` zawiera cztery liczbowe klucze budżetów z `[chat]` lub `null`, gdy limiter jest wyłączony. [Konfiguracja czatu](CHAT_CONFIGURATION.md)
+
 Lokalne API Unix przyjmuje `application/x-www-form-urlencoded` z polem `name` przy zmianie nazwy lub ze wszystkimi trzema polami przy zmianie profilu. Nazwa może mieć do 64 bajtów UTF-8. Pola `description` i `topic` przyjmują po 256 bajtów UTF-8 w jednym wierszu i mogą zostać puste. Hub zapisuje i rozsyła zmianę połączonym klientom ADC i ADCS.
 
 WebAdmin etapu IV wysyła `POST /stage4/v1/admin` z operacją `hub.profile.set` i trzema polami profilu. Operacja `hub.name.set` przyjmuje pole `name`. Obie wymagają sesji WebAdmina, tokena CSRF i uprawnienia do konfiguracji.
 
 Do zapisu profilu można dołączyć jednocześnie `bot_nickname` i `bot_description` w obu interfejsach API. Pola zapisują się w `[hub] profile_file` i są dostępne w obiekcie `server` odpowiedzi statusu.
+
+Nick bota może mieć do 256 bajtów UTF-8. Nazwy i opisy muszą zachować formę NFC po połączeniu z nazwą pola ADC (`NI` lub `DE`). Błędne wartości są odrzucane przed zapisem profilu.
 
 Oba interfejsy API profilu przyjmują też opcjonalne pole `send_user_info` obok `name`, `description` i `topic`. Wartość tekstowa `"0"` wyłącza prywatną wiadomość po zalogowaniu, a `"1"` ją włącza. API zwraca zapisaną wartość jako liczbę w `send_user_info` oraz w `server.hub_send_user_info` odpowiedzi statusu. Pominięcie pola zachowuje zapisaną wartość.
 
@@ -321,9 +325,11 @@ alpha-0.9.12 nie dodaje trasy ani pola statusu. Pomiar działa tylko w swoim te�
 
 alpha-0.9.11 dodaje obiekt `monitoring` w tej samej odpowiedzi statusu. To jedna próbka procesu oraz liczniki sesji i opóźnień. Health pozostaje `{"status":"ok"}`. Powyższy przykład JSON pozostaje bez zmian. Zobacz [Monitorowanie](MONITORING.md).
 
-Liczniki są niezależnymi odczytami atomowymi, nie jedną transakcją. `core_running` podaje tylko stan Core, nie pełne logowanie/gotowość ADC. Uptime pochodzi z zegara monotonicznego od przygotowania transportu/API po opcjonalnym połączeniu bazy; nie jest wiekiem procesu według zegara ściennego. `database.enabled` opisuje konfigurację startową. W hubie z włączoną MariaDB pole `database.reachable` zwraca ostatni wynik sprawdzenia dostępności przez wątek bazy. Pole `database.checked_unix_ms` podaje czas zakończenia tej próby w milisekundach od epoki Unix. Żądania nie wykonują SQL. API nie zwraca adresów klientów, nicków, ramek, ścieżek, sekretów ani ustawień administracyjnych. Nieznane ścieżki (również query string) dają 404 po autoryzacji; inne metody dają 405 i `Allow: GET`. HEAD jest nieobsługiwane (405), bez treści odpowiedzi.
+Liczniki transportu, sesji i wykorzystania limitów pochodzą z jednej próbki reaktora. Pomiary procesu i bazy mają własne czasy odczytu. `core_running` podaje tylko stan Core, nie pełne logowanie/gotowość ADC. Uptime pochodzi z zegara monotonicznego od przygotowania transportu/API po opcjonalnym połączeniu bazy; nie jest wiekiem procesu według zegara ściennego. `database.enabled` opisuje konfigurację startową. W hubie z włączoną MariaDB pole `database.reachable` zwraca ostatni wynik sprawdzenia dostępności przez wątek bazy. Pole `database.checked_unix_ms` podaje czas zakończenia tej próby w milisekundach od epoki Unix. Żądania nie wykonują SQL. API nie zwraca adresów klientów, nicków, ramek, ścieżek, sekretów ani ustawień administracyjnych. Nieznane ścieżki (również query string) dają 404 po autoryzacji; inne metody dają 405 i `Allow: GET`. HEAD jest nieobsługiwane (405), bez treści odpowiedzi.
 
 Na Linuksie i Windows `observation.observed_unix_ms` wskazuje czas ostatniego odczytu liczników w reaktorze huba. Pole `observation` pojawia się po pierwszym odczycie reaktora. Adaptery Local i Remote WebAdmin korzystają w pierwszej kolejności z pola `observation_age_ms`, mierzonego zegarem monotonicznym huba. W przypadku starszego API v1 obliczają wiek na podstawie zegara systemowego i traktują próbkę wyprzedzającą ten zegar o maksymalnie 100 ms jako próbkę o wieku 0 ms. Lokalny WebAdmin oznacza próbki co najmniej 15-sekundowe jako historyczne. Remote WebAdmin dopuszcza próbki w wieku do 10 sekund.
+
+`observation_uptime_ms` podaje czas monotoniczny od uruchomienia huba do pobrania próbki przez reaktor. Lokalny adapter udostępnia tę opcjonalną wartość jako `observation.uptime_ms`. Monitoring wyszukiwania używa jej do pomiaru odstępu między próbkami.
 
 Brak/błędne uwierzytelnienie daje 401 i `WWW-Authenticate: Bearer realm="dc24h-admin"` przed sprawdzeniem trasy/metody. Błędy to stały JSON: `{"error":"unauthorized"}`, `not_found`, `method_not_allowed`, `bad_request`, `headers_too_large`; bez danych wejściowych i treści wyjątków. Długość/format tokena nie są tajne; nie deklarujemy ochrony przed brute force ze strony procesów już działających jako UID usługi.
 
@@ -365,9 +371,8 @@ Nagłówek `dc24h/network/tcp_server.hpp`:
   przy stopie/błędzie. Drugie wywołanie rzuca `logic_error`.
 - `request_stop() noexcept` — atomowa flaga i nieblokujące budzenie; bezpieczne
   współbieżnie, również przed `run()`.
-- `statistics()` — niezależnie odczytane atomowe liczniki `active`, `accepted`,
-  `rejected`, `received_bytes`, `adc_frames`, `adc_unknown`, `adc_invalid`,
-  `adc_keepalives`, `adcs_handshakes`, `adcs_incomplete`. Nie stanowią wspólnego transakcyjnego snapshotu.
+- `statistics()` — ostatnia kompletna próbka reaktora oraz bieżący stan
+  nasłuchu i wątku odświeżania blokad.
 
 Właściciel dołącza wątek `run()` i wszystkich wywołujących `request_stop()` przed
 zniszczeniem obiektów. Destruktor nie zastępuje stop/join. Gniazda TCP należą

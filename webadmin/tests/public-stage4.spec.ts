@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { dashboardSnapshot, snapshot, transferConfiguration } from "./fixtures.ts";
+import { chatConfiguration, dashboardSnapshot, snapshot, transferConfiguration } from "./fixtures.ts";
 import { TRANSFER_COUNTERS } from "../src/lib/transfer-status.ts";
 import { MAXMINDDB_EDITIONS } from "../src/lib/maxminddb.ts";
 import type { HublistEntry } from "../src/lib/hublist.ts";
@@ -274,6 +274,54 @@ test("OTP-authenticated Owner sees actual read-only C++ account statistics in Re
   await page.getByRole("button", { name: "Wyloguj" }).click();
   await expect(page.locator("#login")).toBeVisible();
   await expect(page.locator(".api-stats")).toHaveCount(0);
+});
+
+test("the account summary loads on demand, permits retry after timeout and recognizes session expiry", async ({ page }) => {
+  await page.clock.install();
+  let summaryReads = 0;
+  let releaseDelayed!: () => void;
+  const delayed = new Promise<void>(resolve => { releaseDelayed = resolve; });
+  await page.route("**/stage4/v1/**", async route => {
+    const endpoint = new URL(route.request().url()).pathname.split("/").at(-1);
+    if (endpoint === "session") return route.fulfill({ json: {
+      schema: 1, authenticated: true, role: "owner", csrf: "a".repeat(64),
+    } });
+    if (endpoint !== "identity-summary") return route.fulfill({ status: 404, json: { error: "not_found" } });
+    ++summaryReads;
+    if (summaryReads === 1) {
+      await delayed;
+      await route.abort().catch(() => {});
+      return;
+    }
+    if (summaryReads === 3) return route.fulfill({ status: 401, json: { error: "unauthorized" } });
+    return route.fulfill({ json: { schema: 1, data: { schema: 1, source: "stage4-account-service",
+      accounts: { total: 2, active: 1, owners: 1, administrators: 0, registered: 1 }, verified_emails: 1,
+    } } });
+  });
+
+  try {
+    await page.goto("/public-stage4/index.html#accounts");
+    await expect(page.getByRole("heading", { name: "Zarządzanie kontami", level: 1 })).toBeVisible();
+    expect(summaryReads).toBe(0);
+    await page.getByRole("navigation", { name: "Administracja" }).getByRole("link", { name: "Przegląd" }).click();
+    const overview = page.getByRole("region", { name: "Konta użytkowników" });
+    const refresh = overview.getByRole("button", { name: "Odśwież" });
+    await expect(refresh).toBeDisabled();
+    await expect.poll(() => summaryReads).toBe(1);
+    await page.clock.fastForward(10_001);
+    await expect(overview.getByRole("alert")).toHaveText("Odmowa dostępu lub usługa niedostępna.");
+    await expect(refresh).toBeEnabled();
+    releaseDelayed();
+
+    await refresh.click();
+    await expect(overview.getByText("Łącznie kont")).toBeVisible();
+    await refresh.click();
+    await expect(page.getByRole("heading", { name: "Zaloguj się" })).toBeVisible();
+    await expect(overview).toHaveCount(0);
+    expect(summaryReads).toBe(3);
+  } finally {
+    releaseDelayed();
+  }
 });
 
 test("Stage IV ban history counts down from the server clock and reloads the filter after revoking", async ({ page }) => {
@@ -581,7 +629,12 @@ test("Stage IV Chat refreshes and exports validated counters, then clears them o
   let status = 200;
   const chat = { received: 12, public_dispatches: 5, private_dispatches: 3, rejected: 2,
     flood_limited: 1, errors: 1, queued: 12345, unavailable: 2, refused: 7 };
-  let current: unknown = { ...snapshot, chat: { ...chat, text: "PrivateChatFixture" }, token: "PrivateChatFixture" };
+  let current: unknown = {
+    ...snapshot,
+    chat: { ...chat, text: "PrivateChatFixture" },
+    chat_configuration: { ...chatConfiguration, motd: "PrivateChatFixture" },
+    token: "PrivateChatFixture",
+  };
   await page.clock.install({ time: new Date("2026-12-12T12:00:00Z") });
   await page.clock.pauseAt(new Date("2026-12-12T12:00:01Z"));
   await page.route("**/stage4/v1/**", route => {
@@ -600,17 +653,22 @@ test("Stage IV Chat refreshes and exports validated counters, then clears them o
   await expect(page.getByRole("link", { name: "Czat", exact: true })).toHaveAttribute("aria-current", "page");
   const values = page.getByTestId("chat-details").locator(".metric-value");
   await expect(values).toHaveText(["12", "5", "3", "2", "1", "1", new Intl.NumberFormat("pl-PL").format(12345), "2", "7"]);
+  const settings = page.getByTestId("chat-configuration");
+  await expect(settings.getByRole("heading", { name: "Obowiązujące ustawienia czatu" })).toBeVisible();
+  await expect(settings.getByText(new Intl.NumberFormat("pl-PL").format(4096), { exact: true })).toBeVisible();
   const exportButton = page.getByRole("button", { name: "Eksportuj stan" });
   const download = page.waitForEvent("download");
   await exportButton.click();
   const exported = JSON.parse(await readFile((await (await download).path())!, "utf8"));
   expect(exported.chat).toEqual(chat);
+  expect(exported.chat_configuration).toEqual(chatConfiguration);
   expect(JSON.stringify(exported)).not.toContain("PrivateChatFixture");
 
   const zero = Object.fromEntries(Object.keys(chat).map(key => [key, 0]));
   current = { ...snapshot, server: { ...snapshot.server, uptime_seconds: 1 }, chat: zero };
   await page.clock.runFor(5_000);
   await expect(values).toHaveText(Array(9).fill("0"));
+  await expect(settings.getByText("Ustawienia czatu są niedostępne.")).toBeVisible();
   expect(polls).toEqual([undefined, "1"]);
   await expect(exportButton).toBeEnabled();
 
@@ -618,6 +676,7 @@ test("Stage IV Chat refreshes and exports validated counters, then clears them o
   await page.clock.runFor(5_000);
   await expect(page.getByText("Utracono połączenie", { exact: true })).toBeVisible();
   await expect(values).toHaveText(Array(9).fill("—"));
+  await expect(settings).toHaveCount(0);
   await expect(exportButton).toBeDisabled();
   await page.getByRole("checkbox", { name: /Auto-odświeżanie/ }).uncheck();
   status = 200;
@@ -945,6 +1004,7 @@ test("the TLS panel displays the timer result and only Owners can change it", as
 
 test("WebAdmin saves the hub profile, bot profile and login message setting", async ({ page }) => {
   const csrf = "a".repeat(64);
+  const botNickname = "Ż".repeat(128);
   const language = { code: "us", available: ["us", "pl"], editable: true };
   const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect",
     hub_topic: "", hub_name_editable: true, hub_profile_editable: true,
@@ -970,28 +1030,35 @@ test("WebAdmin saves the hub profile, bot profile and login message setting", as
     if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.profile.set") {
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
       expect(request.postDataJSON()).toEqual({ operation: "hub.profile.set", name: "Polska",
-        description: "Polska Północ", topic: "Środowe rozmowy", bot_nickname: "PanelBot",
+        description: "Polska Północ", topic: "Środowe rozmowy", bot_nickname: botNickname,
         bot_description: "Odpowiedzi huba", send_user_info: "1" });
       server.hub_send_user_info = 1;
       return route.fulfill({ json: { schema: 1, data: { name: "Polska", description: "Polska Północ",
-        topic: "Środowe rozmowy", bot_nickname: "PanelBot", bot_description: "Odpowiedzi huba",
+        topic: "Środowe rozmowy", bot_nickname: botNickname, bot_description: "Odpowiedzi huba",
         send_user_info: 1, editable: true } } });
     }
     return route.fulfill({ status: 404, json: { error: "not_found" } });
   });
   await page.goto("/public-stage4/index.html");
   await page.getByRole("link", { name: "Profil huba", exact: true }).click();
-  await page.getByLabel("Edytuj opis huba").fill("Polska Północ");
+  const description = page.getByLabel("Edytuj opis huba");
+  const save = page.getByRole("button", { name: "Zapisz profil huba" });
+  await description.fill("\u0301Opis");
+  await save.click();
+  await expect(description).toHaveJSProperty("validationMessage",
+    "Wpisz jeden wiersz tekstu w formie NFC zgodnej z ADC, do 256 bajtów UTF-8.");
+  await description.fill("Polska Północ");
   await page.getByLabel("Edytuj temat huba").fill("Środowe rozmowy");
   await expect(page.getByLabel("Nick bota")).toHaveValue("dc24h.eu");
-  await page.getByLabel("Nick bota").fill("PanelBot");
+  await page.getByLabel("Nick bota").fill(botNickname);
   await page.getByLabel("Opis bota").fill("Odpowiedzi huba");
   const sendUserInfo = page.getByRole("checkbox", { name: "Wysyłaj użytkownikowi dane po zalogowaniu" });
   await expect(sendUserInfo).not.toBeChecked();
   await sendUserInfo.check();
-  await page.getByRole("button", { name: "Zapisz profil huba" }).click();
+  await save.click();
+  await expect(page.getByText("Zapisano zmianę.", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Edytuj temat huba")).toHaveValue("Środowe rozmowy");
-  await expect(page.getByLabel("Nick bota")).toHaveValue("PanelBot");
+  await expect(page.getByLabel("Nick bota")).toHaveValue(botNickname);
   await expect(sendUserInfo).toBeChecked();
   const languageSelect = page.getByLabel("Język komunikatów");
   await expect(languageSelect).toHaveValue("us");

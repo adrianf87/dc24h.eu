@@ -16,10 +16,14 @@ test("audit history loads a proven page and clears the password in Polish mobile
  await expect(panel.getByRole("cell",{name:"accounts.create"})).toBeVisible();
  await expect(page.getByLabel("Account password")).toHaveValue("");
  expect(new URLSearchParams(bodies[0]).get("after")).toBe("0");
- expect(panel).not.toContainText("hidden-proof");
+ await expect(panel).not.toContainText("hidden-proof");
  await page.setViewportSize({width:390,height:844});
  await page.getByLabel("Interface language").selectOption("pl");
  await expect(page.getByRole("heading",{name:"Historia działań administracyjnych",level:1})).toBeVisible();
+ await expect(panel.getByRole("status")).toContainText("Historia wczytana");
+ const eventTime=panel.locator("time");
+ await expect(eventTime).toHaveAttribute("datetime","1970-01-01T00:00:10.000Z");
+ await expect(eventTime).toHaveText(await page.evaluate(() => new Date(10_000).toLocaleString("pl-PL")));
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  expect(await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))).not.toContain("Secret audit proof");
 });

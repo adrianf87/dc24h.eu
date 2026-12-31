@@ -11,6 +11,7 @@ bool takes_option_value(std::string_view key) noexcept {
         "--log-level", "--log-chat", "--log-connections", "--language", "--max-per-ip",
         "--accepts-per-minute", "--frames-per-second", "--max-invalid-frames", "--tls-handshake-timeout",
         "--partial-frame-timeout", "--discard-timeout", "--backup-database", "--restore-database",
+        "--verify-database-backup",
     };
     return std::ranges::find(options, key) != std::ranges::end(options);
 }
@@ -114,11 +115,17 @@ CommandLine parse_arguments(int argc, char* const argv[], Settings initial) {
         } else if (key == "--restore-database") {
             if (!result.restore_database.empty()) { throw std::invalid_argument("Provide --restore-database only once"); }
             file_path_text(value); result.restore_database = std::string(value);
+        } else if (key == "--verify-database-backup") {
+            if (!result.verify_database_backup.empty()) {
+                throw std::invalid_argument("Provide --verify-database-backup only once");
+            }
+            file_path_text(value); result.verify_database_backup = std::string(value);
         }
     }
     if (static_cast<int>(result.check_only) + static_cast<int>(result.check_database) +
         static_cast<int>(result.migrate_database) + static_cast<int>(result.database_status) + static_cast<int>(result.show_configuration) +
-        static_cast<int>(!result.backup_database.empty()) + static_cast<int>(!result.restore_database.empty()) > 1) {
+        static_cast<int>(!result.backup_database.empty()) + static_cast<int>(!result.restore_database.empty()) +
+        static_cast<int>(!result.verify_database_backup.empty()) > 1) {
         throw std::invalid_argument("Database actions and configuration check are mutually exclusive");
     }
     if ((result.check_database || result.migrate_database || result.database_status ||

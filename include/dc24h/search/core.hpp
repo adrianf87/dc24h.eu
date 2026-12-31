@@ -105,6 +105,15 @@ public:
     std::size_t prune_searches(users::TimePoint now) noexcept { return tokens_.prune(now); }
     std::size_t forget_searches(users::SessionId owner) noexcept { return tokens_.forget(owner); }
 private:
+    struct CheckedCriteria {
+        Query query;
+        FeatureFilter features;
+        ReplyPaths paths;
+    };
+    [[nodiscard]] std::variant<CheckedCriteria, Error, QueryError> check_criteria(
+        users::SessionId sender, const QueryData& query, const Selection& selection, const Audience& audience) const;
+    [[nodiscard]] Plan make_plan(users::SessionId sender, std::string_view source,
+                                 const CheckedCriteria& criteria, const Audience& audience) const;
     template<class IsActive>
     [[nodiscard]] DispatchReport dispatch_recipients(Plan plan, const Sink& sink, IsActive is_active) const;
     const users::SessionManager& sessions_;

@@ -5,7 +5,7 @@ import { constants } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { openRemoteAuditStore } from "./remote-audit-store.ts";
 import { assertPrivateParent, closeSync, fstatSync, fsyncSync, isRemoteOperatorCommand, lstatPrivateLeaf, openPrivateLeaf,
-  publishPrivateLeafNoReplace, readFileSync, readSync, syncPrivateParent, unlinkPrivateLeaf,
+  publishPrivateLeafNoReplace, readPrivateBytes, syncPrivateParent, unlinkPrivateLeaf,
   withWindowsRemoteFileLease, writeSync } from "./remote-private-fs.ts";
 
 const ack = "OWNER_STOPPED_WRITER_ACK";
@@ -45,14 +45,8 @@ export function openPinnedAuditSource(path: string) {
         opened.uid !== process.geteuid?.() || opened.nlink !== 1 || (opened.mode & 0o077) ||
         disk.size !== opened.size || opened.size > maxAuditBytes)
       throw Error("Audit source path replaced or unsafe");
-    const bytes = Buffer.alloc(opened.size);
+    const bytes = readPrivateBytes(fd, opened.size);
     try {
-      let offset = 0;
-      while (offset < bytes.length) {
-        const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
-        if (!count) throw Error("Audit source truncated during read");
-        offset += count;
-      }
       const after = fstatSync(fd), latest = lstatPrivateLeaf(path);
       if (after.dev !== opened.dev || after.ino !== opened.ino || after.size !== opened.size ||
           after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs ||
@@ -88,8 +82,9 @@ export function archiveStoppedRemoteAudit(source: string, destination: string, o
     try {
       if (!audit.verify()) throw Error("Audit source verification failed");
       assertSourceUnchanged();
-      partial = destination + ".partial-" + randomBytes(8).toString("hex");
-      const fd = openPrivateLeaf(partial, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+      const candidate = destination + ".partial-" + randomBytes(8).toString("hex");
+      const fd = openPrivateLeaf(candidate, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+      partial = candidate;
       try {
         let offset = 0;
         while (offset < original.length) {
@@ -99,26 +94,14 @@ export function archiveStoppedRemoteAudit(source: string, destination: string, o
         }
         fsyncSync(fd);
       } finally { closeSync(fd); }
-      const copiedFd = openPrivateLeaf(partial, constants.O_RDONLY | constants.O_NONBLOCK);
-      let copied: Buffer;
+      const copy = openPinnedAuditSource(partial);
       try {
-        const opened = fstatSync(copiedFd), leaf = lstatPrivateLeaf(partial);
-        if (!opened.isFile() || opened.uid !== process.geteuid?.() || opened.nlink !== 1 ||
-            (opened.mode & 0o077) || opened.size !== original.length ||
-            opened.dev !== leaf.dev || opened.ino !== leaf.ino)
-          throw Error("Archive copy path changed");
-        copied = readFileSync(copiedFd);
-        const after = fstatSync(copiedFd), latest = lstatPrivateLeaf(partial);
-        if (copied.length !== opened.size || after.size !== opened.size ||
-            after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs ||
-            latest.dev !== opened.dev || latest.ino !== opened.ino)
-          throw Error("Archive copy changed during read");
-      }
-      finally { closeSync(copiedFd); }
-      try {
-        if (createHash("sha256").update(copied).digest("hex") !== digest)
-          throw Error("Archive copy changed");
-      } finally { copied.fill(0); }
+        const copied = copy.read();
+        try {
+          if (copied.length !== original.length || createHash("sha256").update(copied).digest("hex") !== digest)
+            throw Error("Archive copy changed");
+        } finally { copied.fill(0); }
+      } finally { copy.close(); }
       if (!audit.verify()) throw Error("Audit source verification failed during archive");
       assertSourceUnchanged();
       absent(destination);

@@ -86,7 +86,7 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
                 '\n' + message_field(profile, "Topic", profile.topic) + '\n' +
                 message_field(profile, "Software", "dc24h.eu " + std::string(dc24h::version)) + '\n' +
                 message_field(profile, "Uptime", format_uptime(std::chrono::seconds(stats.uptime), profile)) + '\n' +
-                message_field(profile, "Users", std::to_string(sessions_.statistics().online()) + " / " + std::to_string(stats.maximum_users)) + '\n' +
+                message_field(profile, "Users", std::to_string(stats.users) + " / " + std::to_string(stats.maximum_users)) + '\n' +
                 message_field(profile, "Share", format_share(stats.shared_bytes));
             notify(text);
             return;

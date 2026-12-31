@@ -13,10 +13,14 @@ export type RemoteEvent = typeof remoteAuditEvents[number];
 const allowed: ReadonlySet<string> = new Set(remoteAuditEvents);
 const firstExtendedYear = Date.UTC(10_000, 0, 1);
 
-export function remoteAuditRecord(event: RemoteEvent, milliseconds: number): string {
+export function remoteAuditTimestamp(event: RemoteEvent, milliseconds: number): string {
   if (!allowed.has(event) || !Number.isSafeInteger(milliseconds) ||
     milliseconds < 0 || milliseconds >= firstExtendedYear)
     throw new Error("Invalid local audit event");
-  const at = new Date(milliseconds).toISOString();
+  return new Date(milliseconds).toISOString();
+}
+
+export function remoteAuditRecord(event: RemoteEvent, milliseconds: number): string {
+  const at = remoteAuditTimestamp(event, milliseconds);
   return JSON.stringify({ schema: 1, component: "remote-gateway", event, at }) + "\n";
 }

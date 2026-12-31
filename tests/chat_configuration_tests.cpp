@@ -79,6 +79,48 @@ void settings_and_policy() {
             PrivateChatError::unsupported_group, "Chat policy masked the unsupported private PM group");
     policy.max_text_bytes=0; invalid([&] { MessageRouter bad(core,policy); });
 }
+
+void policy_changes_before_dispatch() {
+    users::SessionManager sessions(2);
+    add(sessions, 1, "AAAB");
+    add(sessions, 2, "AAAC");
+    chat::Core core(sessions);
+    MessageRouter router(core);
+    const auto prepare = [&](std::string_view wire) {
+        return std::get<RoutedMessage>(router.prepare(id(1), parse(wire)));
+    };
+    const auto public_message = prepare("BMSG AAAB Plain ME0");
+    const auto action = prepare("BMSG AAAB Action ME1");
+    const auto private_message = prepare("EMSG AAAB AAAC Private PMAAAB");
+    const auto oversized = prepare("EMSG AAAB AAAC 😀x PMAAAB");
+    unsigned queued = 0;
+    const MessageRouter::Sink sink = [&](users::SessionId, const RoutedFrame&) { ++queued; return true; };
+
+    chat::Policy policy;
+    policy.public_enabled = false;
+    router.update_policy(policy);
+    require(std::get<chat::Error>(router.dispatch(public_message, sink)) == chat::Error::disabled && queued == 0,
+        "A prepared public message bypassed the updated switch");
+    require(std::get<chat::DispatchReport>(router.dispatch(private_message, sink)).queued == 2 && queued == 2,
+        "Disabling public chat changed private dispatch");
+
+    policy.public_enabled = true;
+    policy.actions_enabled = false;
+    router.update_policy(policy);
+    require(std::get<chat::Error>(router.dispatch(action, sink)) == chat::Error::disabled && queued == 2,
+        "A prepared action bypassed the updated switch");
+    require(std::get<chat::DispatchReport>(router.dispatch(public_message, sink)).queued == 2 && queued == 4,
+        "Disabling actions blocked an ordinary public message with ME0");
+
+    policy.max_text_bytes = 4;
+    router.update_policy(policy);
+    require(std::get<chat::Error>(router.dispatch(oversized, sink)) == chat::Error::text_limit && queued == 4,
+        "A prepared private message bypassed the updated decoded byte limit");
+    router.update_policy({});
+    require(std::get<chat::Error>(router.dispatch(oversized, sink)) == chat::Error::already_consumed && queued == 4,
+        "Reapplying a more permissive policy replayed a refused private attempt");
+}
+
 void welcome_and_runtime() {
     LoginLimits limits;
     limits.welcome_text.reset();
@@ -107,9 +149,24 @@ void welcome_and_runtime() {
     require(drain(custom,1) == "BMSG "+source+" 😀\n" && drain(custom,2) == "BMSG "+source+" 😀\n","Length recovery failed");
     custom.disconnect(1,false); custom.disconnect(2,false); require(custom.queued_bytes() == 0,"Configured queue charges leaked");
     limits.welcome_text=""; invalid([&] { LoginHub bad(limits); });
+
+    const auto startup = custom.chat_settings();
+    require(startup.policy.max_text_bytes == 4 && startup.welcome_enabled && !startup.motd_enabled && !startup.anti_flood,
+        "Settings snapshot differed from the active startup policy");
+    chat::Policy updated{.max_text_bytes = 8, .private_enabled = false};
+    invalid([&] { custom.update_chat(updated, std::nullopt, std::string{}); });
+    require(custom.chat_settings().policy == startup.policy && custom.chat_settings().welcome_enabled,
+        "A refused live update changed effective settings");
+    custom.update_chat(updated, std::nullopt, std::string("Current MOTD"));
+    const auto current = custom.chat_settings();
+    require(current.policy == updated && !current.welcome_enabled && current.motd_enabled,
+        "The reactor snapshot missed the live chat settings");
+    (void)join(custom, 3, welcome);
+    require(welcome.ends_with("IMSG Current\\sMOTD\n") && welcome.find("CFGSecret") == std::string::npos,
+        "A subsequent login did not use the reported greeting settings");
 }
 }
 int main() {
-    try { settings_and_policy(); welcome_and_runtime(); std::cout << "PASS: checked chat settings, immutable policy, recoverable mode/text limits and optional/custom welcome\n"; }
+    try { settings_and_policy(); policy_changes_before_dispatch(); welcome_and_runtime(); std::cout << "PASS: checked chat settings, live policy, recoverable mode/text limits and optional/custom welcome\n"; }
     catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }

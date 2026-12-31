@@ -26,7 +26,8 @@ public:
     [[nodiscard]] DepartureResult begin(users::SessionId id, users::CloseCause cause,
         users::TimePoint now) noexcept;
     // Caller must drop borrowed Session references before releasing its model.
-    [[nodiscard]] std::optional<users::RegistryError> release(users::SessionId id) noexcept;
+    [[nodiscard]] std::optional<users::RegistryError> release(users::SessionId id,
+        users::TimePoint now = users::Clock::now()) noexcept;
 private:
     users::SessionManager& sessions_;
 };

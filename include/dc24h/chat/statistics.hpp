@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string_view>
 
 namespace dc24h::chat {
@@ -42,6 +43,10 @@ public:
         event_ = Event::flood_limited;
     }
     [[nodiscard]] Event event() const noexcept { return event_; }
+    [[nodiscard]] std::optional<Event> counted_event() const noexcept {
+        if (!statistics_) { return std::nullopt; }
+        return event_;
+    }
     [[nodiscard]] const auto& deliveries() const noexcept { return delivery_; }
     void dispatched(bool public_message, std::uint64_t queued, std::uint64_t unavailable, std::uint64_t refused) noexcept {
         event_ = public_message ? Event::public_dispatch : Event::private_dispatch;

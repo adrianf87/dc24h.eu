@@ -1,10 +1,11 @@
 import { SEARCH_COUNTERS } from "./search-status.ts";
+import { observationElapsed, observationTime } from "./observation-clock.ts";
+import type { ObservationClock } from "./observation-clock.ts";
 import type { SearchCounter } from "./search-status.ts";
 import type { StatusCounter } from "./dashboard.ts";
 import type { HubSnapshot } from "./status.ts";
 
-export interface SearchObservation {
-  at: number;
+export interface SearchObservation extends ObservationClock {
   uptime: StatusCounter;
   version: string;
   counters: Record<SearchCounter, StatusCounter>;
@@ -23,25 +24,33 @@ export const SEARCH_MAX_INTERVAL_MS = 15000;
 
 // Only sanitized aggregate counters enter this bounded, browser-local history.
 export function observeSearch(previous: readonly SearchObservation[], snapshot: HubSnapshot, at: number): SearchObservation[] {
-  if (!snapshot.search || !Number.isFinite(at) || at < 0) return [];
-  const counters = Object.fromEntries(SEARCH_COUNTERS.map(key => [key, snapshot.search!.statistics[key]])) as SearchObservation["counters"];
-  const sample = { at, uptime: snapshot.server.uptime_seconds, version: snapshot.server.version, counters };
+  const search = snapshot.search;
+  if (!search || !Number.isFinite(at) || at < 0) return [];
+  const counters = Object.fromEntries(SEARCH_COUNTERS.map(key => [key, search.statistics[key]])) as SearchObservation["counters"];
+  const sourceUptimeMs = snapshot.observation?.uptime_ms;
+  const sample = {
+    at, uptime: snapshot.server.uptime_seconds, version: snapshot.server.version, counters,
+    ...(sourceUptimeMs === undefined ? {} : { sourceUptimeMs }),
+  };
   const last = previous.at(-1);
-  if (!last || at < last.at || at - last.at > SEARCH_MAX_INTERVAL_MS ||
+  if (!last) return [sample];
+  const elapsed = observationElapsed(last, sample, SEARCH_MAX_INTERVAL_MS);
+  if (elapsed === undefined ||
     BigInt(sample.uptime) < BigInt(last.uptime) || sample.version !== last.version ||
     SEARCH_COUNTERS.some(key => BigInt(counters[key]) < BigInt(last.counters[key]))) return [sample];
   // Rapid manual refreshes still update the snapshot, without unstable tiny intervals.
-  if (at - last.at < SEARCH_MIN_INTERVAL_MS) return [...previous];
+  if (elapsed < SEARCH_MIN_INTERVAL_MS) return [...previous];
   return [...previous, sample].slice(-SEARCH_HISTORY_LIMIT);
 }
 
 export function searchIntervals(samples: readonly SearchObservation[]): SearchInterval[] {
   return samples.slice(1).map((sample, index) => {
     const before = samples[index];
-    const seconds = (sample.at - before.at) / 1000;
+    const at = observationTime(sample);
+    const seconds = (at - observationTime(before)) / 1000;
     const rate = (key: SearchCounter) => Number(BigInt(sample.counters[key]) - BigInt(before.counters[key])) / seconds;
     return {
-      at: sample.at, seconds,
+      at, seconds,
       queries: rate("queries_received"), results: rate("results_received"),
       refusals: rate("queries_rejected") + rate("queries_rate_limited") + rate("results_rejected") +
         rate("results_rate_limited") + rate("results_recipient_limited"),

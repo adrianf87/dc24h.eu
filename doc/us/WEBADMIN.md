@@ -1,6 +1,6 @@
 # WebAdmin — 0.9.20-rc.2+build.96
 
-[Windows Server 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
+[Windows Server 2019, 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
 
 The language switch opens the corresponding guide from the Git revision used
 to build the UI. See the [WebAdmin development history](WEBADMIN_HISTORY.md)
@@ -46,7 +46,8 @@ files and directories before the atomic directory exchange, then synchronizes
 both parent directories. The current preview also serves verified JavaScript
 and CSS from up to two previous verified generations. Installations with
 conflicting bytes under the same asset name fail before publication. The
-installer keeps two verified private rollback trees and the newest
+installer keeps the newest verified rollback tree for each of up to two
+distinct releases other than the active one. It also keeps the newest
 legacy or locally modified tree. Those backups sit outside the document root.
 
 ## Verify the published archive

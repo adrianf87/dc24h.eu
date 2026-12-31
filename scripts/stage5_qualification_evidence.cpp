@@ -1,5 +1,7 @@
 #include "beta_evidence.hpp"
 
+#include <charconv>
+#include <cstdint>
 #include <fstream>
 #include <regex>
 
@@ -9,7 +11,26 @@ using Suites = std::vector<std::pair<std::string, QualificationCases>>;
 const std::map<std::string, std::string> outcomes{{"success", "PASS"}, {"failure", "FAIL"},
     {"skipped", "SKIP"}, {"cancelled", "NOT TESTED"}};
 constexpr auto usage = "Usage: stage5_qualification_evidence --sha SHA --output DIRECTORY "
+    "[--run-id ID --attempt N --image IMAGE] "
     "[--junit SUITE=PATH] [--check CHECK=OUTCOME] ...";
+
+struct WorkflowRun {
+    std::string id;
+    std::string attempt;
+    std::string image;
+
+    bool empty() const { return id.empty() && attempt.empty() && image.empty(); }
+};
+
+bool positive_decimal(std::string_view value) {
+    if (value.empty() || value.front() == '0') {
+        return false;
+    }
+    std::uint64_t number = 0;
+    const auto last = value.data() + value.size();
+    const auto result = std::from_chars(value.data(), last, number);
+    return result.ec == std::errc{} && result.ptr == last && number > 0;
+}
 
 std::string xml_attribute(std::string_view value) {
     std::string escaped;
@@ -25,7 +46,8 @@ std::string xml_attribute(std::string_view value) {
     return escaped;
 }
 
-int export_evidence(const fs::path& output, const std::string& sha, const Suites& suites) {
+int export_evidence(const fs::path& output, const std::string& sha, const Suites& suites,
+                    const WorkflowRun& run) {
     fs::create_directories(output);
     std::ofstream xml, log, summary_file;
     for (auto* stream : {&xml, &log, &summary_file}) {
@@ -38,8 +60,13 @@ int export_evidence(const fs::path& output, const std::string& sha, const Suites
     log << "Source SHA " << sha << '\n';
     nlohmann::ordered_json empty_counts = {{"PASS", 0}, {"FAIL", 0}, {"SKIP", 0}, {"NOT TESTED", 0}};
     auto totals = empty_counts;
-    nlohmann::ordered_json summary{{"schema", 1}, {"source_sha", sha},
-                                  {"suites", nlohmann::ordered_json::object()}};
+    nlohmann::ordered_json summary{{"schema", 1}, {"source_sha", sha}};
+    if (!run.empty()) {
+        summary["run_id"] = run.id;
+        summary["run_attempt"] = run.attempt;
+        summary["runner_image"] = run.image;
+    }
+    summary["suites"] = nlohmann::ordered_json::object();
     for (const auto& [suite, cases] : suites) {
         auto counts = empty_counts;
         for (const auto& [name, status] : cases) {
@@ -90,6 +117,7 @@ int main(int argc, char** argv) {
     std::string sha;
     fs::path output;
     Suites suites;
+    WorkflowRun run;
     std::set<std::string> names;
     try {
         static const std::regex identifier(R"([a-z][a-z0-9_.-]{0,63})");
@@ -102,6 +130,12 @@ int main(int argc, char** argv) {
                 sha = value;
             } else if (option == "--output" && output.empty()) {
                 output = value;
+            } else if (option == "--run-id" && run.id.empty()) {
+                run.id = value;
+            } else if (option == "--attempt" && run.attempt.empty()) {
+                run.attempt = value;
+            } else if (option == "--image" && run.image.empty()) {
+                run.image = value;
             } else {
                 require(option == "--junit" || option == "--check", "Invalid option");
                 const auto equals = value.find('=');
@@ -119,10 +153,12 @@ int main(int argc, char** argv) {
         }
         require(std::regex_match(sha, std::regex("[a-f0-9]{40}")) && !output.empty() && !suites.empty(),
                 "Expected a lowercase source SHA, an output directory and at least one suite/check");
+        require(run.empty() || (positive_decimal(run.id) && positive_decimal(run.attempt) && ubuntu_image(run.image)),
+                "Expected --run-id, --attempt and a supported Ubuntu --image together");
     } catch (const std::exception& error) {
         std::cerr << usage << '\n' << error.what() << '\n';
         return 2;
     }
     int result = 1;
-    return test_main([&] { result = export_evidence(output, sha, suites); }) == 0 ? result : 1;
+    return test_main([&] { result = export_evidence(output, sha, suites, run); }) == 0 ? result : 1;
 }

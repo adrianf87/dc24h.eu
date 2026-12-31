@@ -240,7 +240,7 @@ void apply_overrides(Settings& settings, const std::string& filename, std::vecto
         auto parsed = configuration::parse_arguments(static_cast<int>(argv.size()), argv.data(), std::move(policy));
         if (parsed.check_only || parsed.check_database || parsed.migrate_database || parsed.database_status ||
             parsed.show_configuration || parsed.show_help || parsed.show_version || !parsed.backup_database.empty() ||
-            !parsed.restore_database.empty()) {
+            !parsed.restore_database.empty() || !parsed.verify_database_backup.empty()) {
             throw std::invalid_argument("Provide only one Windows hub command");
         }
         policy = std::move(parsed.settings);

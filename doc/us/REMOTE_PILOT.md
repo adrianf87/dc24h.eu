@@ -64,12 +64,12 @@ client or deliberate forwarding to an untrusted host remains a threat.
 
    The checker uses libcurl with TLS certificate and hostname verification, always connects to
    `localhost:8443`, and sends five **unauthenticated GETs** only. It verifies
-   the portal is available, session/summary reject unauthenticated access,
-   the local admin shell and `/admin-api` remain unavailable, and all checks
-   have no-store/nosniff policies, and the portal response is actual `text/html`.
-   It sends no password, OTP, cookie or token;
-   it refuses redirects, unexpected success and TLS errors. It cannot certify
-   full security or substitute for testing on the actual host.
+   the portal responds with `text/html`, session and summary refuse
+   unauthenticated access with JSON responses, and the local admin shell and
+   `/admin-api` are unavailable. All five responses must carry the no-store
+   and nosniff policies. The portal and JSON responses must declare a single
+   content type with an optional UTF-8 charset.
+   The checker refuses redirects, unexpected success and TLS errors.
 6. On the same workstation open `https://localhost:8443/remote.html`, trust
    the certificate via the browser's normal trust store (do **not** click
    through a certificate warning), sign in with account password + TOTP,

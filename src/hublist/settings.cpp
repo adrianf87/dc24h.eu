@@ -277,11 +277,12 @@ void validate(const Settings& s) {
         const auto website = parse_url(s.website);
         if (!website || website->native()) { throw std::invalid_argument("Invalid hublist website"); }
     }
-    for (const auto* field : {&s.network, &s.owner}) {
-        if (field->size() > 128 || !text::valid_public_text(*field) ||
-            (!field->empty() && (field->front() == ' ' || field->back() == ' '))) {
-            throw std::invalid_argument("Invalid hublist public metadata");
-        }
+    const auto metadata_ok = [](std::string_view field, std::string_view value) {
+        return value.size() <= 128 && (value.empty() || (value.front() != ' ' && value.back() != ' ')) &&
+            text::valid_public_text(std::string(field).append(value));
+    };
+    if (!metadata_ok("NE", s.network) || !metadata_ok("OW", s.owner)) {
+        throw std::invalid_argument("Invalid hublist public metadata");
     }
     for (std::size_t i = 0; i < s.entries.size(); ++i) {
         if (!s.entries[i]) { continue; }

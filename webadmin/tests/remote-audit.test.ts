@@ -62,6 +62,65 @@ test("durable gateway audit persists a sequential privacy-limited hash chain acr
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("restored audit rows retain their field order and whitespace through append and archival", () => {
+  const dir = mkdtempSync(join(tmpdir(), "dc24h-audit-restored-"));
+  const source = join(dir, "audit.jsonl"), archive = join(dir, "archive.jsonl");
+  try {
+    initializeRemoteAuditStore(source);
+    const writer = openRemoteAuditStore(source);
+    try { writer.append("login_ok", 1_700_000_000_000); }
+    finally { writer.close(); }
+    const row: Record<string, unknown> = JSON.parse(readFileSync(source, "utf8"));
+    const reordered = Object.fromEntries(Object.keys(row).sort().map(key => [key, row[key]]));
+    const restored = "\t" + JSON.stringify(reordered, null, 2).replaceAll("\n", " ") + "\r\n";
+    writeFileSync(source, restored);
+
+    const reopened = openRemoteAuditStore(source);
+    try {
+      assert.equal(reopened.verify(), true);
+      reopened.append("logout", 1_700_000_000_001);
+      assert.equal(reopened.verify(), true);
+      assert.equal(reopened.health().sequence, 2);
+    } finally { reopened.close(); }
+    const retained = readFileSync(source, "utf8");
+    assert.ok(retained.startsWith(restored));
+    archiveStoppedRemoteAudit(source, archive, "OWNER_STOPPED_WRITER_ACK");
+    assert.equal(readFileSync(archive, "utf8"), retained);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("startup and archival refuse malformed audit bytes with a fixed error", () => {
+  const dir = mkdtempSync(join(tmpdir(), "dc24h-audit-encoding-"));
+  const source = join(dir, "audit.jsonl"), archive = join(dir, "archive.jsonl");
+  try {
+    initializeRemoteAuditStore(source);
+    const writer = openRemoteAuditStore(source);
+    writer.append("login_ok", 1_700_000_000_000);
+    writer.close();
+    const row = readFileSync(source, "utf8");
+    const marker = "audit_test_marker";
+    const malformedRows = [
+      `{"event":${marker}}\n`,
+      row.replace('"event":', `"event":"${marker}","event":`),
+      row.replace('"event":', `"extra":"${marker}","event":`),
+      row.replace('"login_ok"', '"login_\\u006fk"'),
+    ];
+    const fixedError = (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /^Invalid audit record/);
+      assert.ok(!String(error).includes(marker));
+      return true;
+    };
+    for (const malformed of malformedRows) {
+      writeFileSync(source, malformed);
+      assert.throws(() => openRemoteAuditStore(source), fixedError);
+      assert.throws(() => archiveStoppedRemoteAudit(source, archive, "OWNER_STOPPED_WRITER_ACK"), fixedError);
+      assert.throws(() => readFileSync(archive), /ENOENT/);
+      assert.equal(readFileSync(source, "utf8"), malformed);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("audit files refuse unsafe permissions, incomplete entries and path replacement; loss is reported", () => {
   const dir = mkdtempSync(join(tmpdir(), "dc24h-audit-sec-"));
   const path = join(dir, "audit.jsonl"), alias = join(dir, "alias.jsonl");

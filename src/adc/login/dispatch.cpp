@@ -19,7 +19,8 @@ std::string_view error_status(const ClientSessionError& error) {
 }
 } // namespace
 
-void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_point chat_now, std::size_t frame_bytes) {
+std::optional<chat::Event> LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_point chat_now,
+                                            std::size_t frame_bytes) {
     const auto found = peers_.find(id);
     const bool eligible = found != peers_.end() && !found->second->lifecycle.closing() && !found->second->lifecycle.immediate();
     const bool to_bot = addressed_to_bot(message);
@@ -48,7 +49,8 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
         }
     }
 
-    if (!logger_ || !logger_->connection_json_enabled() || found == peers_.end()) { return; }
+    const auto chat_event = attempts.chat.counted_event();
+    if (!logger_ || !logger_->connection_json_enabled() || found == peers_.end()) { return chat_event; }
     const auto& session = found->second->lifecycle;
     FrameReport report{attempts.outcome};
     if (!eligible) {
@@ -66,6 +68,7 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
         report.outcome = "closing";
     }
     log_frame(*logger_, "adc_received", id, session.transport(), message, frame_bytes, report, attempts.hub_command);
+    return chat_event;
 }
 void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::time_point chat_now,
                             bool to_bot, ReceiveAttempts& attempts) {
@@ -301,10 +304,11 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
                 attempt.flood_limited(chat_statistics_);
                 if (decision.notify) {
                     try {
-                        (void)enqueue(peer, localized_status(*StatusCode::parse("100"), "Chat message rate limit exceeded", offending));
+                        (void)enqueue(peer, localized_status(*StatusCode::parse("100"), "Chat message rate limit exceeded", offending),
+                                      Completion::observe, OutputPolicy::best_effort);
                     }
                     catch (const std::bad_alloc&) {
-                        check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
+                        // The optional notice may be dropped if memory is tight.
                     }
                 }
                 return;

@@ -74,6 +74,48 @@ void retention() {
     rejects([&] { verify_tree(fixture.destination); }, "does not match the files");
 }
 
+void rollback_retention() {
+    Publication fixture;
+    const auto first = fixture.build(1);
+    const auto second = fixture.build(2);
+    const auto third = fixture.build(3);
+    fixture.install(first);
+    fixture.install(second);
+    fixture.install(third);
+
+    const std::set<std::string> all_assets{"1.css", "1.js", "2.css", "2.js", "3.css", "3.js"};
+    fixture.install(second);
+    fixture.active("2", all_assets);
+    const auto rolled_back = fixture.snapshots().backups;
+    require(rolled_back.size() == 2 && rolled_back[0].release == third.release &&
+            rolled_back[1].release == first.release, "Rollback pruned a distinct previous generation");
+
+    fixture.install(third);
+    fixture.active("3", all_assets);
+    const auto upgraded = fixture.snapshots().backups;
+    require(upgraded.size() == 2 && upgraded[0].release == second.release &&
+            upgraded[1].release == first.release, "Reapplying the update pruned a distinct previous generation");
+}
+
+void release_metadata_retention() {
+    Publication fixture;
+    const auto first = fixture.build(1);
+    fixture.install(first);
+
+    const auto second = fixture.root.path / "build-2";
+    fs::copy(first.tree, second, fs::copy_options::recursive);
+    auto release = first.release;
+    release["version"] = "2";
+    release["commit"] = std::string(39, '0') + "2";
+    write_private_file(second / manifest, release.dump());
+    fixture.install({second, verify_tree(second)});
+
+    fixture.active("2", first_assets);
+    const auto backups = fixture.snapshots().backups;
+    require(backups.size() == 1 && backups[0].release == first.release,
+            "A distinct release with identical bundled files was pruned");
+}
+
 void clock_changes() {
     Publication fixture;
     const auto timestamp = fs::file_time_type::clock::now();
@@ -165,6 +207,8 @@ void interruption() {
 int main() {
     return beta_test::test_main([] {
         retention();
+        rollback_retention();
+        release_metadata_retention();
         clock_changes();
         reused_asset();
         synchronization_failure();

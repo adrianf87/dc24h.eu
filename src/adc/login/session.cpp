@@ -85,7 +85,7 @@ void LoginHub::disconnect(Id id, bool announce, users::CloseCause cause, users::
     discard_output(peer, false);
     peer.session.disconnect();
     peers_.erase(found); // Drop protocol/output references before deleting the model.
-    if (user_disconnect_.release(departure->id)) { throw std::logic_error("User disconnect cleanup failed"); }
+    if (user_disconnect_.release(departure->id, now)) { throw std::logic_error("User disconnect cleanup failed"); }
     if (announce && departure->first) { announce_departure(*departure, recipient_cutoff); }
 }
 void LoginHub::announce_departure(const Departure& departure, std::uint64_t recipient_cutoff) {

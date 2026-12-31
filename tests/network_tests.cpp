@@ -468,6 +468,50 @@ void global_admission_budget(dc24h::logging::Logger& logger) {
     if (error) { std::rethrow_exception(error); }
 }
 
+void consistent_statistics_during_admission(dc24h::logging::Logger& logger) {
+    using dc24h::network::Statistics;
+    using dc24h::network::TcpServer;
+    const auto consistent = [](const Statistics& sample) {
+        const auto managed = sample.sessions_accepted + sample.sessions_negotiating +
+            sample.sessions_identified + sample.sessions_ready + sample.sessions_closing + sample.sessions_closed;
+        return sample.active == managed && sample.accepted == sample.active + sample.closed &&
+            sample.sessions_created == sample.accepted && sample.sessions_completed == sample.closed &&
+            sample.sessions_ready == sample.online_users &&
+            (!sample.user_capacity_status || sample.user_capacity_status->usage.sessions.reserved == managed);
+    };
+    FaultFixture fixture{.fault = Fault::none};
+    dc24h::network::Options options;
+    options.listeners = {{"127.0.0.1", 0}};
+    const TcpServer* source{};
+    bool mixed_sample = false;
+    // This callback runs after processing socket activity and before the next
+    // publication. A statistics reader can observe precisely this point.
+    options.current_hub_profile = [&]() -> std::shared_ptr<const dc24h::hub::Profile> {
+        mixed_sample |= !consistent(source->statistics());
+        return {};
+    };
+    TcpServer server(logger, options);
+    source = &server;
+    std::exception_ptr error;
+    auto worker = run_with_faults(server, fixture, error);
+    wait_for([&] { return server.listeners_ready(); }, "Statistics fixture listener never became ready");
+    {
+        const LoopbackClient client(fixture.addresses[0]);
+        client.negotiate();
+        wait_for([&] {
+            const auto sample = server.statistics();
+            return sample.sessions_created == 1 && sample.sent_bytes > 0;
+        }, "Statistics fixture did not publish the negotiated connection");
+    }
+    wait_for([&] { return server.statistics().sessions_completed == 1; },
+             "Statistics fixture did not publish the closed connection");
+    server.request_stop();
+    worker.join();
+    if (error) { std::rethrow_exception(error); }
+    require(!mixed_sample && consistent(server.statistics()),
+            "Statistics combined transport and session counters from different reactor turns");
+}
+
 void exceptional_session_cleanup(dc24h::logging::Logger& logger) {
     FaultFixture fixture{.fault = Fault::none};
     std::atomic<bool> fail_reactor{};
@@ -724,6 +768,7 @@ int main() {
         tcp_protection();
         half_close_interest();
         lifecycle_and_rollback(logger);
+        consistent_statistics_during_admission(logger);
         exceptional_session_cleanup(logger);
         fatal_admission_accounting(logger);
         for (const auto fault : {Fault::watch, Fault::transport, Fault::session, Fault::protocol}) {

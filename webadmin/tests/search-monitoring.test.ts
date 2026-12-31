@@ -60,3 +60,37 @@ test("safe integer boundary uses deltas without subtracting rounded cumulative t
   const first = observeSearch([], data({ queries_received: Number.MAX_SAFE_INTEGER - 5 }), 1000);
   assert.equal(searchIntervals(observeSearch(first, data({ queries_received: Number.MAX_SAFE_INTEGER }), 6000))[0].queries, 1);
 });
+
+test("reactor time measures intervals across delayed replies and wall-clock changes", () => {
+  function observed(uptimeMs: number, unixMs: number, count: number) {
+    return parseSnapshot({ ...snapshot, observation: { schema: 1, observed_unix_ms: unixMs },
+      observation_uptime_ms: uptimeMs, search: { ...searchSnapshot,
+        statistics: { ...searchSnapshot.statistics, queries_received: count } } });
+  }
+  const first = observeSearch([], observed(5000, 100000, 1), 1000);
+  const next = observeSearch(first, observed(7000, 99000, 5), 6000);
+  assert.deepEqual(searchIntervals(next), [{ at: 7000, seconds: 2, queries: 2, results: 0, refusals: 0, queued: 0 }]);
+  assert.deepEqual(observeSearch(next, observed(7000, 99000, 5), 11000), next);
+  for (const sample of [observed(6500, 110000, 6), observed(23000, 116000, 6), data({ queries_received: 6 }, 3661)]) {
+    assert.deepEqual(searchIntervals(observeSearch(next, sample, 11000)), []);
+  }
+  assert.deepEqual(searchIntervals(observeSearch(next, observed(8000, 100000, 6), 22000)), []);
+});
+
+test("exact decimals preserve a single queued copy when native numbers round together", () => {
+  const native = (count: string) => ({
+    ...snapshot,
+    search: { ...searchSnapshot,
+      statistics: { ...searchSnapshot.statistics, query_queued: Number(count) },
+      statistics_exact: { query_queued: count, internal: "discard" } },
+  });
+  const before = parseSnapshot(native("18446744073709551614"));
+  const after = parseSnapshot(native("18446744073709551615"));
+  assert.equal(after.search?.statistics.query_queued, "18446744073709551615");
+  assert.deepEqual(parseSnapshot(JSON.parse(JSON.stringify(after))), after);
+  assert.equal(searchIntervals(observeSearch(observeSearch([], before, 1000), after, 2000))[0].queued, 1);
+  for (const invalid of ["18446744073709551616", "09007199254740992", "7", -1]) {
+    const raw = native("18446744073709551615");
+    assert.throws(() => parseSnapshot({ ...raw, search: { ...raw.search, statistics_exact: { query_queued: invalid } } }));
+  }
+});

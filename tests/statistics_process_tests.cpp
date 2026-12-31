@@ -13,16 +13,22 @@ using Json = nlohmann::json;
 void check_gauges(const Json& snapshot) {
     const auto& network = snapshot.at("network");
     const auto& users = snapshot.at("users");
+    const auto& monitoring = snapshot.at("monitoring");
+    const auto accepted = network.at("accepted_connections").get<std::uint64_t>();
     const auto active = network.at("active_connections").get<std::uint64_t>();
+    const auto closed = network.at("closed_connections").get<std::uint64_t>();
     const auto online = users.at("online").get<std::uint64_t>();
-    require(active <= network.at("peak_connections").get<std::uint64_t>() &&
-            active <= network.at("accepted_connections").get<std::uint64_t>(),
-            "Active connection gauge exceeded its historical counters");
+    require(active <= network.at("peak_connections").get<std::uint64_t>() && accepted == active + closed,
+            "Transport gauges and totals disagree");
     require(online <= users.at("peak_online").get<std::uint64_t>() &&
             online <= users.at("successful_logins").get<std::uint64_t>(),
             "Online user gauge exceeded its historical counters");
-    require(snapshot.at("monitoring").at("sessions_ready") == std::to_string(online),
-            "Online users and ready sessions disagree");
+    require(monitoring.at("sessions_ready") == std::to_string(online) &&
+            monitoring.at("sessions_created") == std::to_string(accepted) &&
+            monitoring.at("sessions_completed") == std::to_string(closed),
+            "Session counters disagree with the transport and user counters");
+    require(snapshot.at("user_capacity").at("sessions").at("reserved") == active,
+            "Session capacity disagrees with active connections");
 }
 
 Json wait_counters(const AdcHub& hub, const Json& expected) {

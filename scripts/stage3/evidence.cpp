@@ -109,6 +109,7 @@ void start_element(void* state, const char* raw_tag, const char** attributes) no
                 if (key == "name") {
                     item.name = attributes[1];
                 } else if (key == "status") {
+                    require(reader.ctest_output, "Unexpected qualification JUnit case status attribute");
                     item.status = attributes[1];
                 } else if (key == "time") {
                     item.time = attributes[1];

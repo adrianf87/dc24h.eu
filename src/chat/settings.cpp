@@ -4,6 +4,13 @@
 #include <stdexcept>
 
 namespace dc24h::chat {
+std::optional<PolicyError> Policy::check(Scope scope, std::size_t decoded_bytes, bool action) const noexcept {
+    if (decoded_bytes > max_text_bytes) { return PolicyError::text_limit; }
+    const bool enabled = scope == Scope::public_chat ? public_enabled : private_enabled;
+    if (!enabled || (action && !actions_enabled)) { return PolicyError::disabled; }
+    return std::nullopt;
+}
+
 void validate_policy(const Policy& policy) {
     if (policy.max_text_bytes == 0 || policy.max_text_bytes > text::max_chat_text_bytes) {
         throw std::invalid_argument("Invalid chat policy");

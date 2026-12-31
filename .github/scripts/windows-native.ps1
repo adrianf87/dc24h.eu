@@ -7,6 +7,53 @@ $ErrorActionPreference = 'Stop'
 if ((!$StagedPackages -and $env:RUNNER_ENVIRONMENT -ne 'github-hosted') -or !$env:RUNNER_TEMP -or !$IsWindows) {
     throw 'Windows integration requires an empty, disposable server'
 }
+
+function Test-QualificationFixtureStage([IO.FileSystemInfo]$Stage) {
+    return $Stage -is [IO.DirectoryInfo] -and !($Stage.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+        $Stage.Name -cmatch '\Adc24h\.stage-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z'
+}
+
+function Initialize-Build95GuestFixture([string]$Package, [string]$Program, [string]$State, [string]$Version) {
+    $PSNativeCommandArgumentPassing = 'Standard'
+    & "$Package/install.ps1" -VerifyOnly
+    $lock = [Threading.Mutex]::new($false, 'Global\dc24h-install-v1')
+    $owned = $false
+    try {
+        try { $owned = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] {
+            $owned = $true
+            throw
+        }
+        if (!$owned -or (Get-Service dc24h -ErrorAction SilentlyContinue) -or
+            (Test-Path -LiteralPath $Program) -or (Test-Path -LiteralPath $State)) {
+            throw 'The verified Build 95 fixture requires an empty, exclusive installation'
+        }
+        Copy-Item -LiteralPath "$Package/payload" -Destination $Program -Recurse
+        Import-Module -Name "$Package/payload/maintenance/maintenance.psm1" -Scope Local
+        Assert-LocalPath $Program
+        $command = '"{0}\bin\dc24h.exe" --service --config "{1}\dc24h.json"' -f $Program, $State
+        $sc = Join-Path $env:SystemRoot 'System32/sc.exe'
+        & $sc create dc24h binPath= $command start= auto obj= 'NT SERVICE\dc24h'
+        if ($LASTEXITCODE) { throw 'Cannot create the Build 95 fixture service' }
+        & $sc sidtype dc24h unrestricted
+        if ($LASTEXITCODE) { throw 'Cannot configure the Build 95 fixture service SID' }
+        $reader = Get-RoleSid dc24h
+        if (!$reader) { throw 'Build 95 fixture service SID was not available' }
+        New-PrivateDirectory $State @($reader)
+        Copy-Item -LiteralPath "$Program/dc24h.example.json" -Destination "$State/dc24h.json"
+        New-RoleToken "$State/api.token" @($reader)
+        Copy-Item -LiteralPath "$Package/inventory.json" -Destination "$State/inventory.json"
+        Start-Service dc24h
+        $status = & "$Program/bin/dc24h.exe" --status "$State/api.token"
+        if ($LASTEXITCODE -or ($status | ConvertFrom-Json).server.version -cne $Version) {
+            throw 'The verified Build 95 fixture did not start its original hub'
+        }
+        Write-Host 'Windows Server 2019 upgrade starts from a verified Build 95 payload and native service.'
+    } finally {
+        if ($owned) { $lock.ReleaseMutex() }
+        $lock.Dispose()
+    }
+}
+
 $runtime = Join-Path $env:MSYS_ROOT 'ucrt64/bin'
 $root = Join-Path $env:RUNNER_TEMP 'dc24h test'
 $full = Join-Path $env:RUNNER_TEMP 'dc24h-windows-x64'
@@ -212,19 +259,35 @@ password_file = db.password
 
     # Occupy the default port to fail a clean installation after publication.
     # Run it in another process to close SCM handles before retrying.
+    $programFiles = Get-Item -LiteralPath $env:ProgramFiles -Force
+    if ($programFiles -isnot [IO.DirectoryInfo] -or ($programFiles.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        (Get-ChildItem -LiteralPath $programFiles.FullName -Filter 'dc24h.stage-*' -Force)) {
+        throw 'Expected an empty staging directory baseline before the failed-installation fixture'
+    }
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 1511)
     $listener.ExclusiveAddressUse = $true
     $listener.Start()
+    $installErrors = "$root/install-errors.txt"
     try {
         $installFailure = Start-Process pwsh -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$full/install.ps1`"" `
-            -RedirectStandardError "$root/install-errors.txt" -Wait -PassThru
+            -RedirectStandardError $installErrors -Wait -PassThru
     } finally { $listener.Stop() }
-    if (!$installFailure.ExitCode -or (Get-Service dc24h -ErrorAction SilentlyContinue) -or
+    $installDiagnostic = Get-Content -Raw -LiteralPath $installErrors
+    if (!$installFailure.ExitCode -or $installDiagnostic -notmatch 'Hub startup check failed\.' -or
+        (Get-Service dc24h -ErrorAction SilentlyContinue) -or
         (Test-Path -LiteralPath $state) -or (Test-Path -LiteralPath $program)) {
-        throw 'Failed first installation did not clean up'
+        Write-Host $installDiagnostic
+        throw 'The first-install test requires a startup failure after publication and complete rollback'
     }
-
-    & "$previous/install.ps1"
+    $candidateResidue = @(Get-ChildItem -LiteralPath $programFiles.FullName -Filter 'dc24h.stage-*' -Force)
+    if ($candidateResidue.Count -gt 1 -or ($candidateResidue.Count -eq 1 -and !(Test-QualificationFixtureStage $candidateResidue[0]))) {
+        throw 'Unexpected staging residue from the failed-installation fixture'
+    }
+    if ($StagedPackages -and (Get-CimInstance Win32_OperatingSystem).BuildNumber -eq '17763') {
+        Initialize-Build95GuestFixture $previous $program $state $oldVersion
+    } else {
+        & "$previous/install.ps1"
+    }
     Stop-Service dc24h
     # Use a non-default token path and keep mutable state outside the payload.
     Move-Item -LiteralPath "$state/api.token" -Destination "$state/status.token"
@@ -260,7 +323,11 @@ password_file = db.password
     } finally { Remove-Item Env:MYSQL_PWD }
     # A package without Connector/C fails its service startup after the swap.
     $refused = $false
-    try { & "$minimal/install.ps1" } catch { $refused = $true }
+    try { & "$minimal/install.ps1" }
+    catch {
+        if ($_.Exception.Message -notlike 'Hub startup check failed.*') { throw }
+        $refused = $true
+    }
     if (!$refused -or (Get-Service dc24h).Status -ne 'Running') { throw 'Rollback failed' }
     $snapshot = & "$program/bin/dc24h.exe" --status "$state/status.token"
     if ($LASTEXITCODE -or ($snapshot | ConvertFrom-Json).server.version -ne $oldVersion -or
@@ -420,6 +487,13 @@ motd_file = ../motd.txt
         if ($binary.Length -le 48 -or [Text.Encoding]::ASCII.GetString($binary, 0, 8) -cne 'DC24HBK1') {
             throw 'Windows portable database backup has an unexpected format'
         }
+        $verificationPattern = "\ADatabase backup verified schema=$($candidateProfile.hub_migration) bytes=$($binary.Length) rows=[1-9][0-9]*\z"
+        foreach ($verificationBinary in $native, $noDbHub) {
+            $verified = & $verificationBinary --verify-database-backup $nativeArchive 2>&1
+            if ($LASTEXITCODE -ne 0 -or $verified -isnot [string] -or $verified -cnotmatch $verificationPattern) {
+                throw 'Windows offline database backup verification failed'
+            }
+        }
         $originalHash = (Get-FileHash -LiteralPath $nativeArchive).Hash
         & $native --config "$state/dc24h.json" --backup-database $nativeArchive *> $null
         if (!$LASTEXITCODE -or (Get-FileHash -LiteralPath $nativeArchive).Hash -cne $originalHash) {
@@ -438,6 +512,10 @@ motd_file = ../motd.txt
         $binary[$binary.Length - 1] = $binary[-1] -bxor 1
         [IO.File]::WriteAllBytes($invalidArchive, $binary)
         Set-RoleFileAcl $invalidArchive
+        $invalidVerification = & $native --verify-database-backup $invalidArchive 2>&1
+        if ($LASTEXITCODE -ne 1 -or [string]$invalidVerification -cne 'Database backup refused') {
+            throw 'Windows offline database backup verification did not safely reject modified contents'
+        }
         & $native --config $nativeConfig --restore-database $invalidArchive *> $null
         if (!$LASTEXITCODE) { throw 'Windows portable restore accepted a modified archive' }
         $broadArchive = Join-Path $nativeDirectory 'broad.bk'
@@ -445,6 +523,8 @@ motd_file = ../motd.txt
         Set-RoleFileAcl $broadArchive
         icacls.exe $broadArchive /grant '*S-1-1-0:(R)' | Out-Null
         if ($LASTEXITCODE) { throw 'Cannot create permissive Windows archive fixture' }
+        & $native --verify-database-backup $broadArchive *> $null
+        if ($LASTEXITCODE -ne 1) { throw 'Windows offline database backup verification accepted a public ACL' }
         & $native --config $nativeConfig --restore-database $broadArchive *> $null
         if (!$LASTEXITCODE) { throw 'Windows portable restore accepted an archive with a public ACL' }
         $nativeRestored = & $native --config $nativeConfig --restore-database $nativeArchive
@@ -506,6 +586,12 @@ token_file = stage4.token
     Push-Location webadmin
     try {
         if ($StagedPackages) { $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE = '1' }
+        if ($QualifyRemoteWebAdmin) {
+            & "$runtime/openssl.exe" version
+            if ($LASTEXITCODE) { throw 'Windows Remote WebAdmin TLS fixture requires UCRT64 OpenSSL' }
+            node --import tsx --test tests/remote-windows-http.test.ts
+            if ($LASTEXITCODE) { throw 'Windows Remote WebAdmin HTTPS contract failed' }
+        }
         node --import tsx tests/windows-stage4-hub.ts $accounts $root $adcFixture
     } finally {
         Pop-Location

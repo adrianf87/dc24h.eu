@@ -52,7 +52,19 @@ std::string resolve_file_path(std::string_view value, const fs::path& base) {
 namespace {
 bool same_file(const fs::path& a, const fs::path& b) {
     std::error_code ec;
-    if (fs::equivalent(a, b, ec) && !ec) { return true; }
+    if (fs::equivalent(a, b, ec) && !ec) {
+#ifdef _WIN32
+        return true;
+#else
+        // Confirm an apparent match with both files held open. The editor can
+        // replace its backup and primary while another thread validates paths.
+        const storage::FileDescriptor left(::open(a.c_str(), O_PATH | O_CLOEXEC));
+        const storage::FileDescriptor right(::open(b.c_str(), O_PATH | O_CLOEXEC));
+        struct stat left_state{}, right_state{};
+        if (!left || !right || ::fstat(left.get(), &left_state) != 0 || ::fstat(right.get(), &right_state) != 0 ||
+            storage::identity(left_state) == storage::identity(right_state)) { return true; }
+#endif
+    }
     const auto resolve = [](const fs::path& path) {
         std::error_code error;
         const auto absolute = fs::absolute(path, error);

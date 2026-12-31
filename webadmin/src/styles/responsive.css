@@ -153,6 +153,7 @@
     gap: 8px;
   }
   .topbar-right {
+    flex-shrink: 0;
     margin-left: auto;
     gap: 12px;
   }
@@ -161,7 +162,11 @@
     display: none;
   }
   .breadcrumb {
+    min-width: 0;
     gap: 7px;
+  }
+  .breadcrumb strong {
+    overflow-wrap: anywhere;
   }
   main {
     padding: 26px 20px 18px;

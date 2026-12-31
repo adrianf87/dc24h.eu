@@ -49,6 +49,6 @@ std::variant<chat::DispatchReport, chat::Error> PrivateChat::dispatch(const Priv
     const auto deliver = [&](users::SessionId recipient,const chat::Directed&) {
         return sink(recipient,message.frame());
     };
-    return core_.dispatch(message.admission(),std::cref(deliver));
+    return core_.dispatch(message.admission(), std::cref(deliver), policy_);
 }
 } // namespace dc24h::adc

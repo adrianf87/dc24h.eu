@@ -4,7 +4,7 @@ Based directly on main `6d61edfdd2057a77f8c4722a1495cfa37bea7b19`, after the Ant
 
 ## Startup settings
 
-`chat::Settings` in `chat/settings.hpp` groups the existing FloodLimits, a checked client `Policy`, and welcome settings. Configuration parsing, merged validation and Network startup use the same model. Network copies the validated values into LoginHub; adapters retain their own immutable policy copies. Settings are startup-only: edit the INI and restart. No new CLI flags, live reload, HTTP mutation or WebAdmin configuration controls are introduced.
+`chat::Settings` in `chat/settings.hpp` groups FloodLimits, a checked client `Policy`, and welcome settings. The hub validates these values at startup. The Owner can apply policy, welcome and MOTD changes live through `!reload`. Anti-Flood rates and bursts take effect at restart. [Hub commands](HUB_COMMANDS.md#reload-and-restart)
 
 | `[chat]` key | Default | Accepted value / meaning |
 | --- | --- | --- |
@@ -48,6 +48,8 @@ An empty welcome is permitted only with `welcome_enabled=off`. Other nonempty su
 The configured text ceiling counts decoded UTF-8 bytes, not code points, graphemes, headers or flag bytes. An emoji encoded in four bytes fits a four-byte limit; adding an ASCII character exceeds it. Whitespace is preserved. The existing full encoded ADC body limit of 16384 bytes plus final LF remains separate and cannot be raised through configuration; escape expansion and metadata still count toward that hard bound.
 
 Both direct public/private adapters and MessageRouter use the configured policy in shared `validate_chat`. Complete text/SID/flag validation and ready sender/source ownership remain first. The configured length check then precedes channel/action permission. A legal message exceeding the configured text ceiling gets typed `text_limit`; a disabled operation gets `disabled`. The policy applies to all admitted clients, without trusting CT or inventing operator/account exceptions.
+
+Dispatch checks the current policy against the prepared text size, scope and action flag before queueing. A private plan whose dispatch is refused has used its one attempt. Reloads that keep the client policy unchanged preserve ongoing flood observations.
 
 | Attempt | Response / delivery |
 | --- | --- |

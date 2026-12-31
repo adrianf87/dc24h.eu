@@ -1,4 +1,6 @@
-#include "internal.hpp"
+#include "reactor.hpp"
+
+#include <sys/resource.h>
 
 namespace dc24h::network {
 using namespace tcp_detail;
@@ -17,58 +19,94 @@ void TcpServer::note_ban_refresh(bool success) noexcept {
 }
 
 Statistics TcpServer::statistics() const noexcept {
-    // Sample each live gauge before its historical totals and peak. The
-    // reactor publishes those historical values before raising the gauge.
-    const auto observed = observed_unix_ms_.load(std::memory_order_acquire);
-    Statistics result{active_.load(), accepted_.load(), rejected_.load(), received_bytes_.load(),
-            adc_frames_.load(), adc_unknown_.load(), adc_invalid_.load(), adc_keepalives_.load(),
-            adcs_handshakes_.load(), adcs_incomplete_.load(),
-            security_rejected_.load(), security_closed_.load(), closed_.load(), sent_bytes_.load(),
-            peak_connections_.load(), online_users_.load(), peak_online_users_.load(), successful_logins_.load()};
-    result.sessions_accepted = sessions_accepted_.load();
-    result.sessions_negotiating = sessions_negotiating_.load();
-    result.sessions_identified = sessions_identified_.load();
-    result.sessions_ready = result.online_users;
-    result.sessions_closing = sessions_closing_.load();
-    result.sessions_closed = sessions_closed_.load();
-    result.sessions_created = sessions_created_.load();
-    result.sessions_completed = sessions_completed_.load();
-    result.login_samples = login_samples_.load();
-    result.login_last_ms = login_last_ms_.load();
-    result.login_max_ms = login_max_ms_.load();
-    result.reactor_samples = reactor_samples_.load();
-    result.reactor_last_ms = reactor_last_ms_.load();
-    result.reactor_max_ms = reactor_max_ms_.load();
-    for (std::size_t i = 0; i < chat_statistics_.size(); ++i) { result.chat.values[i] = chat_statistics_[i].load(); }
-    for(std::size_t i=0;i<search_statistics_.size();++i){result.search.values[i]=search_statistics_[i].load();}
-    result.search.tracked_searches=tracked_searches_.load();
-    for(std::size_t i=0;i<transfer_statistics_.size();++i){result.transfers.values[i]=transfer_statistics_[i].load();}
-    for(std::size_t i=0;i<kick_statistics_.size();++i){result.kick.values[i]=kick_statistics_[i].load();}
-    for(std::size_t i=0;i<mute_statistics_.size();++i){result.mute.values[i]=mute_statistics_[i].load();}
-    result.ban_refresh={bool(options_.bans),ban_degraded_.load(),ban_reads_.load(),ban_failures_.load(),ban_applied_.load(),ban_closed_.load(),ban_last_success_.load()};
+    Statistics result;
+    {
+        const std::lock_guard lock(snapshot_mu_);
+        result = published_statistics_;
+    }
+    result.ban_refresh.enabled = bool(options_.bans);
+    result.ban_refresh.degraded = ban_degraded_.load();
+    result.ban_refresh.reads = ban_reads_.load();
+    result.ban_refresh.failures = ban_failures_.load();
+    result.ban_refresh.last_success_at = ban_last_success_.load();
     const auto listener_state = listener_state_.load();
     result.listeners_started = listener_state != ListenerState::inactive && !stop_.stop_requested();
     result.accepting = result.listeners_started && listener_state == ListenerState::accepting;
     result.accept_cooldown = result.listeners_started && listener_state == ListenerState::cooldown;
     result.connection_capacity_available = result.active < std::min(options_.max_connections, options_.users.max_sessions);
-    result.accept_pauses = accept_pauses_.load();
-    result.transport_security = {tracked_ips_.load(), tracked_ipv6_64_.load(), tracked_ipv6_48_.load(),
-        history_rejected_.load(), accept_rate_pauses_.load(), tls_rate_rejected_.load(),
-        input_rate_closed_.load(), parser_work_closed_.load()};
-    {
-        std::lock_guard lock(user_snapshot_mu_);
-        result.user_capacity_status = user_capacity_status_;
-    }
-    if (observed != 0) {
-        result.observed_unix_ms = observed;
-        result.observed_at = observed_at_.load(std::memory_order_relaxed);
-    }
     return result;
 }
 
 users::PresenceDirectory TcpServer::presence() const {
-    std::lock_guard lock(user_snapshot_mu_);
+    const std::lock_guard lock(snapshot_mu_);
     return presence_;
+}
+
+void TcpServer::Reactor::publish_statistics(std::optional<Clock::time_point> work_started, bool wait_for_readers) noexcept {
+    const auto now = Clock::now();
+    if (now >= next_descriptor_sample) {
+        rlimit limit{};
+        if (::getrlimit(RLIMIT_NOFILE, &limit) == 0) {
+            admission_capacity.descriptor_limit = limit.rlim_cur == RLIM_INFINITY
+                ? std::nullopt : std::optional{static_cast<std::uint64_t>(limit.rlim_cur)};
+        }
+        next_descriptor_sample = now + std::chrono::seconds(1);
+    }
+
+    totals.active = connections.size();
+    const auto sessions = login.sessions().statistics();
+    totals.online_users = sessions.online();
+    totals.peak_online_users = sessions.peak_online;
+    totals.successful_logins = sessions.successful_logins;
+    totals.sessions_accepted = sessions.sessions.accepted;
+    totals.sessions_negotiating = sessions.sessions.negotiating;
+    totals.sessions_identified = sessions.sessions.identified;
+    totals.sessions_ready = totals.online_users;
+    totals.sessions_closing = sessions.sessions.closing;
+    totals.sessions_closed = sessions.sessions.closed;
+    totals.sessions_created = sessions.created_sessions;
+    totals.sessions_completed = sessions.completed_sessions;
+    totals.login_samples = sessions.login_samples;
+    totals.login_last_ms = sessions.login_last_ms;
+    totals.login_max_ms = sessions.login_max_ms;
+    totals.chat = login.chat_statistics();
+    totals.chat_settings = login.chat_settings();
+    totals.search = login.search_statistics();
+    totals.transfers = login.transfer_statistics();
+    totals.kick = login.kick_statistics();
+    totals.mute = login.mute_statistics();
+    totals.transport_security.tracked_ips = peer_limiter.tracked_peers();
+    totals.transport_security.tracked_ipv6_64 = peer_limiter.tracked_ipv6_64();
+    totals.transport_security.tracked_ipv6_48 = peer_limiter.tracked_ipv6_48();
+    totals.user_capacity_status = login.capacity_status(now, peer_limiter, !server.options_.tls_listeners.empty());
+    totals.user_capacity_status->admission = admission_capacity;
+
+    const auto revision = login.sessions().presence_revision();
+    std::optional<users::PresenceDirectory> directory;
+    if (revision != published_presence_revision) { login.sessions().export_presence(directory.emplace()); }
+
+    const auto observed_at = Clock::now();
+    totals.observed_at = observed_at;
+    totals.observed_unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    if (work_started) {
+        const auto elapsed = std::max(Clock::duration::zero(), observed_at - *work_started);
+        totals.reactor_last_ms = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
+        totals.reactor_max_ms = std::max(totals.reactor_max_ms, totals.reactor_last_ms);
+        if (totals.reactor_samples != std::numeric_limits<std::uint64_t>::max()) { ++totals.reactor_samples; }
+    }
+
+    // A busy reader leaves the previous complete observation in place. The
+    // regular reactor path never waits for the API worker.
+    std::unique_lock lock(server.snapshot_mu_, std::defer_lock);
+    if (wait_for_readers) { lock.lock(); }
+    else if (!lock.try_lock()) { return; }
+    server.published_statistics_ = totals;
+    if (directory) {
+        server.presence_ = *directory;
+        published_presence_revision = revision;
+    }
 }
 
 } // namespace dc24h::network

@@ -63,7 +63,7 @@ The existing local authenticated API adds one top-level object; authentication, 
 {"search":{"statistics":{"queries_received":0,"queries_routed":0,"queries_rejected":0,"queries_rate_limited":0,"queries_ignored":0,"query_errors":0,"query_queued":0,"query_unavailable":0,"query_refused":0,"query_canceled":0,"results_received":0,"results_routed":0,"results_rejected":0,"results_rate_limited":0,"results_recipient_limited":0,"result_errors":0,"result_queued":0,"result_unavailable":0,"result_refused":0,"tracked_searches":0},"configuration":{"queries_enabled":true,"results_enabled":true,"guest_queries":true,"guest_results":true,"require_result_token":false,"max_active_searches":4096,"max_active_per_user":8,"search_lifetime_seconds":60,"query_rate":10,"query_burst":32,"query_byte_rate":32768,"query_byte_burst":131072,"result_rate":64,"result_burst":128,"result_byte_rate":262144,"result_byte_burst":1048576}}}
 ```
 
-The reactor publishes counters/gauge to atomic fields read by the API worker. Individual fields are safe to sample, but a response is not a transaction across counters; clients must not reject a sample because cross-field sums temporarily differ. Configuration is immutable after checked startup. Polling does not reset counters, acquire Core state from another thread, or allocate a token registry copy.
+The API worker reads the search counters and token gauge from one published reactor observation. Configuration reflects the validated startup settings. API v1 publishes counters as numbers in `search.statistics`. The optional `search.statistics_exact` object supplies decimal strings for counters above `Number.MAX_SAFE_INTEGER`.
 
 Only fixed aggregate names and settings are serialized. There are no query strings, result names, TTH/CID/SID, tokens, per-session permissions, credentials, search history or database records. Direct URES between clients bypasses the hub and is excluded; ADCS does not encrypt that independent UDP traffic.
 
@@ -71,7 +71,7 @@ Only fixed aggregate names and settings are serialized. There are no query strin
 
 The Search navigation page contains the tracked-window gauge, ten query metrics, nine result metrics and sixteen read-only configuration values. EN/US and PL labels, desktop/mobile layout, existing refresh/disconnection behavior and allowlisted JSON snapshot export are supported. No browser-held API credential or configuration form is added.
 
-Older API responses with no `search` extension remain valid: the page explicitly reports unavailable search data and shows em dashes. A present but incomplete/invalid extension invalidates the snapshot, using the existing connection-lost state. Unknown fields are stripped before display/export. All counters must be nonnegative JavaScript safe integers; values beyond `Number.MAX_SAFE_INTEGER` are rejected rather than rounded, although the server continues counting up to uint64 saturation. Settings use the same numeric bounds and per-owner/total rule as startup.
+An older response without `search` displays unavailable search data. When present, the extension must supply every required counter and setting. WebAdmin validates the decimal representation for large counters and carries the exact strings through display, export and rate calculations. Safe integers from older hubs work directly. Settings use the same numeric bounds and per-owner limits as startup.
 
 ## Verification and boundaries
 

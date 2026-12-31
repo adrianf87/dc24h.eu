@@ -1,0 +1,149 @@
+name: Windows Server 2019 qualification
+
+on:
+  pull_request:
+    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94', '0.9.20-rc.2\+build.95', '0.9.20-rc.2\+build.96']
+  push:
+    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94', '0.9.20-rc.2\+build.95', '0.9.20-rc.2\+build.96']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-2019-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  guest:
+    name: Windows Server 2019 QEMU/KVM guest tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Verify the GitHub-hosted QEMU/KVM host
+        run: |
+          . /etc/os-release
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_ARCH" = X64
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = 24.04
+          test -c /dev/kvm
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the published Build 95 upgrade source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: adrianf87/dc24h.eu
+          ref: d3321c731d1e1ae204a3b117bd0c3b41ac806b15
+          path: windows-build95
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Make room for the Windows guest on the disposable runner
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          available_bytes() {
+            df -B1 --output=avail -- "$RUNNER_TEMP" | awk 'NR == 2 { print $1 }'
+          }
+          minimum=$((40 * 1024 * 1024 * 1024))
+          available=$(available_bytes)
+          for tool in /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache /usr/local/share/powershell; do
+            [[ $available =~ ^[0-9]+$ ]]
+            if (( available >= minimum )); then break; fi
+            if [[ -d $tool && ! -L $tool ]]; then
+              echo "Removing unused runner toolchain $tool"
+              sudo -n rm -rf --one-file-system -- "$tool"
+              available=$(available_bytes)
+            fi
+          done
+          [[ $available =~ ^[0-9]+$ ]]
+          awk -v bytes="$available" 'BEGIN { printf "Available disk space: %.1f GiB\n", bytes / (1024^3) }'
+          if (( available < minimum )); then
+            echo 'Windows installation media and guest require 40 GiB of available disk space' >&2
+            exit 1
+          fi
+      - name: Install QEMU and grant the runner access to KVM
+        run: |
+          bash .github/scripts/install-ci-deps.sh qemu-system-x86 qemu-utils genisoimage acl socat
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Boot the evaluation guest and run native qualification
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git -C windows-build95 rev-parse HEAD)" = d3321c731d1e1ae204a3b117bd0c3b41ac806b15
+          bash .github/scripts/windows-vm.sh "$GITHUB_WORKSPACE/windows-build95" "$RUNNER_TEMP/windows-2019-evidence"
+      - name: Save VM diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-2019-boot-diagnostics-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/windows-2019-evidence/failure.log
+            ${{ runner.temp }}/windows-2019-evidence/vm.log
+            ${{ runner.temp }}/windows-2019-evidence/boot-screen.ppm
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Record checksums for the exact-head evidence
+        working-directory: ${{ runner.temp }}/windows-2019-evidence
+        run: |
+          package_sha=$(jq -er '.package_sha256 | select(test("^[a-f0-9]{64}$"))' guest.json)
+          printf '%s  %s\n' "$package_sha" dc24h-windows-x64.zip | sha256sum --check --strict
+          sha256sum host.json guest.json msvc.xml native.xml > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-2019-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/windows-2019-evidence/host.json
+            ${{ runner.temp }}/windows-2019-evidence/guest.json
+            ${{ runner.temp }}/windows-2019-evidence/msvc.xml
+            ${{ runner.temp }}/windows-2019-evidence/native.xml
+            ${{ runner.temp }}/windows-2019-evidence/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+      - name: Save tested Windows package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dc24h-windows-2019-x64-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-2019-evidence/dc24h-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  qualify:
+    name: Windows Server 2019 QEMU/KVM — Full Qualification
+    needs: guest
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require successful Windows guest tests
+        env:
+          GUEST_RESULT: ${{ needs.guest.result }}
+        run: test "$GUEST_RESULT" = success
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: windows-2019-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-2019-input
+      - name: Verify complete exact-head evidence
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          bash .github/scripts/windows-2019-verify.sh "$RUNNER_TEMP/windows-2019-input" \
+            "$RUNNER_TEMP/windows-2019-final" "$SOURCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-2019-full-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-2019-final/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Explain how to retry same-attempt evidence
+        if: failure() && github.run_attempt != '1'
+        run: |
+          echo '::notice::Use Re-run all jobs to regenerate the Windows Server 2019 evidence for this attempt.'

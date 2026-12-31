@@ -718,7 +718,8 @@ export default function App({ mode }: { mode: WebAdminMode }) {
             </section>
           )}
           {page === "search" && <>
-            <SearchMonitoring samples={hub.searchSamples} autoRefresh={autoRefresh} clear={hub.clearSearchSamples} t={t} locale={locale} />
+            <SearchMonitoring samples={hub.searchSamples} autoRefresh={autoRefresh} stale={hub.connection === "stale"}
+              clear={hub.clearSearchSamples} t={t} locale={locale} />
             <SearchStatistics snapshot={snapshot} t={t} number={number} />
           </>}
           {page === "chat" && (
@@ -737,7 +738,8 @@ export default function App({ mode }: { mode: WebAdminMode }) {
             </div>
           )}
           {page === "connections" && <>
-            <TransferMonitoring samples={hub.transferSamples} available={!!snapshot?.transfers} autoRefresh={autoRefresh} clear={hub.clearTransferSamples} t={t} locale={locale} />
+            <TransferMonitoring samples={hub.transferSamples} available={!!snapshot?.transfers} autoRefresh={autoRefresh}
+              stale={hub.connection === "stale"} clear={hub.clearTransferSamples} t={t} locale={locale} />
             <TransferStatistics snapshot={snapshot} t={t} number={number} />
             <TransferConfiguration snapshot={snapshot} t={t} number={number} />
           </>}
@@ -754,7 +756,7 @@ export default function App({ mode }: { mode: WebAdminMode }) {
             </div>
           )}
           {page === "bans" && <Bans t={t} />}
-          {page === "audit" && <AuditLog t={t} />}
+          {page === "audit" && <AuditLog t={t} locale={locale} />}
           {page === "mute" && <MuteStatistics snapshot={snapshot} t={t} number={number} />}
           {page === "kick" && <KickStatistics snapshot={snapshot} t={t} />}
           {page === "adminCore" && <AdminCore t={t} />}

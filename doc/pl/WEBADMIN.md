@@ -1,6 +1,6 @@
 # WebAdmin — 0.9.20-rc.2+build.96
 
-[Windows Server 2022 i 2025 x64 — instalacja i aktualizacja](WINDOWS.md)
+[Windows Server 2019, 2022 i 2025 x64 — instalacja i aktualizacja](WINDOWS.md)
 
 Przełącznik języka otwiera odpowiednią instrukcję z rewizji Git, z której
 zbudowano interfejs. [Historia WebAdmina](WEBADMIN_HISTORY.md) opisuje zakres
@@ -42,8 +42,9 @@ podczas konfiguracji i instalacji. Przed atomową podmianą synchronizuje pliki
 oraz katalogi, a po niej synchronizuje oba katalogi nadrzędne. Podgląd serwuje
 też zweryfikowane pliki JavaScript i CSS z maksymalnie dwóch poprzednich
 wydań. Gdy ta sama nazwa wskazuje różne dane, instalator przerywa operację
-przed publikacją. Zachowuje dwie zweryfikowane kopie do odtworzenia i
-najnowszą kopię starszego lub lokalnie zmienionego katalogu. Kopie leżą
+przed publikacją. Do odtworzenia zachowuje najnowszą kopię każdego z maksymalnie
+dwóch różnych wcześniejszych wydań, z pominięciem wydania aktywnego. Zachowuje
+też najnowszą kopię starszego lub lokalnie zmienionego katalogu. Kopie leżą
 poza katalogiem serwowanym przez Apache.
 
 ## Weryfikacja opublikowanego archiwum

@@ -24,13 +24,17 @@ The scope text explains that totals start at server startup and reset on restart
 
 Overview retains the existing four-counter summary and now links to the complete view. A shared Metric component preserves the established layout and styles. The dedicated page separates the six attempt counters from three recipient counters, adapts its grid to desktop/tablet/mobile widths, and wraps large values without page overflow. Real zero values remain `0`; unavailable counters use `—`.
 
+## Effective settings
+
+Both Chat views show the decoded byte limit, public and private chat switches, action switch, welcome and MOTD switches, and the per-connection Anti-Flood budgets when the hub reports them. The values come from the same reactor observation as the counters. WebAdmin shows settings as unavailable when a hub response omits `chat_configuration`. [Chat configuration](CHAT_CONFIGURATION.md)
+
 ## Refresh, failures and export
 
 Both local WebAdmin and the authenticated Stage IV panel offer manual refresh and five-second automatic refresh on Chat. Turning automatic refresh off leaves manual refresh available. Stage IV's background refresh observes the existing session idle timeout. Each valid snapshot replaces the totals, including lower values or zeros after a server restart.
 
-The bounded API reader and `parseSnapshot` check all nine counters. Missing or invalid fields and failed API requests discard the snapshot. The page shows the connection state, clears the counters to dashes and disables export until a valid response arrives. Live all-zero responses remain connected and exportable. For totals above JavaScript's safe-integer limit, a matching decimal string in the API dashboard section preserves the exact value up to the uint64 maximum. The export stores these large totals as decimal strings. The API samples the atomic fields independently, so the page displays the sampled totals without checking an arithmetic identity across counters.
+The bounded API reader and `parseSnapshot` check all nine counters. Missing or invalid counters and failed API requests discard the snapshot. The page shows the connection state, clears the counters to dashes and disables export until a valid response arrives. Live all-zero responses remain connected and exportable. For totals above JavaScript's safe-integer limit, a matching decimal string in the API dashboard section preserves the exact value up to the uint64 maximum. The export stores these large totals as decimal strings.
 
-**Export snapshot** downloads the normalized status, including all nine named `chat` counters and the original receipt time. The export flags paused and stale snapshots as historical. The parser selects the fields permitted in the download and drops chat text, recipient details and identities. The local adapter keeps the API socket and token server-side. [WebAdmin](WEBADMIN.md)
+**Export snapshot** downloads the normalized status, including all nine named `chat` counters, the effective settings when available, and the original receipt time. The export flags paused and stale snapshots as historical. The parser selects the fields permitted in the download and drops chat text, greeting text, recipient details and identities. The local adapter keeps the API socket and token server-side. [WebAdmin](WEBADMIN.md)
 
 ## Validation and reproduction
 

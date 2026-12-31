@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::pl {
-inline constexpr std::array<std::string_view, 270> messages{{
+inline constexpr std::array<std::string_view, 272> messages{{
     "Nieprawidłowe dane blokady",
     "Odmowa uprawnień do blokady",
     "Nieaktualna rewizja blokady",
@@ -170,6 +170,7 @@ inline constexpr std::array<std::string_view, 270> messages{{
     "Podaj --config tylko raz ze ścieżką pliku",
     "Podaj --backup-database tylko raz",
     "Podaj --restore-database tylko raz",
+    "Podaj --verify-database-backup tylko raz",
     "Pomocy/wersji nie można łączyć z opcjami operacyjnymi",
     "Nie można otworzyć skonfigurowanego pliku logu",
     "Nie można uruchomić procesu zapisu logu",
@@ -232,6 +233,7 @@ inline constexpr std::array<std::string_view, 270> messages{{
     "Kopia bazy danych odrzucona",
     "Zapisano kopię bazy danych, bajty=",
     "Przywrócono kopię bazy danych, wiersze=",
+    "Zweryfikowano kopię bazy danych, schemat=",
     "Nieznany wynik zapisu bazy danych; sprawdź bazę przed ponowieniem",
     "Nieprawidłowe ustawienia lokalnego API",
     "Nie można odczytać prywatnego pliku tokena API",
@@ -280,7 +282,7 @@ inline constexpr std::array<std::string_view, 270> messages{{
     "Brak adresu wpisu listy hubów",
     "Nie można odczytać prywatnego pliku danych dostępowych",
 }};
-inline constexpr std::string_view help = R"HELP(Użycie: dc24h [--config PLIK] [--check-config | --check-database | --database-status | --migrate-database | --backup-database PLIK | --restore-database PLIK]
+inline constexpr std::string_view help = R"HELP(Użycie: dc24h [--config PLIK] [--check-config | --check-database | --database-status | --migrate-database | --backup-database PLIK | --restore-database PLIK | --verify-database-backup PLIK]
               [--listen IPv4:port | [IPv6]:port | none] ...
               [--adcs-listen IPv4:port | [IPv6]:port | none] ...
               [--tls-cert ŁAŃCUCH.pem --tls-key KLUCZ.pem]
@@ -341,6 +343,7 @@ Ustawienia bazy w sekcji INI [database]; domyślnie wyłączona.
 --migrate-database stosuje uporządkowany katalog SQL; stan dirty wymaga interwencji operatora.
 --backup-database PLIK zapisuje jedną spójną kopię tylko dla właściciela i usuwa niepełny plik po błędzie.
 --restore-database PLIK wczytuje tę kopię do pustych tabel aplikacji tego samego schematu i nie migruje.
+--verify-database-backup PLIK sprawdza natywne archiwum offline i podaje schemat, rozmiar i liczbę wierszy aplikacji.
 --check-config nie łączy z MariaDB ani nie odczytuje pliku hasła.
 Lokalne API: INI [api], domyślnie wyłączone; gniazdo Unix i prywatny token Bearer.
 Tylko GET /api/v1/health i /api/v1/status. Brak operacji zmieniających stan.

@@ -47,9 +47,12 @@ export function isHublistEntryAddress(value: string): boolean {
 }
 export const isHublistAddress = (value: string) => value === "" || url(value, /^adcs?:\/\//);
 export const isHublistWebsite = (value: string) => value === "" || url(value, /^https?:\/\//) && !value.includes("?");
-export const isHublistMetadata = (value: string) => new TextEncoder().encode(value).length <= 128 &&
-  !value.startsWith(" ") && !value.endsWith(" ") &&
-  value.normalize("NFC") === value && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value);
+export function isHublistMetadata(value: string, field: "NE" | "OW"): boolean {
+  if (value.length > 128 || value.startsWith(" ") || value.endsWith(" ")) return false;
+  const parameter = field + value;
+  return parameter === parameter.normalize("NFC") && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) &&
+    new TextEncoder().encode(value).length <= 128;
+}
 
 function distinct<T>(values: T[]): boolean { return new Set(values).size === values.length; }
 function targetList(values: unknown): values is string[] {
@@ -94,7 +97,7 @@ export function parseHublistSettings(value: unknown): HublistSettings {
       typeof register_on_startup !== "boolean" || typeof registration_interval !== "number" ||
       !Number.isInteger(registration_interval) || registration_interval < 0 || registration_interval > HUBLIST_INTERVAL_MAX ||
       typeof address !== "string" || !isHublistAddress(address) || typeof website !== "string" || !isHublistWebsite(website) ||
-      typeof network !== "string" || !isHublistMetadata(network) || typeof owner !== "string" || !isHublistMetadata(owner) ||
+      typeof network !== "string" || !isHublistMetadata(network, "NE") || typeof owner !== "string" || !isHublistMetadata(owner, "OW") ||
       !targetList(targets) || targets.length > limit || !fieldList(published)) throw Error("Invalid hublist settings");
   let latest: HublistSettings["registration"] = null;
   if (registration !== null) {

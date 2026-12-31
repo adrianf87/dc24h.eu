@@ -1,34 +1,30 @@
 #include "reactor.hpp"
 
-#include <sys/resource.h>
-
 namespace dc24h::network {
 using namespace tcp_detail;
 
 bool TcpServer::Reactor::processing() const { return drain_deadline ? Clock::now() < *drain_deadline : !server.stop_.stop_requested(); }
 
-void TcpServer::Reactor::note_reactor(std::uint64_t milliseconds) noexcept {
-    server.reactor_last_ms_.store(milliseconds);
-    if (milliseconds > server.reactor_max_ms_.load()) { server.reactor_max_ms_.store(milliseconds); }
-    const auto samples = server.reactor_samples_.load();
-    if (samples != std::numeric_limits<std::uint64_t>::max()) { server.reactor_samples_.store(samples + 1); }
-}
-
 void TcpServer::run(const std::function<void()>& ready_callback, const std::function<void()>& draining_callback) {
     if (used_.exchange(true)) { throw std::logic_error("TcpServer::run() may only be called once"); }
     if (stop_.stop_requested()) { return; }
 
-    // Reset active on all exits, including exceptions after partially completed startup.
+    // CloseOnFailure normally publishes the drained state. If cleanup itself
+    // failed, reconcile live gauges after the connection owners are destroyed.
     struct ResetActive {
-        std::atomic<std::size_t>& value;
-        std::atomic<std::uint64_t>& closed;
-        std::atomic<std::size_t>& online;
+        TcpServer& server;
         ~ResetActive() {
-            // RAII closes all remaining sockets on exceptional exits too.
-            closed.fetch_add(value.exchange(0));
-            online.store(0);
+            const std::lock_guard lock(server.snapshot_mu_);
+            auto& sample = server.published_statistics_;
+            if (sample.active == 0 && sample.sessions_created == sample.sessions_completed) { return; }
+            sample.closed += sample.active;
+            sample.active = sample.online_users = 0;
+            sample.sessions_accepted = sample.sessions_negotiating = sample.sessions_identified = 0;
+            sample.sessions_ready = sample.sessions_closing = sample.sessions_closed = 0;
+            sample.user_capacity_status.reset();
+            server.presence_ = {};
         }
-    } reset{active_, closed_, online_users_};
+    } reset{*this};
     Fd epoll;
     std::vector<Fd> listeners;
     Connections connections;
@@ -128,76 +124,11 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         }
     });
     auto next_hublist_sample = Clock::time_point{};
-    std::uint64_t published_presence{};
-    std::optional<users::CapacityStatus> published_capacity;
     users::CapacityAdmission admission_capacity;
-    auto next_descriptor_sample = Clock::time_point{};
     security::PeerLimiter peer_limiter(options_.security, std::min(options_.max_connections, login.sessions().capacity()));
-    auto publish_users = [&](bool wait_for_readers = false) noexcept {
-        const auto value = login.sessions().statistics();
-        peak_online_users_.store(value.peak_online);
-        successful_logins_.store(value.successful_logins);
-        online_users_.store(value.online());
-        sessions_accepted_.store(static_cast<std::uint64_t>(value.sessions.accepted));
-        sessions_negotiating_.store(static_cast<std::uint64_t>(value.sessions.negotiating));
-        sessions_identified_.store(static_cast<std::uint64_t>(value.sessions.identified));
-        sessions_closing_.store(static_cast<std::uint64_t>(value.sessions.closing));
-        sessions_closed_.store(static_cast<std::uint64_t>(value.sessions.closed));
-        sessions_created_.store(value.created_sessions);
-        sessions_completed_.store(value.completed_sessions);
-        login_samples_.store(value.login_samples);
-        login_last_ms_.store(value.login_last_ms);
-        login_max_ms_.store(value.login_max_ms);
-        const auto search=login.search_statistics();
-        for(std::size_t i=0;i<search_statistics_.size();++i){search_statistics_[i].store(search.values[i]);}
-        tracked_searches_.store(search.tracked_searches);
-        const auto transfers = login.transfer_statistics();
-        for(std::size_t i=0;i<transfer_statistics_.size();++i){transfer_statistics_[i].store(transfers.values[i]);}
-        const auto mute=login.mute_statistics();
-        for(std::size_t i=0;i<mute_statistics_.size();++i){mute_statistics_[i].store(mute.values[i]);}
-        const auto kick=login.kick_statistics();
-        for(std::size_t i=0;i<kick_statistics_.size();++i){kick_statistics_[i].store(kick.values[i]);}
-        const auto chat = login.chat_statistics();
-        for (std::size_t i = 0; i < chat_statistics_.size(); ++i) { chat_statistics_[i].store(chat.values[i]); }
-        const auto revision = login.sessions().presence_revision();
-        const auto now = Clock::now();
-        if (now >= next_descriptor_sample) {
-            rlimit limit{};
-            if (::getrlimit(RLIMIT_NOFILE, &limit) == 0) {
-                admission_capacity.descriptor_limit = limit.rlim_cur == RLIM_INFINITY
-                    ? std::nullopt : std::optional{static_cast<std::uint64_t>(limit.rlim_cur)};
-            }
-            next_descriptor_sample = now + std::chrono::seconds(1);
-        }
-        auto capacity = login.capacity_status(now, peer_limiter, !options_.tls_listeners.empty());
-        capacity.admission = admission_capacity;
-        if (revision != published_presence || capacity != published_capacity) {
-            std::optional<users::PresenceDirectory> directory;
-            if (revision != published_presence) { login.sessions().export_presence(directory.emplace()); }
-            std::unique_lock lock(user_snapshot_mu_, std::defer_lock);
-            if (wait_for_readers) { lock.lock(); }
-            else { (void)lock.try_lock(); }
-            if (lock.owns_lock()) {
-                if (directory) {
-                    presence_ = *directory;
-                    published_presence = revision;
-                }
-                user_capacity_status_ = capacity;
-                published_capacity = capacity;
-            }
-        }
-        observed_at_.store(Clock::now(), std::memory_order_relaxed);
-        observed_unix_ms_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count(), std::memory_order_release);
-    };
     security::TokenBucket accept_budget(options_.security.accept_attempts);
     security::TokenBucket tls_start_budget(options_.security.tls_starts);
     security::TokenBucket parser_budget(options_.security.parser_work);
-    const auto publish_peer_history = [&] {
-        tracked_ips_.store(peer_limiter.tracked_peers());
-        tracked_ipv6_64_.store(peer_limiter.tracked_ipv6_64());
-        tracked_ipv6_48_.store(peer_limiter.tracked_ipv6_48());
-    };
     std::array<std::uint64_t, static_cast<std::size_t>(adcs::IoError::count)> tls_errors{};
     std::uint64_t tls_handshake_rejections{}, tls_unacknowledged_shutdowns{};
     users::SessionIds session_ids(static_cast<std::uint64_t>(listeners.size()+1));
@@ -231,8 +162,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         try {
             while (!connections.empty()) { reactor.disconnect(connections.begin(), Cause::internal_error); }
         } catch (...) { /* Keep the original error if a cleanup invariant failed. */ }
-        publish_peer_history();
-        publish_users(true);
+        reactor.publish_statistics({}, true);
     };
     struct CloseOnFailure {
         const decltype(abort_reactor)& abort;
@@ -246,7 +176,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
 
     // All listener and session/transport initialization is complete.
     if (!stop_.stop_requested()) {
-        publish_users(true);
+        reactor.publish_statistics({}, true);
         if (admission_capacity.descriptor_limit &&
             *admission_capacity.descriptor_limit <= login.sessions().capacity() + listener_count + 2) {
             logger_.warning("Open file descriptor limit [" + std::to_string(*admission_capacity.descriptor_limit) +
@@ -312,16 +242,8 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         const auto now = Clock::now();
         peer_limiter.expire_history(now);
         login.expire_searches(now);
-        publish_peer_history();
-        publish_users();
-        if (busy_from) {
-            const auto elapsed = Clock::now() - *busy_from;
-            if (elapsed >= Clock::duration::zero()) {
-                const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
-                reactor.note_reactor(milliseconds > 0 ? static_cast<std::uint64_t>(milliseconds) : 0);
-            }
-            busy_from.reset();
-        }
+        reactor.publish_statistics(busy_from);
+        busy_from.reset();
         // The 250 ms ceiling also serves owner-thread polls for other subsystems.
         int timeout = buffered.empty() && modified.empty() ? 250 : 0;
         const auto wait_started_at = Clock::now();
@@ -386,9 +308,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         logger_.event_json(JsonCategory::hub, "network_drain_timeout", {{"connections", connections.size()}});
     }
     while (!connections.empty()) { reactor.disconnect(connections.begin(), Cause::shutdown); }
-    active_.store(0);
-    publish_peer_history();
-    publish_users(true);
+    reactor.publish_statistics({}, true);
 
     reactor.log_stopped();
 }
