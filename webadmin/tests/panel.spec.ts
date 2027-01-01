@@ -244,6 +244,42 @@ test("MariaDB panel reports reachability with the startup setting enabled", asyn
   await expect(card.locator("time")).toHaveAttribute("datetime", "2026-12-29T19:00:00.000Z");
 });
 
+test("MariaDB can be reachable while scheduled bans or account refresh fails", async ({ page }) => {
+  const checked = Date.parse("2026-12-29T19:00:00.000Z");
+  const previous = Date.parse("2026-12-29T18:59:30.000Z");
+  let schedulerObserved = false;
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
+    ...data, database: {
+      enabled: true, reachable: true, checked_unix_ms: checked,
+      account_refresh: { healthy: schedulerObserved, checked_unix_ms: checked },
+      ...(schedulerObserved ? { ban_scheduler: {
+        healthy: false, checked_unix_ms: checked, last_success_unix_ms: previous,
+      } } : {}),
+    },
+  } }));
+  await page.goto("/#database");
+  const card = page.locator(".database-card");
+  const accounts = card.getByRole("region", { name: "Account refresh" });
+  const scheduler = card.getByRole("region", { name: "Scheduled bans" });
+  await expect(card.getByRole("status")).toHaveText("The hub reached MariaDB on its last check.");
+  await expect(accounts.getByText("Failed", { exact: true })).toBeVisible();
+  await expect(accounts.getByText("No success reported")).toBeVisible();
+  await expect(scheduler).toHaveCount(0);
+
+  schedulerObserved = true;
+  await page.getByRole("button", { name: "Refresh now", exact: true }).click();
+  await expect(accounts.getByText("Succeeded", { exact: true })).toBeVisible();
+  await expect(accounts.locator("time").last()).toHaveAttribute("datetime", new Date(checked).toISOString());
+  await expect(scheduler.getByText("Failed", { exact: true })).toBeVisible();
+  await expect(scheduler.locator("time").last()).toHaveAttribute("datetime", new Date(previous).toISOString());
+
+  await page.getByRole("combobox").selectOption("pl");
+  await expect(card.getByRole("region", { name: "Zaplanowane bany" }).getByText("Niepowodzenie")).toBeVisible();
+  await expect(card.getByRole("region", { name: "Odświeżanie kont" }).getByText("Ostatnie powodzenie")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test("rejects malformed snapshots and supports mobile navigation without overflow", async ({
   page,
 }) => {

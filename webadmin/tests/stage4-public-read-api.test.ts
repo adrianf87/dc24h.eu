@@ -244,10 +244,10 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
         accounts: { total: 4, active: 3, owners: 1, administrators: 1, registered: 2 },
         verified_emails: 3 }; },
     hubRead: async (endpoint: string) => {
-      assert.equal(endpoint, "status");
+      assert.ok(endpoint === "status" || endpoint === "users");
       reads++;
       if (revokeDuringRead) actor = null;
-      return snapshot;
+      return endpoint === "status" ? snapshot : { truncated: false, users: [] };
     },
     adminOperation: async (operation: string) => {
       operations.push(operation);
@@ -322,6 +322,10 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
     assert.equal(background.code, 200);
     assert.deepEqual(JSON.parse(background.text).data.chat, snapshot.chat);
     assert.equal(background.cookies, undefined);
+    const backgroundSessions = await query("hub/users", { background: true });
+    assert.equal(backgroundSessions.code, 200);
+    assert.deepEqual(JSON.parse(backgroundSessions.text).data, { truncated: false, users: [] });
+    assert.equal(backgroundSessions.cookies, undefined);
     assert.equal(touched, 1);
     assert.equal((await query("hub/status")).code, 200);
     assert.equal(touched, 2);
@@ -331,6 +335,8 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
     user.identity.role = "administrator";
     revokeDuringRead = true;
     assert.equal((await query("hub/status", { background: true })).code, 401);
+    actor = user;
+    assert.equal((await query("hub/users", { background: true })).code, 401);
     assert.equal(touched, 2);
     actor = user;
     user.identity.role = "moderator";

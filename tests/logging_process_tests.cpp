@@ -500,13 +500,21 @@ void LoggingTests::startup_failure() const {
     require(::listen(occupied.get(), 1) == 0);
     const auto address = endpoint(ipv4_socket_port(occupied));
     const auto log = directory.path / "error.log";
-    const auto result = capture({binary_, "--listen", address, "--log-level", "error", "--log-file", log.string()});
+    const auto json = directory.path / "error.jsonl";
+    const auto result = capture({binary_, "--listen", "127.0.0.1:0", "--listen", address,
+                                 "--log-level", "error", "--log-file", log.string()},
+                                4s, {}, {"DC24H_CONNECTION_LOG=" + json.string()});
     result.expect(1);
     require(result.out.empty() && count_text(result.err, "bind TCP listener") == 1);
     const auto data = read_file(log);
     contains(data, "[ERROR]");
     contains(data, "bind TCP listener");
     expect_private_values_absent(data, {"[INFO]", "[WARN]"});
+    const auto rows = events(json);
+    event_row(rows, "listener_failed", {{"category", "hub"}, {"operation", "bind TCP listener"},
+        {"transport", "ADC"}, {"local_endpoint", address}, {"socket_error", EADDRINUSE}});
+    require(std::none_of(rows.begin(), rows.end(), [](const auto& row) { return row.at("event") == "listener_ready"; }),
+            "Failed startup published a ready listener");
 
     const auto cert = directory.path / "certificate.pem";
     const auto key = directory.path / "private.pem";

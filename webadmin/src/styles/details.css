@@ -219,6 +219,22 @@ footer a {
   font-size: 12px;
   line-height: 1.9;
 }
+.database-workers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+  margin-block: 20px;
+}
+.database-worker {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #e6eaf2;
+  border-radius: 12px;
+  text-align: start;
+}
+.database-worker h3 { margin: 0 0 12px; font-size: 15px; }
+.database-worker dl { display: grid; gap: .65rem; margin: 0; font-size: .85rem; }
+.database-worker dd { margin: .15rem 0 0; overflow-wrap: anywhere; }
 .database-footnote {
   display: inline-flex;
   gap: 6px;

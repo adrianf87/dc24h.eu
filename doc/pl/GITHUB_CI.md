@@ -44,11 +44,16 @@ starego huba przez SCM. Instalator kandydata wykonuje plan aktualizacji,
 wycofanie po nieudanym starcie i poprawną aktualizację.
 [Workflow](../../.github/workflows/windows-2019-qualification.yml) · [Obraz ewaluacyjny Microsoft](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2019)
 
-Jeżeli przed uruchomieniem SSH przez 12 minut nie zmieni się czas zapisu dysku
-i dziennik przygotowania gościa pozostanie pusty, [skrypt QEMU](../../.github/scripts/windows-vm.sh)
-raz ponowi instalację na pustym dysku bez dodatkowych funkcji Hyper-V.
-Obie próby mają wspólny limit 55 minut. Jawny błąd przygotowania gościa
-lub testów kończy kwalifikację.
+[Skrypt QEMU](../../.github/scripts/windows-vm.sh) zaczyna od profilu procesora
+hosta. Jeśli przed uruchomieniem SSH przez 12 minut nie zmieni się czas zapisu
+dysku, a dziennik przygotowania gościa jest pusty, skrypt ponawia instalację na
+nowym dysku z funkcjami Hyper-V. Obie próby mają wspólny limit 55 minut.
+
+Po instalacji gość uruchamia jedno zadanie kwalifikacji dla danego SHA, przebiegu
+i numeru próby. Host sprawdza jego etap przez SSH i po przerwie wraca do nadzoru
+nad tym samym zadaniem. Pętla odpytywania daje do 10 minut na odzyskanie SSH
+w ramach 120-minutowego limitu kwalifikacji. Dopiero pomyślny wynik zadania
+pozwala pobrać raporty i ZIP.
 
 Na Windows Server 2019, 2022 i 2025 [wspólny walidator](../../.github/scripts/windows-ctest-report.ps1)
 wymaga obu testów MSVC oraz siedmiu testów natywnych UCRT64. Sprawdza nazwy

@@ -191,13 +191,30 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
     if (value.chat_settings) {
         json += ",\"chat_configuration\":" + chat_configuration_json(*value.chat_settings);
     }
+    const auto unix_ms = [](std::chrono::system_clock::time_point timestamp) {
+        return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+            timestamp.time_since_epoch()).count());
+    };
     std::string database_json = std::string("{\"enabled\":") + (value.database_enabled ? "true" : "false");
+    const auto append_refresh = [&](std::string_view key, const PolicyRefreshObservation& refresh) {
+        if (!refresh.checked_at) { return; }
+        database_json += ",\"";
+        database_json += key;
+        database_json += "\":{\"healthy\":";
+        database_json += refresh.healthy ? "true" : "false";
+        database_json += ",\"checked_unix_ms\":" + unix_ms(*refresh.checked_at);
+        if (refresh.last_success_at) {
+            database_json += ",\"last_success_unix_ms\":" + unix_ms(*refresh.last_success_at);
+        }
+        database_json += '}';
+    };
     if (value.database_observation) {
         const auto& database = *value.database_observation;
         database_json += database.reachable ? ",\"reachable\":true" : ",\"reachable\":false";
-        database_json += ",\"checked_unix_ms\":" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
-            database.checked_at.time_since_epoch()).count());
+        database_json += ",\"checked_unix_ms\":" + unix_ms(database.checked_at);
+        append_refresh("ban_scheduler", database.ban_scheduler);
     }
+    append_refresh("account_refresh", value.account_refresh);
     database_json += '}';
     std::string chat_json{"{"};
     // Names are a fixed allowlist; values contain aggregate counters only.

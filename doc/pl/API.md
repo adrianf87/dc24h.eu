@@ -327,6 +327,14 @@ alpha-0.9.11 dodaje obiekt `monitoring` w tej samej odpowiedzi statusu. To jedna
 
 Liczniki transportu, sesji i wykorzystania limitów pochodzą z jednej próbki reaktora. Pomiary procesu i bazy mają własne czasy odczytu. `core_running` podaje tylko stan Core, nie pełne logowanie/gotowość ADC. Uptime pochodzi z zegara monotonicznego od przygotowania transportu/API po opcjonalnym połączeniu bazy; nie jest wiekiem procesu według zegara ściennego. `database.enabled` opisuje konfigurację startową. W hubie z włączoną MariaDB pole `database.reachable` zwraca ostatni wynik sprawdzenia dostępności przez wątek bazy. Pole `database.checked_unix_ms` podaje czas zakończenia tej próby w milisekundach od epoki Unix. Żądania nie wykonują SQL. API nie zwraca adresów klientów, nicków, ramek, ścieżek, sekretów ani ustawień administracyjnych. Nieznane ścieżki (również query string) dają 404 po autoryzacji; inne metody dają 405 i `Allow: GET`. HEAD jest nieobsługiwane (405), bez treści odpowiedzi.
 
+Obiekty `database.ban_scheduler` i `database.account_refresh` pojawiają się po
+pierwszej ukończonej próbie danego wątku. Pola `healthy` i `checked_unix_ms`
+podają wynik i czas ostatniej próby. Pole `last_success_unix_ms` pojawia się
+po pierwszym sukcesie i zachowuje jego czas przy kolejnych awariach. Czasy
+pochodzą z zegara systemowego i są podane w milisekundach od epoki Unix.
+Harmonogram odkłada próbę, gdy operacja moderacji trzyma blokadę SQL.
+Odświeżanie kont dotyczy huba z włączonym uwierzytelnianiem kont ADC.
+
 Na Linuksie i Windows `observation.observed_unix_ms` wskazuje czas ostatniego odczytu liczników w reaktorze huba. Pole `observation` pojawia się po pierwszym odczycie reaktora. Adaptery Local i Remote WebAdmin korzystają w pierwszej kolejności z pola `observation_age_ms`, mierzonego zegarem monotonicznym huba. W przypadku starszego API v1 obliczają wiek na podstawie zegara systemowego i traktują próbkę wyprzedzającą ten zegar o maksymalnie 100 ms jako próbkę o wieku 0 ms. Lokalny WebAdmin oznacza próbki co najmniej 15-sekundowe jako historyczne. Remote WebAdmin dopuszcza próbki w wieku do 10 sekund.
 
 Opcjonalne pole `server.instance_id` w prywatnym statusie zawiera 32 znaki z zakresów `0–9` i `a–f`. Wartość zmienia się przy każdym uruchomieniu huba, również podczas restartu wewnątrz tego samego procesu. Lokalny WebAdmin rozpoczyna nową historię wykresów po zmianie identyfikatora, nawet gdy czas działania i liczniki wzrosły względem poprzedniej próbki. Starsze huby mogą pominąć to pole. Wtedy panel nadal używa czasu działania i liczników do wykrywania resetów. Podsumowanie Remote WebAdmin i eksport statusu pomijają identyfikator.

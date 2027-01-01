@@ -22,6 +22,12 @@ const LOCAL_CLOCK_TOLERANCE_MS = 100;
 export const MAX_STATUS_RESPONSE_BYTES = 24 * 1024;
 export const WEBADMIN_VERSION = "0.9.20-rc.2+build.96";
 export const WEBADMIN_RELEASE_NAME = "RC.2 Build 96";
+export interface DatabaseWorkerObservation {
+  healthy: boolean;
+  checked_unix_ms: number;
+  last_success_unix_ms?: number;
+}
+
 export interface HubSnapshot {
   api_version: typeof STATUS_API_VERSION;
   observation?: { schema: 1; observed_unix_ms: number; source_age_ms?: number; uptime_ms?: number };
@@ -79,7 +85,13 @@ export interface HubSnapshot {
   dashboard?: DashboardSnapshot;
   search?: SearchSnapshot;
   transfers?: TransferSnapshot;
-  database: { enabled: boolean; reachable?: boolean; checked_unix_ms?: number };
+  database: {
+    enabled: boolean;
+    reachable?: boolean;
+    checked_unix_ms?: number;
+    ban_scheduler?: DatabaseWorkerObservation;
+    account_refresh?: DatabaseWorkerObservation;
+  };
   configuration?: StartupConfiguration;
   monitoring?: MonitoringSample;
 }
@@ -137,6 +149,36 @@ const record = (value: unknown): Record<string, unknown> => {
     throw new Error("Invalid API response");
   return value as Record<string, unknown>;
 };
+function isDatabaseTimestamp(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 253402300799999;
+}
+
+function parseDatabaseWorker(value: unknown): DatabaseWorkerObservation {
+  const { healthy, checked_unix_ms, last_success_unix_ms } = record(value);
+  if (typeof healthy !== "boolean" || !isDatabaseTimestamp(checked_unix_ms) ||
+      (last_success_unix_ms !== undefined && !isDatabaseTimestamp(last_success_unix_ms))) {
+    throw new Error("Invalid database worker status");
+  }
+  // An adjustment to the wall clock can put a previous success after the latest attempt.
+  return { healthy, checked_unix_ms, ...(last_success_unix_ms === undefined ? {} : { last_success_unix_ms }) };
+}
+
+function parseDatabase(value: unknown): HubSnapshot["database"] {
+  const { enabled, reachable, checked_unix_ms, ban_scheduler, account_refresh } = record(value);
+  if (typeof enabled !== "boolean" || (reachable !== undefined && typeof reachable !== "boolean") ||
+      (checked_unix_ms !== undefined && (!enabled || typeof reachable !== "boolean" || !isDatabaseTimestamp(checked_unix_ms))) ||
+      (!enabled && (ban_scheduler !== undefined || account_refresh !== undefined))) {
+    throw new Error("Invalid database status");
+  }
+  return {
+    enabled,
+    ...(enabled && reachable !== undefined ? { reachable } : {}),
+    ...(checked_unix_ms === undefined ? {} : { checked_unix_ms }),
+    ...(ban_scheduler === undefined ? {} : { ban_scheduler: parseDatabaseWorker(ban_scheduler) }),
+    ...(account_refresh === undefined ? {} : { account_refresh: parseDatabaseWorker(account_refresh) }),
+  };
+}
+
 export class UnsupportedStatusContract extends Error {}
 
 function validProductVersion(version: unknown): version is string {
@@ -258,7 +300,7 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
     throw new UnsupportedStatusContract("Unsupported status API version");
   }
   const network = record(root.network),
-    database = record(root.database),
+    database = parseDatabase(root.database),
     users = record(root.users),
     chat = record(root.chat);
   if (
@@ -276,13 +318,7 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
       (typeof server.hub_profile_editable !== "boolean" || server.hub_name === undefined ||
         server.hub_description === undefined || server.hub_topic === undefined)) ||
     (server.hub_send_user_info !== undefined && !isSendUserInfo(server.hub_send_user_info)) ||
-    (server.user_limit_revision !== undefined && !isUint64Decimal(server.user_limit_revision)) ||
-    typeof database.enabled !== "boolean" ||
-    (database.reachable !== undefined && typeof database.reachable !== "boolean") ||
-    (database.checked_unix_ms !== undefined &&
-      (!database.enabled || typeof database.reachable !== "boolean" ||
-        typeof database.checked_unix_ms !== "number" || !Number.isSafeInteger(database.checked_unix_ms) ||
-        database.checked_unix_ms < 0 || database.checked_unix_ms > 253402300799999))
+    (server.user_limit_revision !== undefined && !isUint64Decimal(server.user_limit_revision))
   ) {
     throw new Error("Invalid API schema");
   }
@@ -385,9 +421,7 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
     ...(root.user_capacity === undefined ? {} : { user_capacity: parseUserCapacityUsage(root.user_capacity) }),
     chat: chatValues,
     ...(chatConfiguration === undefined ? {} : { chat_configuration: chatConfiguration }),
-    database: { enabled: database.enabled,
-      ...(database.enabled && database.reachable !== undefined ? { reachable: database.reachable } : {}),
-      ...(database.checked_unix_ms === undefined ? {} : { checked_unix_ms: database.checked_unix_ms }) },
+    database,
     ...(configuration === undefined ? {} : {configuration}),
     ...(search === undefined ? {} : { search }),
     ...(transfers === undefined ? {} : { transfers }),

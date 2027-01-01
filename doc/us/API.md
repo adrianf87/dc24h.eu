@@ -328,6 +328,13 @@ alpha-0.9.11 adds a `monitoring` object on this same status response. It is one 
 
 Transport, session and capacity counters describe one reactor observation. Process and database measurements have their own sampling times. `core_running` reports the Core lifecycle only, not complete ADC login/readiness. Uptime uses a steady clock from transport/API composition after optional database setup; it is not wall-clock process age. `database.enabled` reports startup configuration. When the hub runs with MariaDB enabled, `database.reachable` reports the most recent availability observation from the database worker, and `database.checked_unix_ms` records its completion time in Unix milliseconds. No request runs SQL. Peer addresses, nicknames, frames, file paths, secrets and administrative settings are never returned. Unknown paths (including query strings) give 404 after authentication; other methods give 405 with `Allow: GET`. HEAD is unsupported (405), with no response body.
 
+The `database.ban_scheduler` and `database.account_refresh` objects appear after
+the first completed poll for that worker. Each reports `healthy` and `checked_unix_ms`.
+`last_success_unix_ms` appears once a poll succeeds and retains that time
+through later failures. These times use the wall clock in Unix milliseconds.
+The scheduler defers its check while a moderation operation holds the workflow
+lock. Account refresh is reported when ADC account authentication is enabled.
+
 Missing/incorrect authentication gives 401 and `WWW-Authenticate: Bearer realm="dc24h-admin"` before route/method lookup. Error bodies are fixed JSON such as `{"error":"unauthorized"}`, `not_found`, `method_not_allowed`, `bad_request` and `headers_too_large`; no input or exception text is echoed. The token's length/format is not secret, and no remote brute-force resistance is claimed for processes already running as the service UID.
 
 On Linux and Windows, `observation.observed_unix_ms` records when the hub reactor last sampled its counters. The `observation` field appears after the first reactor sample. Local and Remote WebAdmin prefer the hub's `observation_age_ms`, measured with its monotonic clock. For earlier v1 hubs, the adapters subtract the sample timestamp from the host's current wall time and treat a sample up to 100 ms ahead as having an age of 0 ms. Local WebAdmin marks samples at least 15 seconds old as historical. Remote WebAdmin accepts samples up to 10 seconds old.

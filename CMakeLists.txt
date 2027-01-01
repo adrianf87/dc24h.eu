@@ -327,7 +327,7 @@ target_include_directories(dc24h_account_management PUBLIC include PRIVATE src/a
 target_link_libraries(dc24h_account_management PUBLIC dc24h_account_authentication dc24h_roles PRIVATE OpenSSL::Crypto dc24h_audit)
 target_compile_options(dc24h_account_management PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 
-add_library(dc24h_bans src/bans/repository.cpp src/bans/plans.cpp)
+add_library(dc24h_bans src/bans/repository.cpp src/bans/plans.cpp src/bans/refresh.cpp)
 target_compile_features(dc24h_bans PUBLIC cxx_std_20)
 set_target_properties(dc24h_bans PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_bans PUBLIC include PRIVATE src/accounts)

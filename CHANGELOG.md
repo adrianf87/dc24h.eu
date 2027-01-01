@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Report scheduled ban processing and ADC account refresh independently in the authenticated status and local WebAdmin. Keep reading active bans when the scheduler fails and defer scheduling during advisory lock contention. Wake idle policy workers promptly on shutdown.
+- Filter online sessions by nickname, role and transport in local WebAdmin and Stage IV. Clear stale moderation selections and keep the original request when a kick outcome remains unconfirmed.
+- Reap expired search tokens in deadline order and preserve exposed output buffers while discarding untouched transfer frames during a terminal close.
+- Record bound ADC and ADCS endpoints after successful listener startup. Include the failing operation and socket error code in the startup event.
+- Stage complete Windows packages and ZIP archives before publication. Resume supervision of the same Windows Server 2019 qualification task after an SSH interruption. Keep the sanitized TSAN test summary when the suite fails.
 - Check the same native and portable test suites on Windows Server 2019, 2022 and 2025. Exercise both hub packages, installer configuration, MariaDB migration status and ADCS with TLS 1.2 and 1.3.
 - Reject ambiguous Windows `--config` arguments and conflicting service token and ADC key paths, including TLS overrides on the command line.
 - Recover from an unreadable GeoLite2 download date cache and refresh a missing edition without exposing a partial catalog.

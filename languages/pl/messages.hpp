@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::pl {
-inline constexpr std::array<std::string_view, 272> messages{{
+inline constexpr std::array<std::string_view, 276> messages{{
     "Nieprawidłowe dane blokady",
     "Odmowa uprawnień do blokady",
     "Nieaktualna rewizja blokady",
@@ -229,6 +229,10 @@ inline constexpr std::array<std::string_view, 272> messages{{
     "Połączono z bazą danych",
     "Połączenie z bazą danych jest niedostępne",
     "Przywrócono połączenie z bazą danych",
+    "Harmonogram blokad jest niedostępny",
+    "Przywrócono harmonogram blokad",
+    "Odświeżanie kont ADC jest niedostępne. Zawieszono dostęp zarejestrowanych użytkowników",
+    "Przywrócono odświeżanie kont ADC",
     "Ta kompilacja nie obsługuje bazy danych",
     "Kopia bazy danych odrzucona",
     "Zapisano kopię bazy danych, bajty=",

@@ -56,24 +56,33 @@ struct Socket {
     }
 };
 
-Socket listen_on(const network::Endpoint& endpoint) {
+Socket listen_on(const network::Endpoint& endpoint, bool secure, logging::Logger& logger) {
     network::tcp_detail::SocketLength length{};
     const auto address = network::tcp_detail::socket_address(endpoint, length);
+    const auto fail = [&](std::string_view operation) {
+        const auto error = WSAGetLastError();
+        const auto text = network::tcp_detail::format_endpoint(endpoint.address, endpoint.port);
+        network::log_listener_failure(logger, text, secure, operation, error);
+        throw std::runtime_error(std::string(operation) + (secure ? " ADCS " : " ADC ") + text +
+                                 " (Winsock " + std::to_string(error) + ')');
+    };
     const auto family = address.ss_family;
     Socket socket(WSASocketW(family, SOCK_STREAM, IPPROTO_TCP, nullptr, 0,
                             WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT));
-    const BOOL exclusive = TRUE;
-    u_long nonblocking = 1;
-    if (socket.value == INVALID_SOCKET ||
-        (family == AF_INET6 && setsockopt(socket.value, IPPROTO_IPV6, IPV6_V6ONLY,
-                                         reinterpret_cast<const char*>(&exclusive), sizeof exclusive)) ||
-        setsockopt(socket.value, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
-                   reinterpret_cast<const char*>(&exclusive), sizeof exclusive) ||
-        ioctlsocket(socket.value, FIONBIO, &nonblocking) ||
-        bind(socket.value, reinterpret_cast<const sockaddr*>(&address), length) ||
-        listen(socket.value, network::listen_backlog)) {
-        throw std::runtime_error("Cannot start Windows listener");
+    if (socket.value == INVALID_SOCKET) { fail("create TCP listener"); }
+    const BOOL enabled = TRUE;
+    if (family == AF_INET6 && setsockopt(socket.value, IPPROTO_IPV6, IPV6_V6ONLY,
+                                        reinterpret_cast<const char*>(&enabled), sizeof enabled)) {
+        fail("set IPV6_V6ONLY on TCP listener");
     }
+    if (setsockopt(socket.value, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+                   reinterpret_cast<const char*>(&enabled), sizeof enabled)) {
+        fail("set SO_EXCLUSIVEADDRUSE on TCP listener");
+    }
+    u_long nonblocking = 1;
+    if (ioctlsocket(socket.value, FIONBIO, &nonblocking)) { fail("set nonblocking TCP listener"); }
+    if (bind(socket.value, reinterpret_cast<const sockaddr*>(&address), length)) { fail("bind TCP listener"); }
+    if (listen(socket.value, network::listen_backlog)) { fail("listen on TCP socket"); }
     return socket;
 }
 
@@ -260,6 +269,7 @@ class Reactor {
     Totals counts;
     bans::RefreshStatistics ban_refresh;
     std::optional<api::DatabaseObservation> database_observation;
+    api::PolicyRefreshObservation account_refresh;
     bool draining{};
     bool accept_rate_paused{};
     std::optional<Clock::time_point> shutdown_started;
@@ -285,8 +295,8 @@ public:
         if (!s.adcs_listeners.empty()) {
             context = std::make_shared<const adcs::Context>(s.certificate, s.private_key, s.tls_reload_hostname, stop);
         }
-        for (const auto& endpoint : s.adc_listeners) { listeners.push_back({listen_on(endpoint), false}); }
-        for (const auto& endpoint : s.adcs_listeners) { listeners.push_back({listen_on(endpoint), true}); }
+        for (const auto& endpoint : s.adc_listeners) { listeners.push_back({listen_on(endpoint, false, logger), false}); }
+        for (const auto& endpoint : s.adcs_listeners) { listeners.push_back({listen_on(endpoint, true, logger), true}); }
     }
 
     ~Reactor() {
@@ -372,6 +382,10 @@ public:
         auto remote = start_remote_monitoring(settings.remote_token, status);
         ready();
         logger.info("Core running");
+        for (const auto& listener : listeners) {
+            const auto address = local_endpoint(listener.socket.value);
+            if (!address.empty()) { network::log_listener_ready(logger, address, listener.secure); }
+        }
         logger.event_json(logging::JsonCategory::hub, "hub_ready");
         auto next_status = started;
         while (!stop.stop_requested()) {
@@ -464,6 +478,7 @@ private:
         const auto snapshot = changes.apply(hub);
         ban_refresh = snapshot.bans;
         database_observation = snapshot.database_observation;
+        account_refresh = snapshot.account_refresh;
     }
 #endif
 
@@ -1146,6 +1161,7 @@ private:
         view.database_enabled = settings.database.enabled;
         view.ban_refresh = ban_refresh;
         view.database_observation = database_observation;
+        view.account_refresh = account_refresh;
         view.configuration = settings.configuration;
         view.hub_name = profile.name;
         view.hub_name_editable = !settings.live_token.empty() && settings.editable_profile && settings.editable_profile->editable();

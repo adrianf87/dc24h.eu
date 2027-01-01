@@ -38,7 +38,7 @@ import { us } from "./languages/us";
 import type { Copy } from "./languages/us";
 import { pl } from "./languages/pl";
 import { duration, WEBADMIN_RELEASE_NAME, WEBADMIN_VERSION } from "./lib/status";
-import type { HubSnapshot } from "./lib/status";
+import type { DatabaseWorkerObservation, HubSnapshot } from "./lib/status";
 import { Metric } from "./components/Metric";
 import { SearchStatistics } from "./components/SearchStatistics";
 import { SearchMonitoring } from "./components/SearchMonitoring";
@@ -130,6 +130,59 @@ function Badge({
     </span>
   );
 }
+function DatabaseTime({ timestamp, locale }: { timestamp: number; locale: string }) {
+  const time = new Date(timestamp);
+  return <time dateTime={time.toISOString()}>{time.toLocaleString(locale)}</time>;
+}
+
+function DatabaseWorker({ title, observation, t, locale }: {
+  title: string; observation: DatabaseWorkerObservation; t: Copy; locale: string;
+}) {
+  const lastSuccess = observation.last_success_unix_ms ?? (observation.healthy ? observation.checked_unix_ms : undefined);
+  return <section className="database-worker" aria-label={title}>
+    <h3>{title}</h3>
+    <dl>
+      <div>
+        <dt>{t.dbWorkerOutcome}</dt>
+        <dd><Badge tone={observation.healthy ? "green" : "amber"}>
+          {observation.healthy ? t.dbWorkerSucceeded : t.dbWorkerFailed}
+        </Badge></dd>
+      </div>
+      <div>
+        <dt>{t.dbWorkerCheckedAt}</dt>
+        <dd><DatabaseTime timestamp={observation.checked_unix_ms} locale={locale}/></dd>
+      </div>
+      <div>
+        <dt>{t.dbWorkerLastSuccess}</dt>
+        <dd>{lastSuccess === undefined ? t.dbWorkerNoSuccess : <DatabaseTime timestamp={lastSuccess} locale={locale}/>}</dd>
+      </div>
+    </dl>
+  </section>;
+}
+
+function DatabaseStatus({ database, t, locale }: { database?: HubSnapshot["database"]; t: Copy; locale: string }) {
+  return <section className="card database-card">
+    <div className="database-emblem"><Database size={31}/></div>
+    <span className="eyebrow">MARIADB</span>
+    <h2>{t.dbTitle}</h2>
+    <Badge tone={database?.enabled ? "green" : "neutral"}>
+      {database ? (database.enabled ? t.enabled : t.disabled) : t.unavailable}
+    </Badge>
+    {!database && <p>{t.dbUnavailable}</p>}
+    {database?.enabled && <p role="status">{
+      database.reachable === undefined ? t.dbNoObservation : database.reachable ? t.dbReachable : t.dbUnreachable
+    }</p>}
+    {database?.checked_unix_ms !== undefined && <p>
+      {t.dbCheckedAt}{" "}<DatabaseTime timestamp={database.checked_unix_ms} locale={locale}/>
+    </p>}
+    {(database?.ban_scheduler || database?.account_refresh) && <div className="database-workers">
+      {database.ban_scheduler && <DatabaseWorker title={t.dbBanScheduler} observation={database.ban_scheduler} t={t} locale={locale}/>}
+      {database.account_refresh && <DatabaseWorker title={t.dbAccountRefresh} observation={database.account_refresh} t={t} locale={locale}/>}
+    </div>}
+    <span className="database-footnote"><Clock3 size={14}/>{t.dbLabel}</span>
+  </section>;
+}
+
 function Details({ snapshot, t, locale }: { snapshot: HubSnapshot | null; t: Copy; locale: string }) {
   return (
     <section className="card details-card">
@@ -765,37 +818,7 @@ export default function App({ mode }: { mode: WebAdminMode }) {
           {page === "configuration" && <><StartupConfiguration snapshot={snapshot} t={t} number={number} showEditor={admin} />{admin && <ConfigurationEditor t={t} />}</>}
           {page === "accounts" && <Accounts key="accounts" t={t} />}
           {page === "operators" && <Accounts key="operators" t={t} staff />}
-          {page === "database" && (
-            <section className="card database-card">
-              <div className="database-emblem">
-                <Database size={31} />
-              </div>
-              <span className="eyebrow">MARIADB</span>
-              <h2>{t.dbTitle}</h2>
-              <Badge tone={snapshot?.database.enabled ? "green" : "neutral"}>
-                {snapshot
-                  ? snapshot.database.enabled
-                    ? t.enabled
-                    : t.disabled
-                  : t.unavailable}
-              </Badge>
-              {!snapshot && <p>{t.dbUnavailable}</p>}
-              {snapshot?.database.enabled && <p role="status">{
-                snapshot.database.reachable === undefined ? t.dbNoObservation :
-                  snapshot.database.reachable ? t.dbReachable : t.dbUnreachable
-              }</p>}
-              {snapshot?.database.checked_unix_ms !== undefined && <p>
-                {t.dbCheckedAt}{" "}
-                <time dateTime={new Date(snapshot.database.checked_unix_ms).toISOString()}>
-                  {new Date(snapshot.database.checked_unix_ms).toLocaleString(locale)}
-                </time>
-              </p>}
-              <span className="database-footnote">
-                <Clock3 size={14} />
-                {t.dbLabel}
-              </span>
-            </section>
-          )}
+          {page === "database" && <DatabaseStatus database={snapshot?.database} t={t} locale={locale} />}
           {page === "overview" && (
             <Components snapshot={snapshot} t={t} number={number} />
           )}

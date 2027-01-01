@@ -218,7 +218,14 @@ void integration(const database::Options& options){
         {op.account.id().value()}).affected_rows==1);
     const Proposal scheduled{Kind::account,user_id,"Expired duty fixture",90};
     const auto planned = plans.submit(op,"04a90914-9e97-4c51-a885-0a6fb8065812",scheduled,68,{},65);
-    plans.activate_due(70);
+    {
+        database::Connection competing(options);
+        const auto lock_name = competing.scalar("SELECT CONCAT('dc24h:plans:',LEFT(SHA2(DATABASE(),256),40))");
+        require(lock_name && competing.scalar("SELECT GET_LOCK(?,0)", {*lock_name}) == "1");
+        require(!plans.activate_due(70));
+        require(plans.list(0).front().id == planned.id && plans.list(0).front().state == "pending");
+    }
+    require(plans.activate_due(70));
     require(plans.list(0).front().id==planned.id && plans.list(0).front().state=="refused");
     require(db.execute_prepared("DELETE FROM dc24h_moderation_duties WHERE account_id=?",
         {op.account.id().value()}).affected_rows==1);

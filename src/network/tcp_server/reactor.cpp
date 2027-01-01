@@ -1,4 +1,5 @@
 #include "reactor.hpp"
+#include "../connection_diagnostics.hpp"
 
 namespace dc24h::network {
 using namespace tcp_detail;
@@ -68,22 +69,29 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         if (stop_.stop_requested()) { return; }
         socklen_t size{};
         const auto storage = socket_address(endpoint, size);
+        const auto fail = [&](const char* operation, int error) {
+            const auto address = format_endpoint(endpoint.address, endpoint.port);
+            log_listener_failure(logger_, address, secure, operation, error);
+            throw std::system_error(error, std::generic_category(), operation);
+        };
         Fd listener(::socket(storage.ss_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
-        if (listener.get() == -1) { system_failure("socket"); }
+        if (listener.get() == -1) { fail("socket", errno); }
         const int enabled = 1;
         if (::setsockopt(listener.get(), SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled)) == -1) {
-            system_failure("setsockopt SO_REUSEADDR");
+            fail("setsockopt SO_REUSEADDR", errno);
         }
         // Separate IPv4/IPv6 listeners; never silently expose an IPv4 wildcard via IPv6.
         if (storage.ss_family == AF_INET6 &&
             ::setsockopt(listener.get(), IPPROTO_IPV6, IPV6_V6ONLY, &enabled, sizeof(enabled)) == -1) {
-            system_failure("setsockopt IPV6_V6ONLY");
+            fail("setsockopt IPV6_V6ONLY", errno);
         }
         if (::bind(listener.get(), reinterpret_cast<const sockaddr*>(&storage), size) == -1) {
-            system_failure("bind TCP listener");
+            fail("bind TCP listener", errno);
         }
-        if (::listen(listener.get(), listen_backlog) == -1) { system_failure("listen"); }
-        watch(epoll.get(), listener.get(), listeners.size() + 1, EPOLLIN);
+        if (::listen(listener.get(), listen_backlog) == -1) { fail("listen", errno); }
+        if (const auto error = add_watch(epoll.get(), listener.get(), listeners.size() + 1, EPOLLIN)) {
+            fail("epoll_ctl ADD", error);
+        }
         addresses.push_back(bound_address(listener.get()));
         listeners.push_back(std::move(listener));
         secure_listeners.push_back(secure);
@@ -188,10 +196,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         if (ready_callback) { ready_callback(); }
         for (std::size_t i = 0; i < addresses.size(); ++i) {
             const bool secure = secure_listeners[i];
-            logger_.info(std::string(secure ? "ADCS" : "Network") + " listening on " + addresses[i]);
-            logger_.event_json(JsonCategory::hub, "listener_ready", {
-                {"local_endpoint", addresses[i]}, {"transport", secure ? "ADCS" : "ADC"},
-            });
+            log_listener_ready(logger_, addresses[i], secure);
         }
         logger_.event_json(JsonCategory::hub, "hub_ready");
     }

@@ -59,7 +59,7 @@ Skonfiguruj również MariaDB i nasłuch ADCS z certyfikatami. Uwierzytelnianie 
 
 Hub pobiera spójną listę kont z MariaDB mniej więcej co sekundę. Zapisana zmiana rangi aktualizuje uprawnienia sesji, listę online w WebAdminie i flagę ADC `CT`. Hub rozłącza sesję, jeśli użytkownik nie mieści się w limicie sesji nowej rangi lub nie spełnia jej limitów rozmiaru udostępnianych plików. Zmiana rangi lub poświadczenia w trakcie logowania wymaga ponownego połączenia. Wyłączenie konta, usunięcie lub wymiana hasła ADC oraz zmiana przypisanego nicka unieważniają powiązane sesje. Zarejestrowanie nicka rozłącza gościa, który już go używa.
 
-Po błędzie odczytu hub zawiesza dostęp zarejestrowanych kont do czasu poprawnego odczytu. Znane nicki pozostają zastrzeżone. Hub zapisuje zdarzenia `account_refresh_unavailable` i `account_refresh_recovered`. Odczyt banów działa niezależnie.
+Po błędzie odczytu hub zawiesza dostęp zarejestrowanych kont do czasu poprawnego odczytu. Znane nicki pozostają zastrzeżone. Hub zapisuje zdarzenia `account_refresh_unavailable` i `account_refresh_recovered`. Uwierzytelnione API stanu podaje wynik ostatniej próby w `database.account_refresh`. Odczyt banów działa niezależnie.
 
 Po utworzeniu i aktywacji zwykłego konta lub zmianie jego hasła ustaw oddzielne hasło ADC lokalnym poleceniem. Konfiguracja serwisowa wskazuje bazę huba i zaufane konto SQL z uprawnieniami do zapisania poświadczenia.
 

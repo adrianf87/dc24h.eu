@@ -69,6 +69,47 @@ void exact_lifecycle(){
     require(hub.chat_statistics()==chat&&hub.search_statistics()==search,"Transfer metrics entered Chat/Search");
     require(adc::LoginHub{}.transfer_statistics()==transfers::Statistics{},"Fresh hub retained old counters");
 }
+void terminal_output_discards_unexposed_transfers() {
+    for (const bool reverse : {false, true}) {
+        adc::LoginHub hub;
+        const auto source = join(hub, 1, !reverse);
+        const auto untouched = join(hub, 2);
+        const auto exposed = join(hub, 3);
+        for (const auto id : {1U, 2U, 3U}) { (void)drain(hub, id); }
+
+        const std::string prefix = reverse ? "DRCM " : "DCTM ";
+        const std::string fields = reverse ? " ADC/1.0 Transfer" : " ADC/1.0 1515 Transfer";
+        const auto pending = prefix + source + " " + untouched + fields;
+        const auto first = prefix + source + " " + exposed + fields;
+        hub.receive(1, parse(pending));
+        hub.receive(1, parse(first));
+        require(hub.output(2) == pending + '\n' && hub.output(3) == first + '\n',
+                "Expected a queued transfer request for both recipients");
+
+        const auto pinned = hub.output_for_write(3);
+        require(!pinned.empty(), "Expected an exposed transfer frame");
+        const auto offset = reverse ? pinned.size() / 2 : 0U;
+        if (offset > 0) { hub.consume(3, offset); }
+        const auto remainder = pinned.substr(offset);
+        const auto before = hub.transfer_statistics();
+        require(before.values[reverse ? 16U : 6U] == 2, "Transfer queue count differs before close");
+
+        hub.close(2, adc::CloseReason::idle_timeout);
+        hub.close(3, adc::CloseReason::idle_timeout);
+        require(hub.output_for_write(2).starts_with("ISTA 230 "),
+                "An unexposed transfer delayed the terminal status");
+        const auto retry = hub.output_for_write(3);
+        require(retry.data() == remainder.data() && retry == remainder,
+                "Terminal close changed the exposed transfer buffer");
+        hub.consume(3, retry.size());
+        require(hub.output_for_write(3).starts_with("ISTA 230 ") && hub.ready(1),
+                "The exposed transfer did not drain before terminal output");
+        hub.disconnect(2, false);
+        hub.disconnect(3, false);
+        require(hub.queued_bytes() == 0, "Closing recipients left transfer bytes in the hub queue");
+        require(hub.transfer_statistics() == before, "Closing a recipient changed cumulative transfer statistics");
+    }
+}
 void limits_permissions_and_errors(){
     for(bool reverse:{false,true}){
         adc::LoginLimits limits;limits.transfers.flood.requests={1,1,131072,262144};limits.transfers.flood.incoming={1,1,131072,262144};
@@ -122,4 +163,4 @@ void allocation_sweep(){
     require(saw_success, "Allocation sweep did not reach successful delivery");
 }
 }
-int main(){try{saturation_and_ownership();exact_lifecycle();limits_permissions_and_errors();allocation_sweep();std::cout<<"Transfer statistics passed\n";}catch(const std::exception& error){deny_allocations=false;fail_after=-1;std::cerr<<error.what()<<'\n';return 1;}}
+int main(){try{saturation_and_ownership();exact_lifecycle();terminal_output_discards_unexposed_transfers();limits_permissions_and_errors();allocation_sweep();std::cout<<"Transfer statistics passed\n";}catch(const std::exception& error){deny_allocations=false;fail_after=-1;std::cerr<<error.what()<<'\n';return 1;}}

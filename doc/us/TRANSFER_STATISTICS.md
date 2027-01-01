@@ -27,7 +27,7 @@ Every completed logical attempt has exactly one outcome: `received = routed + re
 
 `peer_protocol_unsupported` counts accepted D/E peer STA reports with error 41; `peer_connection_failed` counts accepted D/E reports with error 42. A report is counted once after valid source/state/fields and target admission, before dispatch. Recoverable/fatal severity and E echo do not multiply it. Missing targets, malformed or forged reports, B/F/H STA, hub-generated diagnostics and socket EOF/reset do not increment these fields. Reports are unverified client claims; repeated opaque tokens are not correlated or deduplicated.
 
-Counters saturate at `UINT64_MAX`, allocate no memory, retain no request content and are cumulative for one hub lifetime. INF/SUP, permission changes, output completion and client disconnect do not reset them. New hub startup resets them. The reactor publishes fixed atomic fields through the existing Network/API boundary, including final exit publication. Concurrent fields are independently sampled rather than a transaction; clients should not infer an instantaneous cross-field invariant from a racing API read.
+Counters saturate at `UINT64_MAX`, allocate no memory, retain no request content and are cumulative for one hub lifetime. INF/SUP, permission changes, output completion and client disconnect do not reset them. New hub startup resets them. Each status observation publishes the complete group of transfer counters from a single reactor snapshot. The counters describe the moment of that observation, with the same outcome partition as the owner-thread counters.
 
 ## API and WebAdmin
 

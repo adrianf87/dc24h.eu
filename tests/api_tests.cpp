@@ -417,6 +417,39 @@ void lifecycle() {
     }
     require(!std::filesystem::exists(options.socket_path));
 }
+void database_observations() {
+    using namespace std::chrono_literals;
+    const auto startup = std::chrono::system_clock::time_point{100s};
+    DatabaseObservation database{true, startup};
+    require(!database.ban_scheduler.checked_at && !database.ban_scheduler.last_success_at);
+
+    const auto success = startup + 1s;
+    const auto first = database.record(true, true, success);
+    require(!first.reachability && !first.scheduler);
+    require(database.ban_scheduler.checked_at == success && database.ban_scheduler.last_success_at == success);
+
+    const auto busy = startup + 2s;
+    const auto deferred = database.record(true, std::nullopt, busy);
+    require(!deferred.reachability && !deferred.scheduler && database.checked_at == busy);
+    require(database.ban_scheduler.checked_at == success);
+
+    // Polls use wall time, which can move backward between checks.
+    const auto failure = startup - 2s;
+    const auto down = database.record(true, false, failure);
+    require(!down.reachability && down.scheduler && !database.ban_scheduler.healthy);
+    require(database.ban_scheduler.checked_at == failure && database.ban_scheduler.last_success_at == success);
+    require(!database.record(true, false, failure + 1s).scheduler);
+
+    const auto recovery = startup - 500ms;
+    const auto up = database.record(true, true, recovery);
+    require(!up.reachability && up.scheduler && database.ban_scheduler.healthy);
+    require(database.ban_scheduler.checked_at == recovery && database.ban_scheduler.last_success_at == recovery);
+
+    PolicyRefreshObservation account;
+    require(account.record(false, failure) && !account.last_success_at);
+    require(account.record(true, recovery) && account.last_success_at == recovery);
+}
+
 void users_contract() {
     dc24h::users::PresenceDirectory empty;
     require(users_json(empty) == "{\"schema\":1,\"truncated\":false,\"users\":[]}\n");
@@ -488,6 +521,13 @@ void users_contract() {
 }
 }
 int main() {
-    try { parser(); dashboard_contract(); users_contract(); lifecycle(); std::cout << "API parser, authentication, dashboard, users and lifecycle OK\n"; }
+    try {
+        parser();
+        dashboard_contract();
+        database_observations();
+        users_contract();
+        lifecycle();
+        std::cout << "API parser, authentication, dashboard, users and lifecycle OK\n";
+    }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

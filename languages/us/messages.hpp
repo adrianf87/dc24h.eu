@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::us {
-inline constexpr std::array<std::string_view, 272> messages{{
+inline constexpr std::array<std::string_view, 276> messages{{
     "Invalid ban input",
     "Ban authorization refused",
     "Ban revision is stale",
@@ -229,6 +229,10 @@ inline constexpr std::array<std::string_view, 272> messages{{
     "Database connected",
     "Database connection unavailable",
     "Database connection recovered",
+    "Ban scheduler unavailable",
+    "Ban scheduler recovered",
+    "ADC account policy refresh unavailable; suspending registered access",
+    "ADC account policy refresh recovered",
     "Database support is disabled in this build",
     "Database backup refused",
     "Database backup written bytes=",

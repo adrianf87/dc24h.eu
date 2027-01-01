@@ -662,7 +662,8 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
           }
           return reply(res, 503, { error: input?.writes ? "outcome_unknown" : "unavailable" });
         }
-        const background = hubRead === "status" && req.headers["x-dc24h-background-refresh"] === "1";
+        const background = (hubRead === "status" || hubRead === "users") &&
+          req.headers["x-dc24h-background-refresh"] === "1";
         return await renew(res, active, { schema: 1, data: result }, background);
       }
       if (method === "POST" && !db.isCsrf("session", token, supplied))

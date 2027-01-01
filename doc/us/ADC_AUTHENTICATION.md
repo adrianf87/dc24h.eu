@@ -59,7 +59,7 @@ Configure MariaDB and ADCS listeners with their certificates. Authentication def
 
 The hub reads a consistent account snapshot from MariaDB about once a second. A committed role change updates the live account role, WebAdmin presence and the ADC `CT` flag. The hub closes sessions that cannot satisfy the new role's user or share limits. A pending login affected by a role or credential change must reconnect. Disabling an account, removing or replacing its ADC credential, and changing its mapped nickname revoke the affected sessions. Registering a nickname also closes a guest session using that nickname.
 
-The hub suspends registered access if the account refresh fails and resumes it after a complete read. Existing nickname reservations stay in effect during the failure. The hub logs `account_refresh_unavailable` and `account_refresh_recovered`. Ban refresh runs independently.
+The hub suspends registered access if the account refresh fails and resumes it after a complete read. Existing nickname reservations stay in effect during the failure. The hub logs `account_refresh_unavailable` and `account_refresh_recovered`. The authenticated status API reports the last account poll under `database.account_refresh`. Ban refresh runs independently.
 
 After creating and activating a normal account, or changing its account password, use the local enrollment command to set its separate ADC password. The maintenance INI uses the hub database with a trusted SQL account that can enroll credentials.
 

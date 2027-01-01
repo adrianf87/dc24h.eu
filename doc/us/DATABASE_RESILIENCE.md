@@ -93,14 +93,21 @@ contain no SQL, parameters, passwords, private paths or raw server messages.
 
 ## Serving behavior during outages
 
-Enabled startup connects/pings and loads the checked authentication directory
-before opening listeners. An unavailable database fails startup without network
-listeners. A serving hub uses its immutable in-memory account snapshot, so a
-later SQL outage does not block the reactor, disconnect ready users or change
-roles. New logins use the same loaded snapshot. Account/credential changes and
-revocations still require the documented stopped-hub maintenance and restart.
+With MariaDB enabled, startup connects to the database and loads the required
+policies before opening listeners. During an outage, guest traffic can continue
+under the last complete ban policy. The hub suspends registered logins and
+closes registered sessions when its account directory refresh fails. Nickname
+reservations remain in effect. A complete account refresh restores registered
+logins.
 
-The authenticated API reports startup configuration in `database.enabled` and the most recent database observation in `database.reachable`. The background ban refresh worker samples availability and emits `database_unavailable` and `database_recovered` when it changes. The worker retains the last complete ban policy during outages, and new authenticated sessions use the account directory loaded at startup.
+The authenticated status API reports startup configuration in `database.enabled`
+and the result of the last connection check in `database.reachable`. The ban
+worker emits `database_unavailable` and `database_recovered` on transitions.
+`database.ban_scheduler` reports whether scheduled ban processing completed.
+`database.account_refresh` reports whether the account directory was read
+successfully. Both include the time of the last completed check and the last
+success, when available. `ban_refresh` reports the health of the active ban
+directory separately. See [the status API](API.md).
 
 ## Verification
 

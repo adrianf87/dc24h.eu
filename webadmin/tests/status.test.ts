@@ -36,6 +36,30 @@ test("the local panel can read MariaDB reachability from new hub versions", () =
     enabled: true, reachable: true, checked_unix_ms: Number.MAX_SAFE_INTEGER,
   } }));
 });
+test("database worker observations are independent, optional and private to the admin status", () => {
+  const checked = 1_780_000_000_000;
+  const banScheduler = { healthy: false, checked_unix_ms: checked, last_success_unix_ms: checked + 1000 };
+  const accountRefresh = { healthy: false, checked_unix_ms: checked };
+  const database = {
+    enabled: true, reachable: true, checked_unix_ms: checked,
+    ban_scheduler: banScheduler, account_refresh: accountRefresh,
+  };
+  const candidate = {
+    ...snapshot, database: { ...database, ban_scheduler: { ...banScheduler, extra: "private" } },
+  };
+  assert.deepEqual(parseSnapshot(candidate).database, database);
+  assert.deepEqual(parseSnapshot(parseSnapshot(candidate)).database, database);
+  assert.deepEqual(parseRemoteSummary(candidate), parseRemoteSummary(snapshot));
+  assert.deepEqual(parseSnapshot({
+    ...candidate, database: { enabled: true, account_refresh: accountRefresh },
+  }).database, { enabled: true, account_refresh: accountRefresh });
+  for (const invalid of [
+    null, { healthy: "true", checked_unix_ms: checked },
+    { healthy: true, checked_unix_ms: -1 }, { healthy: false, checked_unix_ms: 0.1 },
+    { healthy: false, checked_unix_ms: checked, last_success_unix_ms: Number.MAX_SAFE_INTEGER },
+  ]) assert.throws(() => parseSnapshot({ ...candidate, database: { ...database, account_refresh: invalid } }));
+  assert.throws(() => parseSnapshot({ ...candidate, database: { enabled: false, account_refresh: accountRefresh } }));
+});
 test("the status projection preserves effective chat limits and strips message content", () => {
   const candidate = { ...snapshot, chat_configuration: {
     ...chatConfiguration,

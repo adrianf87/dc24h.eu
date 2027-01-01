@@ -93,14 +93,20 @@ prywatnych ścieżek ani surowych odpowiedzi błędów serwera.
 
 ## Działanie podczas awarii
 
-Przy włączonej bazie start łączy się z MariaDB, wykonuje ping i wczytuje sprawdzony
-katalog kont przed otwarciem portów. Niedostępna baza blokuje start bez listenerów.
-Działający hub używa niezmiennej migawki kont w pamięci, więc późniejsza awaria
-SQL nie blokuje reaktora, nie rozłącza użytkowników i nie zmienia ról. Nowe
-logowania korzystają z tej samej migawki. Zmiany kont, haseł i blokad nadal wymagają
-opisanych prac przy zatrzymanym hubie oraz restartu.
+Przy włączonej bazie hub łączy się z MariaDB i wczytuje wymagane polityki przed
+otwarciem portów. Podczas awarii goście mogą korzystać z huba pod kontrolą
+ostatniej kompletnej polityki banów. Po nieudanym odświeżeniu katalogu kont
+hub wstrzymuje logowania zarejestrowanych użytkowników i zamyka ich sesje.
+Rezerwacje nicków pozostają w mocy. Pomyślny odczyt przywraca logowania.
 
-Uwierzytelnione API zwraca konfigurację startową w `database.enabled`, a ostatni wynik sprawdzenia dostępności w `database.reachable`. Wątek odświeżania banów sprawdza dostępność i zapisuje zdarzenia `database_unavailable` oraz `database_recovered` przy zmianie. Podczas awarii zachowuje ostatnią kompletną politykę banów, a nowe sesje korzystają z katalogu kont załadowanego przy starcie.
+Uwierzytelnione API stanu zwraca konfigurację startową w `database.enabled`
+i wynik ostatniego sprawdzenia połączenia w `database.reachable`. Wątek
+odświeżania banów zapisuje zdarzenia `database_unavailable` i
+`database_recovered` przy zmianie. `database.ban_scheduler` podaje wynik
+obsługi zaplanowanych banów. `database.account_refresh` podaje wynik odczytu
+katalogu kont. Oba zawierają czas ostatniej ukończonej próby i ostatniego
+powodzenia, gdy jest dostępny. `ban_refresh` osobno podaje stan katalogu
+aktywnych banów. Zobacz [API stanu](API.md).
 
 ## Weryfikacja
 

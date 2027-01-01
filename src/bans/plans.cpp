@@ -4,6 +4,7 @@
 
 #include <charconv>
 #include <limits>
+#include <utility>
 
 namespace dc24h::bans {
 namespace {
@@ -40,12 +41,18 @@ Plan decode(const database::Row& row) {
 // Activation and decisions hold the same lock, including the write of the activation receipt.
 class WorkflowLock {
 public:
-    explicit WorkflowLock(database::Connection& connection) : connection_(connection) {
-        const auto key = connection_.scalar("SELECT CONCAT('dc24h:plans:',LEFT(SHA2(DATABASE(),256),40))");
-        if (!key || connection_.scalar("SELECT GET_LOCK(?,0)", {*key}) != "1") { fail(ErrorKind::stale); }
-        name_ = *key;
+    explicit WorkflowLock(database::Connection& connection, bool allow_busy = false) : connection_(connection) {
+        auto key = connection_.scalar("SELECT CONCAT('dc24h:plans:',LEFT(SHA2(DATABASE(),256),40))");
+        if (!key) { fail(ErrorKind::stale); }
+        const auto acquired = connection_.scalar("SELECT GET_LOCK(?,0)", {*key});
+        if (acquired == "1") { name_ = std::move(*key); }
+        else if (!allow_busy || acquired != "0") { fail(ErrorKind::stale); }
     }
-    ~WorkflowLock() { try { (void)connection_.scalar("SELECT RELEASE_LOCK(?)", {name_}); } catch (...) {} }
+    ~WorkflowLock() {
+        if (!owns_lock()) { return; }
+        try { (void)connection_.scalar("SELECT RELEASE_LOCK(?)", {name_}); } catch (...) {}
+    }
+    [[nodiscard]] bool owns_lock() const noexcept { return !name_.empty(); }
     WorkflowLock(const WorkflowLock&) = delete;
     WorkflowLock& operator=(const WorkflowLock&) = delete;
 private:
@@ -223,17 +230,19 @@ Plan Plans::decide(const accounts::StoredAccount& actor, std::uint64_t id, std::
     plan->reviewer = actor_id;
     return activate(std::move(*plan), now);
 }
-void Plans::activate_due(Timestamp now) {
+bool Plans::activate_due(Timestamp now) {
     const auto due = connection_.query("SELECT id FROM dc24h_ban_plans WHERE state='pending' AND "
         "(proposal_until<=? OR ((NOT requires_approval OR reviewer_id IS NOT NULL) AND "
         "(starts_at<=? OR (starts_at IS NULL AND reviewer_id IS NOT NULL)))) ORDER BY id LIMIT 4",
         {now,now}, {4,1,32,128});
-    if (due.rows.empty()) { return; }
-    WorkflowLock lock(connection_);
+    if (due.rows.empty()) { return true; }
+    WorkflowLock lock(connection_, /* allow_busy */ true);
+    if (!lock.owns_lock()) { return false; }
     for (const auto& row : due.rows) {
         auto plan = find(numeric(row.front()));
         if (plan && plan->state == "pending") { (void)activate(std::move(*plan), now); }
     }
+    return true;
 }
 
 } // namespace dc24h::bans

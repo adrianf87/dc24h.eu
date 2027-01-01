@@ -35,9 +35,13 @@ stop_guest() {
 cleanup() {
   local status=$?
   if (( status != 0 )); then
+    if [[ -S $work/monitor ]]; then
+      printf 'info status\n' | timeout 3 socat - "UNIX-CONNECT:$work/monitor" > "$work/qemu-status.log" 2>&1 || true
+    fi
     {
       printf 'Windows VM failed while attempting to %s (exit %s).\n' "$phase" "$status"
-      for log in "$evidence/vm.log" "$work/bootstrap.log" "$work/ssh-ready.log"; do
+      for log in "$evidence/vm.log" "$work/bootstrap.log" "$work/ssh-ready.log" \
+        "$work/qualification-ssh.log" "$work/qemu-status.log"; do
         if [[ -s $log ]]; then
           printf '\n%s\n' "${log##*/}"
           tail -n 12 -- "$log" || true
@@ -121,7 +125,7 @@ start_guest() {
     -monitor "unix:$work/monitor,server=on,wait=off" >> "$evidence/vm.log" 2>&1 &
   pid=$!
 }
-start_guest host,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-time,hv-vpindex,hv-synic,hv-stimer
+start_guest host
 
 printf '[127.0.0.1]:%s %s\n' "$port" "$(cat "$work/host.pub")" > "$work/known_hosts"
 ssh_opts=(-i "$work/client" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=5
@@ -134,7 +138,7 @@ boot_deadline=$((SECONDS + boot_timeout_minutes * 60))
 boot_failure="Windows Setup and guest SSH did not become ready in $boot_timeout_minutes minutes"
 # A nested guest can stall at the Windows logo before Setup reaches first logon.
 # Give an active installation its full budget. Retry a stalled boot only once,
-# on a clean disk without Hyper-V enlightenments, within the original deadline.
+# on a clean disk with the alternate CPU profile, within the original deadline.
 retried=0
 last_write=$(stat -c %y "$work/guest.qcow2")
 last_progress=$SECONDS
@@ -154,11 +158,11 @@ while (( SECONDS < boot_deadline )); do
       last_write=$disk_write
       last_progress=$SECONDS
     elif (( SECONDS - last_progress >= 12 * 60 )); then
-      printf 'No disk writes or bootstrap output for 12 minutes. Retrying Windows Setup with the host CPU.\n'
+      printf 'No disk writes or bootstrap output for 12 minutes. Retrying Windows Setup with the alternate CPU profile.\n'
       stop_guest
       rm -f -- "$work/guest.qcow2" "$work/monitor"
       retried=1
-      start_guest host
+      start_guest host,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-time,hv-vpindex,hv-synic,hv-stimer
     fi
   fi
   sleep 5
@@ -170,16 +174,68 @@ if (( ! ready )); then
 fi
 cat -- "$work/bootstrap.log"
 printf 'Windows Setup complete; running qualification inside the guest\n'
-phase='run qualification in the guest'
-# Encode the command for PowerShell so Windows' default SSH command shell cannot reinterpret it.
-command="Set-Location 'C:\dc24h-src'; \$ErrorActionPreference = 'Stop'; \$env:PATH = 'C:\dc24h-tools\git\cmd;' + \$env:PATH; & '.github\scripts\windows-vm-guest.ps1' -SourceSha '$SOURCE_SHA' -EvidenceDirectory 'C:\dc24h-evidence' -RunId '$run_id' -RunAttempt '$run_attempt'"
+phase='supervise qualification in the guest'
+# The guest starts one scheduled task for this source and attempt. Every SSH
+# command reconciles that same task and reports only its phase and outcome.
+command="\$ErrorActionPreference = 'Stop'; & 'C:\dc24h-src\.github\scripts\windows-vm-task.ps1' -SourceSha '$SOURCE_SHA' -RunId '$run_id' -RunAttempt '$run_attempt'"
 encoded=$(printf '%s' "$command" | iconv -f UTF-8 -t UTF-16LE | base64 -w 0)
-ssh -p "$port" "${ssh_opts[@]}" "$remote" \
-  "C:\\dc24h-tools\\pwsh\\pwsh.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded" \
-  2>&1 | tee "$evidence/guest.log"
+qualification_deadline=$((SECONDS + 120 * 60))
+reconnect_started=
+last_status=
+completed=0
+guest_phase='(dispatch|visual-studio|portable-msvc|webadmin|ucrt64|packages|native|evidence)'
+while (( SECONDS < qualification_deadline )); do
+  kill -0 "$pid" 2>/dev/null || fail 'QEMU terminated during qualification'
+  if status=$(timeout --signal=TERM --kill-after=5s 20s ssh -p "$port" "${ssh_opts[@]}" "$remote" \
+      "C:\\dc24h-tools\\pwsh\\pwsh.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded" \
+      2> "$work/qualification-ssh.log"); then
+    if [[ -n $reconnect_started ]]; then
+      printf 'Guest SSH recovered; continuing supervision of the same qualification task.\n'
+      reconnect_started=
+    fi
+    status=${status//$'\r'/}
+    if [[ $status =~ ^running\ $guest_phase$ ]]; then
+      phase="supervise guest qualification (${BASH_REMATCH[1]})"
+      if [[ $status != "$last_status" ]]; then printf 'Windows qualification: %s\n' "${BASH_REMATCH[1]}"; fi
+      last_status=$status
+    elif [[ $status =~ ^done\ (-?[0-9]+)\ $guest_phase$ ]]; then
+      phase="run guest qualification (${BASH_REMATCH[2]})"
+      [[ ${BASH_REMATCH[1]} == 0 ]] || fail "Guest qualification exited with status ${BASH_REMATCH[1]}"
+      completed=1
+      break
+    elif [[ $status =~ ^stopped\ $guest_phase$ ]]; then
+      phase="run guest qualification (${BASH_REMATCH[1]})"
+      fail 'The guest task stopped without recording its outcome'
+    else
+      fail 'Invalid guest qualification status'
+    fi
+  else
+    status_code=$?
+    if (( status_code != 124 && status_code != 137 && status_code != 255 )); then
+      fail "Guest qualification status command failed (exit $status_code)"
+    fi
+    if [[ -z $reconnect_started ]]; then
+      printf 'Guest SSH interrupted; reconnecting without restarting qualification.\n'
+      reconnect_started=$SECONDS
+    elif (( SECONDS - reconnect_started >= 10 * 60 )); then
+      fail 'Guest SSH did not recover within 10 minutes'
+    fi
+  fi
+  sleep 10
+done
+(( completed )) || fail 'Guest qualification did not finish within 120 minutes'
 phase='collect qualification evidence'
 for file in guest.json msvc.xml native.xml dc24h-windows-x64.zip; do
-  scp -q -P "$port" "${ssh_opts[@]}" "$remote:/C:/dc24h-evidence/$file" "$evidence/$file"
+  for attempt in 1 2 3; do
+    if timeout --signal=TERM --kill-after=5s 120s scp -q -P "$port" "${ssh_opts[@]}" \
+        "$remote:/C:/dc24h-evidence/$file" "$work/$file" 2> "$work/qualification-ssh.log"; then
+      mv -- "$work/$file" "$evidence/$file"
+      break
+    fi
+    (( attempt < 3 )) || fail "Could not collect qualification evidence $file after 3 attempts"
+    printf 'Retrying transfer of qualification evidence %s.\n' "$file"
+    sleep 5
+  done
 done
 jq -n --arg source_sha "$SOURCE_SHA" --arg host_image "ubuntu-$VERSION_ID" --arg iso_sha256 "$iso_digest" \
   --arg run_id "$run_id" --arg run_attempt "$run_attempt" \

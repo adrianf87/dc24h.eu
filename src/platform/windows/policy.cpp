@@ -1,18 +1,11 @@
 #include "policy.hpp"
 #include "dc24h/accounts/adc_authentication.hpp"
-#include "dc24h/bans/repository.hpp"
-#include "dc24h/bans/plans.hpp"
+#include "dc24h/bans/refresh.hpp"
+#include "dc24h/database/polling.hpp"
 
 #include <utility>
 
 namespace dc24h::windows {
-namespace {
-void wait_for_refresh(std::stop_token stop) {
-    for (int i = 0; i < 10 && !stop.stop_requested(); ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    }
-}
-} // namespace
 
 PolicyUpdates::PolicyUpdates(const Settings& settings, logging::Logger& logger) {
     if (!settings.database.enabled) { return; }
@@ -25,45 +18,43 @@ PolicyUpdates::PolicyUpdates(const Settings& settings, logging::Logger& logger) 
         (std::stop_token stop) mutable {
         options.shutdown = stop;
         while (!stop.stop_requested()) {
-            bool reachable = false;
-            std::shared_ptr<const bans::Directory> next;
-            const auto now = bans::Directory::now();
-            try {
-                database::Connection db(options);
-                reachable = true;
-                try { bans::Plans(db).activate_due(now); } catch (...) {}
-                next = bans::Repository(db).load(now);
-            } catch (const database::Error& error) {
-                if (error.kind() == database::ErrorKind::connection) { reachable = false; }
-            } catch (...) {}
+            auto result = bans::refresh(options);
             if (stop.stop_requested()) { break; }
 
-            const bool degraded = !next;
-            bool reachability_changed{}, ban_state_changed{};
+            const bool degraded = !result.directory;
+            api::DatabaseObservation::Change changed{};
+            bool ban_state_changed{};
             {
                 std::lock_guard lock(mutex);
-                reachability_changed = database_observation && database_observation->reachable != reachable;
-                database_observation = api::DatabaseObservation{reachable, std::chrono::system_clock::now()};
+                const auto now = std::chrono::system_clock::now();
+                if (!database_observation) { database_observation = api::DatabaseObservation{result.reachable, now}; }
+                changed = database_observation->record(result.reachable, result.scheduler_succeeded, now);
                 ban_state_changed = std::exchange(telemetry.degraded, degraded) != degraded;
-                if (next) {
+                if (result.directory) {
                     chat::add_saturating(telemetry.reads, 1);
-                    telemetry.last_success_at = now;
-                    if (!previous || *next != *previous) { bans = previous = std::move(next); }
+                    telemetry.last_success_at = bans::Directory::now();
+                    if (!previous || *result.directory != *previous) { bans = previous = std::move(result.directory); }
                 } else {
                     chat::add_saturating(telemetry.failures, 1);
                 }
             }
-            if (reachability_changed) {
-                if (reachable) { logger.info("Database connection recovered"); }
+            if (changed.reachability) {
+                if (result.reachable) { logger.info("Database connection recovered"); }
                 else { logger.warning("Database connection unavailable"); }
-                logger.event_json(logging::JsonCategory::hub, reachable ? "database_recovered" : "database_unavailable");
+                logger.event_json(logging::JsonCategory::hub, result.reachable ? "database_recovered" : "database_unavailable");
+            }
+            if (changed.scheduler) {
+                const bool healthy = result.scheduler_succeeded == true;
+                if (healthy) { logger.info("Ban scheduler recovered"); }
+                else { logger.warning("Ban scheduler unavailable"); }
+                logger.event_json(logging::JsonCategory::hub, healthy ? "ban_scheduler_recovered" : "ban_scheduler_unavailable");
             }
             if (ban_state_changed) {
                 if (degraded) { logger.warning("Ban policy refresh unavailable; retaining last complete policy"); }
                 else { logger.info("Ban policy refresh recovered"); }
                 logger.event_json(logging::JsonCategory::hub, degraded ? "ban_refresh_unavailable" : "ban_refresh_recovered");
             }
-            wait_for_refresh(stop);
+            database::wait_between_policy_reads(stop);
         }
     });
 
@@ -72,7 +63,6 @@ PolicyUpdates::PolicyUpdates(const Settings& settings, logging::Logger& logger) 
     account_worker = std::jthread([this, &logger, options = settings.database, current = std::move(directory)]
         (std::stop_token stop) mutable {
         options.shutdown = stop;
-        bool degraded = false;
         while (!stop.stop_requested()) {
             try {
                 database::Connection db(options);
@@ -80,26 +70,30 @@ PolicyUpdates::PolicyUpdates(const Settings& settings, logging::Logger& logger) 
                 if (stop.stop_requested()) { break; }
                 const bool changed = bool(next);
                 if (next) { current = std::move(next); }
-                if (changed || degraded) {
+                bool recovered;
+                {
                     std::lock_guard lock(mutex);
-                    accounts = current;
+                    recovered = account_refresh.record(true, std::chrono::system_clock::now());
+                    if (changed || recovered) { accounts = current; }
                 }
-                if (std::exchange(degraded, false)) {
+                if (recovered) {
                     logger.info("ADC account policy refresh recovered");
                     logger.event_json(logging::JsonCategory::hub, "account_refresh_recovered");
                 }
             } catch (...) {
                 if (stop.stop_requested()) { break; }
-                if (!std::exchange(degraded, true)) {
-                    {
-                        std::lock_guard lock(mutex);
-                        accounts.emplace();
-                    }
+                bool unavailable;
+                {
+                    std::lock_guard lock(mutex);
+                    unavailable = account_refresh.record(false, std::chrono::system_clock::now());
+                    if (unavailable) { accounts.emplace(); }
+                }
+                if (unavailable) {
                     logger.warning("ADC account policy refresh unavailable; suspending registered access");
                     logger.event_json(logging::JsonCategory::hub, "account_refresh_unavailable");
                 }
             }
-            wait_for_refresh(stop);
+            database::wait_between_policy_reads(stop);
         }
     });
 }
@@ -117,6 +111,6 @@ PolicyUpdates::Snapshot PolicyUpdates::apply(adc::LoginHub& hub) {
     }
     if (policy) { hub.replace_authentication(std::move(*policy)); }
     std::lock_guard read(mutex);
-    return {telemetry, database_observation};
+    return {telemetry, database_observation, account_refresh};
 }
 } // namespace dc24h::windows

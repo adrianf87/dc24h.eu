@@ -4,11 +4,20 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$SourceSha,
     [Parameter(Mandatory)][string]$EvidenceDirectory,
     [ValidatePattern('^[0-9]+$')][string]$RunId = '1',
-    [ValidatePattern('^[0-9]+$')][string]$RunAttempt = '1'
+    [ValidatePattern('^[0-9]+$')][string]$RunAttempt = '1',
+    [string]$ProgressFile
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+function Write-QualificationPhase([string]$Phase, [string]$Message) {
+    if ($ProgressFile) {
+        [IO.File]::WriteAllText("$ProgressFile.tmp", $Phase)
+        [IO.File]::Move("$ProgressFile.tmp", $ProgressFile, $true)
+    }
+    Write-Host $Message
+}
 
 function Invoke-Checked([string]$Command, [string[]]$Arguments) {
     & $Command @Arguments
@@ -59,7 +68,7 @@ $checks = [ordered]@{}
 $env:CI = 'true'
 $env:PATH = "$PSHOME;$env:PATH"
 
-Write-Host 'Install Visual Studio 2022 Build Tools'
+Write-QualificationPhase 'visual-studio' 'Install Visual Studio 2022 Build Tools'
 $vsInstaller = Join-Path $downloads 'vs_buildtools.exe'
 $vsDirectory = Join-Path "$env:SystemDrive\" 'BuildTools'
 Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vs_buildtools.exe' -OutFile $vsInstaller -TimeoutSec 300 -MaximumRetryCount 3
@@ -78,6 +87,7 @@ $vs = Start-Process -FilePath $vsInstaller -Wait -PassThru -ArgumentList @(
 if ($vs.ExitCode -notin 0, 3010) { throw "Visual Studio Build Tools installation exited with $($vs.ExitCode)" }
 $vsCmake = Join-Path $vsDirectory 'Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe'
 $vsCtest = Join-Path (Split-Path -Parent $vsCmake) 'ctest.exe'
+Write-QualificationPhase 'portable-msvc' 'Compile and test the portable MSVC build'
 Invoke-Checked $vsCmake @('--version')
 Invoke-Checked $vsCmake @('-S', 'cmake/portable', '-B', 'build-msvc', '-G', 'Visual Studio 17 2022', '-A', 'x64', "-DCMAKE_GENERATOR_INSTANCE=$vsDirectory")
 Invoke-Checked $vsCmake @('--build', 'build-msvc', '--config', 'Release', '--parallel', $jobs)
@@ -86,7 +96,7 @@ Invoke-Checked $vsCtest @('--test-dir', 'build-msvc', '-C', 'Release', '--output
 & "$PSScriptRoot/windows-ctest-report.ps1" -Path $msvcReport -Suite Portable
 $checks.portable_msvc = 'success'
 
-Write-Host 'Install Node.js 24 and qualify WebAdmin'
+Write-QualificationPhase 'webadmin' 'Install Node.js 24 and qualify WebAdmin'
 $nodeVersion = '24.24.0'
 $nodeInstaller = Join-Path $downloads "node-v$nodeVersion-x64.msi"
 Get-VerifiedDownload "https://nodejs.org/dist/v$nodeVersion/node-v$nodeVersion-x64.msi" $nodeInstaller `
@@ -118,7 +128,7 @@ try {
     Pop-Location
 }
 
-Write-Host 'Install the UCRT64 toolchain and qualify native Windows targets'
+Write-QualificationPhase 'ucrt64' 'Install the UCRT64 toolchain and qualify native Windows targets'
 $msys = Join-Path $downloads 'msys2-base-x86_64-20261216.sfx.exe'
 Get-VerifiedDownload 'https://github.com/msys2/msys2-installer/releases/download/2026-12-16/msys2-base-x86_64-20261216.sfx.exe' `
     $msys 'a05733f07e50a41649316ed7d850f50ecaf1750b2a1bfba3fd31f9d9dfe41024'
@@ -153,7 +163,7 @@ Invoke-Checked cmake.exe @('-S', '.', '-B', 'build-no-db', '-G', 'Ninja', '-DCMA
 Invoke-Checked cmake.exe @('--build', 'build-no-db', '--parallel', $jobs, '--target', 'dc24h', 'dc24h-service-controller', 'dc24h-maxmind')
 $checks.native_no_db = 'success'
 
-Write-Host 'Build and stage the candidate and Build 95 upgrade fixture'
+Write-QualificationPhase 'packages' 'Build and stage the candidate and Build 95 upgrade fixture'
 Push-Location -LiteralPath (Join-Path $baseline 'webadmin')
 try {
     & "$PSScriptRoot/windows-webadmin-deps.ps1" -NodeCommand $node -NpmCommand $npm
@@ -182,11 +192,12 @@ $build95Package = Join-Path $packages 'build95'
 $build95Inventory = (Get-FileHash -LiteralPath "$build95Package/inventory.json" -Algorithm SHA256).Hash.ToLowerInvariant()
 $checks.build95_package = 'success'
 
-Write-Host 'Qualify native SCM, ADC, ADCS, MariaDB and Windows WebAdmin profiles'
+Write-QualificationPhase 'native' 'Qualify native SCM, ADC, ADCS, MariaDB and Windows WebAdmin profiles'
 Invoke-Checked (Join-Path $PSHOME 'pwsh.exe') @('-NoProfile', '-NonInteractive', '-File', "$PSScriptRoot/windows-native.ps1",
     '-StagedPackages', $packages, '-QualifyLocalWebAdmin', '-QualifyStage4Maintenance', '-QualifyRemoteWebAdmin')
 $checks.windows_native = 'success'
 
+Write-QualificationPhase 'evidence' 'Record Windows Server 2019 qualification evidence'
 $package = Join-Path $evidence 'dc24h-windows-x64.zip'
 Copy-Item -LiteralPath (Join-Path $packages 'db-on.zip') -Destination $package
 [ordered]@{

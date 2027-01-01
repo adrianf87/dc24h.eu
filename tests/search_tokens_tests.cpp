@@ -111,6 +111,37 @@ void bounds_cleanup_and_exhaustion() {
     Tokens minimum(sessions,{1,1,1s});
     require(activate(minimum,1,"min",users::TimePoint::min()).search().expires == users::TimePoint::min()+1s, "Negative clock origin overflowed");
 }
+void ordered_deadlines() {
+    users::SessionManager sessions(3);
+    add(sessions, 1);
+    add(sessions, 2);
+    Tokens tokens(sessions);
+    const auto first = activate(tokens, 1, "first", at(10));
+    const auto tied = activate(tokens, 2, "tied", at(9));
+    const auto middle = activate(tokens, 1, "middle", at(11));
+    const auto last = activate(tokens, 2, "last", at(20));
+    require(first.search().expires == tied.search().expires && tokens.cancel(middle),
+            "Backward time or intermediate cancellation broke deadline ordering");
+    const auto removed_tail = activate(tokens, 1, "tail", at(20));
+    require(tokens.cancel(removed_tail), "Could not remove the last expiry record");
+    const auto replacement = activate(tokens, 1, "middle", at(15));
+    require(replacement.search().expires == last.search().expires && !tokens.cancel(middle),
+            "Reused token received the wrong deadline or registration");
+
+    allocation_budget = 0;
+    const auto before_due = tokens.expire(at(69));
+    const auto due = tokens.expire(at(70));
+    const bool later_active = tokens.active(replacement, at(71));
+    const auto forgotten = tokens.forget(id(2));
+    const auto final_due = tokens.expire(at(80));
+    allocation_budget = -1;
+    require(before_due == 0 && due == 2 && later_active && forgotten == 1 && final_due == 1 &&
+            tokens.size() == 0 && !tokens.active(last, at(80)),
+            "Deadline cleanup lost a later token or retained a forgotten token");
+    const auto fresh = activate(tokens, 2, "fresh", at(80));
+    require(tokens.active(fresh, at(139)) && tokens.expire(at(140)) == 1 && tokens.size() == 0,
+            "The deadline queue did not restart after it became empty");
+}
 void lifetime_and_domains() {
     users::SessionManager sessions(2); add(sessions,1);
     alignas(Tokens) unsigned char storage[sizeof(Tokens)];
@@ -215,7 +246,7 @@ void allocation_campaigns() {
 }
 } // namespace
 int main() {
-    try { validation_and_scopes(); bounds_cleanup_and_exhaustion(); lifetime_and_domains(); core_lifecycle();
+    try { validation_and_scopes(); bounds_cleanup_and_exhaustion(); ordered_deadlines(); lifetime_and_domains(); core_lifecycle();
         refusal_before_fanout(); allocation_campaigns();
         std::cout << "PASS: session-bound search tokens, deadlines, generations, Core lifecycle and allocation rollback\n";
     } catch (const std::exception& error) { allocation_budget = -1; std::cerr << "FAIL: " << error.what() << '\n'; return 1; }

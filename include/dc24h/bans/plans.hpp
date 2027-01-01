@@ -25,7 +25,8 @@ public:
         std::string_view decision, Timestamp now);
     [[nodiscard]] bool approval_enabled();
     void set_approval(const accounts::StoredAccount& actor, bool enabled);
-    void activate_due(Timestamp now);
+    // Returns false if another SQL session owns the workflow lock.
+    bool activate_due(Timestamp now);
 private:
     [[nodiscard]] std::optional<Plan> find(std::uint64_t id);
     [[nodiscard]] std::optional<Plan> reconcile(const Plan& plan, RequestKey key);

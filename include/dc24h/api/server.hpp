@@ -37,9 +37,33 @@ struct Options {
 };
 void validate(const Options& options);
 
+struct PolicyRefreshObservation {
+    std::optional<std::chrono::system_clock::time_point> checked_at;
+    std::optional<std::chrono::system_clock::time_point> last_success_at;
+    bool healthy{true};
+
+    // Return true for a new failure or the first success after a failure.
+    bool record(bool success, std::chrono::system_clock::time_point now) noexcept {
+        const bool changed = healthy != success;
+        healthy = success;
+        checked_at = now;
+        if (success) { last_success_at = now; }
+        return changed;
+    }
+};
+
 struct DatabaseObservation {
     bool reachable;
     std::chrono::system_clock::time_point checked_at;
+    PolicyRefreshObservation ban_scheduler{};
+
+    struct Change { bool reachability; bool scheduler; };
+    Change record(bool connected, std::optional<bool> scheduled, std::chrono::system_clock::time_point now) noexcept {
+        const bool changed = reachable != connected;
+        reachable = connected;
+        checked_at = now;
+        return {changed, scheduled && ban_scheduler.record(*scheduled, now)};
+    }
 };
 
 struct Snapshot {
@@ -93,6 +117,7 @@ struct Snapshot {
     std::optional<chat::EffectiveSettings> chat_settings{};
     std::optional<std::uint64_t> observed_uptime_ms{};
     std::string instance_id{};
+    PolicyRefreshObservation account_refresh{};
 };
 // An opaque observation identifier allocated once per hub run.
 [[nodiscard]] std::string make_status_instance_id();

@@ -2283,16 +2283,17 @@ void live_accounts(const Suite& suite) {
 
     account = management.activate_account(*owner, owner_password, account, now());
     enroll(owner_password, password);
-    const auto login_with_current_policy = [&](std::string_view proof, bool accepted) {
+    const auto login_with_current_policy = [&](const std::string& login, unsigned identity,
+                                                std::string_view proof, std::string_view public_role) {
         std::unique_ptr<Peer> peer;
         const auto deadline = std::chrono::steady_clock::now() + 5s;
         do {
             peer = std::make_unique<Peer>(hub, config);
-            const auto response = peer->identify(nickname, seed);
+            const auto response = peer->identify(login, identity);
             if (response.starts_with("IGPA ")) {
                 peer->answer(response.substr(5), proof);
-                if (accepted) { has_field(split(peer->finish(), " "), "CT2"); }
-                else { peer->refused(); }
+                if (public_role.empty()) { peer->refused(); }
+                else { has_field(split(peer->finish(), " "), public_role); }
                 return peer;
             }
             peer->refused(response);
@@ -2301,7 +2302,7 @@ void live_accounts(const Suite& suite) {
         throw std::runtime_error("Live ADC credential did not become available");
     };
 
-    auto target = login_with_current_policy(password, true);
+    auto target = login_with_current_policy(nickname, seed, password, "CT2");
     joined(witness, *target);
     const auto published = [&](const Peer& peer, std::string_view role) {
         std::string session;
@@ -2335,7 +2336,7 @@ void live_accounts(const Suite& suite) {
     expect_equal(witness.line(), "IQUI " + target->sid);
     Peer pending(hub, config);
     (void)pending.challenge(nickname, seed);
-    target = login_with_current_policy(password, true);
+    target = login_with_current_policy(nickname, seed, password, "CT2");
     joined(witness, *target);
     account = management.change_password(account, owner_password, new_account_password, now());
     target->terminal();
@@ -2345,8 +2346,8 @@ void live_accounts(const Suite& suite) {
     revoked.refused(revoked.identify(nickname, seed));
 
     enroll(new_account_password, new_adc_password);
-    (void)login_with_current_policy(password, false);
-    auto updated = login_with_current_policy(new_adc_password, true);
+    (void)login_with_current_policy(nickname, seed, password, {});
+    auto updated = login_with_current_policy(nickname, seed, new_adc_password, "CT2");
     joined(witness, *updated);
     (void)management.disable_account(*owner, owner_password, account, now());
     updated->terminal();
@@ -2407,8 +2408,44 @@ void live_accounts(const Suite& suite) {
     expect_equal(denied.at("role_changes").at("total"), "1");
     expect_equal(denied.at("roles").at("operator").at("total"), "0");
 
+    const auto wait_account_refresh = [&](bool healthy) {
+        Json observed;
+        hub.wait_for([&] {
+            auto status = config.api().at("database");
+            if (!status.contains("account_refresh") || status.at("account_refresh").at("healthy") != healthy) {
+                return false;
+            }
+            observed = std::move(status);
+            return true;
+        });
+        return observed;
+    };
+    const auto before_failure = wait_account_refresh(true).at("account_refresh");
+    require(before_failure.at("last_success_unix_ms") == before_failure.at("checked_unix_ms"),
+        "Successful account poll lacks its timestamp");
+    suite.database.sql("RENAME TABLE dc24h.dc24h_account_adc_credentials TO dc24h.dc24h_adc_credentials_fixture");
+    const auto failed = wait_account_refresh(false);
+    require(failed.at("reachable") == true && failed.at("ban_scheduler").at("healthy") == true,
+        "An account lookup error affected database or ban scheduler health");
+    const auto& refresh = failed.at("account_refresh");
+    require(refresh.at("checked_unix_ms").is_number_integer() && refresh.at("last_success_unix_ms").is_number_integer(),
+        "Failed account poll lacks its check or the previous success");
+    moving.terminal();
+    expect_equal(witness.line(), "IQUI " + moving.sid);
+    Peer suspended(hub, config);
+    suspended.refused(suspended.identify());
+
+    suite.database.sql("RENAME TABLE dc24h.dc24h_adc_credentials_fixture TO dc24h.dc24h_account_adc_credentials");
+    const auto recovered = wait_account_refresh(true).at("account_refresh");
+    require(recovered.at("last_success_unix_ms") == recovered.at("checked_unix_ms"),
+        "Account recovery lacks a successful check time");
+    auto restored = login_with_current_policy("RegisteredADC", 7, password, "CT6");
+    joined(witness, *restored);
+
     hub.stop();
     expect_equal(count(hub.log(), "ADCS listening on "), 1U);
+    expect_equal(count(hub.log(), "ADC account policy refresh unavailable"), 1U);
+    expect_equal(count(hub.log(), "ADC account policy refresh recovered"), 1U);
     excludes(hub.log(), {password, new_account_password, new_adc_password, "HPAS", "IGPA"});
 }
 

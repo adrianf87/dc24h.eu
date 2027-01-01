@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -130,21 +131,34 @@ export async function exercise(executable: string, directory: string) {
   const address = api.address();
   assert(address && typeof address === "object");
   const url = "http://" + host + ":" + address.port + "/admin-api/v1/";
+  const expectAccounts = Boolean(config.database?.account_key_file);
   async function status(online: number, routed = 0) {
-    for (let i = 0; i < 15; ++i) {
+    for (let i = 0; i < 30; ++i) {
       const response = await fetch(url + "status");
       const data = await response.json();
       assert.equal(response.status, 200, data?.error ?? "Windows status adapter");
       const value = parseSnapshot(data);
       assert.equal(value.server.version, WEBADMIN_VERSION);
       assert.equal(value.database.enabled, !!config.database);
-      if (config.database) assert.ok(value.database.checked_unix_ms);
+      if (config.database) {
+        assert.ok(value.database.checked_unix_ms);
+      } else {
+        assert.equal(value.database.ban_scheduler, undefined);
+      }
+      if (!expectAccounts) assert.equal(value.database.account_refresh, undefined);
       assert.equal(value.configuration?.database.transport, "tcp");
       assert.equal(value.configuration?.database.enabled, Boolean(config.database));
       assert.equal(value.dashboard?.users_online, String(value.users.online));
       assert.ok(value.search && value.transfers);
-      if (value.users.online === online && Number(value.search.statistics.queries_routed) >= routed &&
-          Number(value.transfers.statistics.ctm_routed) >= routed) return value;
+      const scheduler = value.database.ban_scheduler;
+      const accounts = value.database.account_refresh;
+      if ((!config.database || scheduler?.healthy) && (!expectAccounts || accounts?.healthy) &&
+          value.users.online === online && Number(value.search.statistics.queries_routed) >= routed &&
+          Number(value.transfers.statistics.ctm_routed) >= routed) {
+        if (scheduler) assert.equal(scheduler.last_success_unix_ms, scheduler.checked_unix_ms);
+        if (accounts) assert.equal(accounts.last_success_unix_ms, accounts.checked_unix_ms);
+        return value;
+      }
       await pause(100);
     }
     throw new Error("Hub status did not converge");
@@ -371,6 +385,11 @@ token_file = api.token
     const raw = readFileSync(eventsFile, "utf8");
     assert(!raw.includes("malformed-test-frame"));
     const events = raw.trim().split("\n").map(line => JSON.parse(line));
+    const listeners = events.filter(record => record.event === "listener_ready");
+    assert.deepEqual(listeners.map(record => [record.category, record.transport, record.local_endpoint]), [
+      ["hub", "ADC", "127.0.0.1:16127"],
+      ["hub", "ADCS", "127.0.0.1:16128"],
+    ]);
     const timeout = events.find(record => record.event === "handshake_timeout");
     assert.equal(timeout?.tls_timeout_stage, "no_tls_bytes_read");
     assert.equal(timeout?.transport, "ADCS");
@@ -434,6 +453,30 @@ guest_queries = off
     })));
     assert.equal(snapshot.server.hub_name, "Windows policy");
     assert.equal(snapshot.search?.configuration.guest_queries, false);
+
+    const conflict = join(directory, "listener-conflict.ini");
+    const logName = `listener-conflict-${randomUUID()}.jsonl`;
+    writeFileSync(conflict, `[network]
+listen = 127.0.0.1:0
+listen = [::1]:${port}
+[logging]
+connection_json_file = transport-logs/${logName}
+`);
+    const refused = spawnSync(executable, ["--config", conflict], { encoding: "utf8", timeout: 5000 });
+    assert.ifError(refused.error);
+    assert.equal(refused.status, 1);
+    const bindFailure = refused.stderr.match(/bind TCP listener ADC \[::1\]:16127 \(Winsock ([1-9]\d*)\)/);
+    assert.ok(bindFailure, refused.stderr);
+    const failureEvents = readFileSync(join(directory, "transport-logs", logName), "utf8")
+      .trim().split("\n").map(line => JSON.parse(line));
+    const failed = failureEvents.find(record => record.event === "listener_failed");
+    assert.equal(failed?.category, "hub");
+    assert.equal(failed?.operation, "bind TCP listener");
+    assert.equal(failed?.transport, "ADC");
+    assert.equal(failed?.local_endpoint, `[::1]:${port}`);
+    assert.equal(failed.socket_error, Number(bindFailure[1]));
+    assert.ok(failureEvents.every(record => record.event !== "listener_ready"));
+
     hub.stdin.end("stop\n");
     const [code] = await exit;
     assert.equal(code, 0);

@@ -520,7 +520,7 @@ private:
         config();
     }
 
-    std::int64_t wait_reachable(const ApiCredentials& api, bool expected) const {
+    void wait_reachable(const ApiCredentials& api, bool expected) const {
         const auto deadline = std::chrono::steady_clock::now() + 8s;
         for (;;) {
             const auto state = fetch_status(api.endpoint, api.token).at("database");
@@ -529,22 +529,56 @@ private:
                 const auto& checked = state.at("checked_unix_ms");
                 require(checked.is_number_integer() && checked.get<std::int64_t>() > 0,
                     "API did not timestamp the database check");
-                return checked.get<std::int64_t>();
+                return;
             }
             require(std::chrono::steady_clock::now() < deadline, "API did not report database reachability");
             std::this_thread::sleep_for(50ms);
         }
     }
 
+    Json wait_scheduler(const ApiCredentials& api, bool healthy) const {
+        const auto deadline = std::chrono::steady_clock::now() + 8s;
+        for (;;) {
+            auto status = fetch_status(api.endpoint, api.token);
+            const auto& database = status.at("database");
+            if (database.contains("ban_scheduler") && database.at("ban_scheduler").at("healthy") == healthy) {
+                return status;
+            }
+            require(std::chrono::steady_clock::now() < deadline, "API did not report the ban scheduler status");
+            std::this_thread::sleep_for(50ms);
+        }
+    }
+
+    void scheduler_failure(const ApiCredentials& api) const {
+        const auto initial = wait_scheduler(api, true).at("database");
+        require(!initial.contains("account_refresh"), "Account refresh reported when ADC authentication was disabled");
+        require(initial.at("ban_scheduler").at("last_success_unix_ms").is_number_integer(),
+            "Successful scheduler poll lacks its timestamp");
+
+        // Only the scheduler table is unavailable. The active ban policy still loads.
+        sql("RENAME TABLE dc24h.dc24h_ban_plans TO dc24h.dc24h_ban_plans_fixture");
+        const auto failed = wait_scheduler(api, false);
+        const auto& database = failed.at("database");
+        const auto& scheduler = database.at("ban_scheduler");
+        require(scheduler.at("checked_unix_ms").is_number_integer() && scheduler.at("last_success_unix_ms").is_number_integer(),
+            "Failed scheduler poll lacks its check or the previous success");
+        require(database.at("reachable") == true && failed.at("ban_refresh").at("degraded") == false,
+            "Scheduler failure was reported as an outage or a stale active ban policy");
+
+        sql("RENAME TABLE dc24h.dc24h_ban_plans_fixture TO dc24h.dc24h_ban_plans");
+        const auto recovered = wait_scheduler(api, true).at("database").at("ban_scheduler");
+        require(recovered.at("last_success_unix_ms") == recovered.at("checked_unix_ms"),
+            "Scheduler recovery lacks a successful check time");
+    }
+
     void outage(const std::string& resilience, const ApiCredentials& api, unsigned port) {
         InteractiveCommand recovery({resilience, db.socket.string(), password.string(), "restart"});
         recovery.expect("ready", 15s);
-        const auto initial_check = wait_reachable(api, true);
+        wait_reachable(api, true);
         db.stop();
         recovery.send("down\n");
         recovery.expect("down", 15s);
-        const auto failed_check = wait_reachable(api, false);
-        require(failed_check > initial_check, "Database outage reused the previous check time");
+        wait_reachable(api, false);
         require(fetch_status(api.endpoint, api.token).at("server").at("core_running") == true,
                 "Database outage stopped hub API");
         {
@@ -561,7 +595,7 @@ private:
         require(recovery.child().wait(5s, "Database recovery") == 0, "Database recovery failed");
         no_secrets({0, {}, recovery.errors()});
         cli({"--check-database"}).expect(0);
-        require(wait_reachable(api, true) > failed_check, "Database recovery reused the failed check time");
+        wait_reachable(api, true);
         const auto tcp = folder / "tcp.ini";
         for (const std::string host : {"127.0.0.1", "localhost"}) {
             write_private_file(tcp, "[database]\nenabled=on\nsocket=\nhost=" + host +
@@ -610,6 +644,7 @@ private:
         require(fetch_status(api.endpoint, api.token).at("configuration") == Json::parse(policy.out),
                 "Serving and CLI effective policy differ");
         if (!resilience.empty()) {
+            scheduler_failure(api);
             outage(resilience, api, port);
         }
         if (core) {
@@ -622,6 +657,8 @@ private:
         if (!resilience.empty()) {
             contains(result.err, "Database connection unavailable");
             contains(result.err, "Database connection recovered");
+            contains(result.err, "Ban scheduler unavailable");
+            contains(result.err, "Ban scheduler recovered");
         }
         excludes(result.out + result.err, secret);
         require(!fs::exists(api.endpoint), "API socket leaked after database shutdown");

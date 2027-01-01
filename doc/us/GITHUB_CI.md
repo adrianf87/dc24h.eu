@@ -44,11 +44,16 @@ Build 95 payload and starts the old hub through SCM. The candidate installer run
 the upgrade plan, rolls back a failed service startup, and applies a successful upgrade.
 [Workflow](../../.github/workflows/windows-2019-qualification.yml) · [Microsoft evaluation media](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2019)
 
-If the disk modification time stays unchanged for 12 minutes before SSH is
-ready and the bootstrap log remains empty, the [QEMU script](../../.github/scripts/windows-vm.sh)
-retries Setup once on a fresh disk without Hyper-V enlightenments.
-Both attempts share the original 55-minute limit. An explicit bootstrap
-or test failure ends qualification.
+The [QEMU script](../../.github/scripts/windows-vm.sh) starts with the host CPU
+profile. If the disk modification time stays unchanged for 12 minutes before
+SSH is ready and the bootstrap log is empty, the script retries Setup on a fresh
+disk using Hyper-V enlightenments. Both attempts share a 55-minute boot limit.
+
+After Setup, the guest runs one scheduled qualification task per source SHA, run
+and attempt. The host polls its phase over SSH and can resume supervision of the
+same task after a connection loss. The polling loop allows up to 10 minutes for
+SSH to return, within the 120-minute qualification limit. A completed task must
+return success before the host collects the reports and ZIP.
 
 Windows Server 2019, 2022 and 2025 use a [shared validator](../../.github/scripts/windows-ctest-report.ps1)
 that requires both MSVC tests and seven native UCRT64 tests. It checks each

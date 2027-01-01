@@ -76,7 +76,16 @@ if ($StagedPackages) {
     $minimal = Join-Path $StagedPackages 'db-off'
     $previous = Join-Path $StagedPackages 'build95'
 } else {
-    & ./packaging/windows/package.ps1 -Build build-win -Destination $full -Runtime $runtime
+    $packager = (Resolve-Path -LiteralPath './packaging/windows/package.ps1').Path
+    $build = (Resolve-Path -LiteralPath 'build-win').Path
+    # Exercise relative output paths after moving to the operator's destination.
+    Push-Location -LiteralPath $env:RUNNER_TEMP
+    try {
+        & $packager -Build $build -Destination ((Split-Path -Leaf $full) + '/') -Runtime $runtime
+    } finally {
+        Pop-Location
+    }
+    if (!(Test-Path -LiteralPath "$full.zip" -PathType Leaf)) { throw 'Windows package ZIP did not reach the relative destination' }
     & ./packaging/windows/package.ps1 -Build build-no-db -Destination $minimal -Runtime $runtime
     & ./windows-build95/packaging/windows/package.ps1 -Build build-win95 -Destination $previous -Runtime $runtime
 }
