@@ -779,6 +779,8 @@ void counters(const Programs& programs) {
     const auto& server = snapshot.at("server");
     require(server.at("name") == "dc24h.eu" && server.at("product_id") == "dc24h" &&
             server.at("version") == dc24h::version && server.at("core_running") == true);
+    const auto instance_id = server.at("instance_id").get<std::string>();
+    require(std::regex_match(instance_id, std::regex("[0-9a-f]{32}")), "Invalid hub instance ID");
     const auto& board = snapshot.at("dashboard");
     require(board.at("schema") == 1 && board.at("core_running") == true &&
             board.at("database_enabled") == false && board.at("adc_frames") == "1");
@@ -849,7 +851,9 @@ void counters(const Programs& programs) {
     constexpr auto window_minimum = 50ms;
     std::this_thread::sleep_for(window_minimum);
     require(fx.get(ready) == Json{{"status", "ready"}});
-    const auto again = fx.get().at("monitoring");
+    const auto next = fx.get();
+    require(next.at("server").at("instance_id") == instance_id, "Instance ID changed while the hub was running");
+    const auto& again = next.at("monitoring");
     require(metric(again, "cpu_window_ms") >= window_minimum.count() &&
             metric(again, "cpu_user_ms") >= metric(sample, "cpu_user_ms") &&
             metric(again, "cpu_system_ms") >= metric(sample, "cpu_system_ms"));
@@ -860,6 +864,7 @@ void counters(const Programs& programs) {
     excludes(log, private_route);
     excludes(log, fx.folder.string());
     fx.start();
+    require(fx.get().at("server").at("instance_id") != instance_id, "Hub reused the instance ID after restart");
     fx.stop(SIGINT);
     require(!fs::exists(fx.api.endpoint));
 }

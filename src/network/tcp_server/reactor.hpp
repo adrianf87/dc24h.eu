@@ -68,6 +68,7 @@ struct TcpServer::Reactor {
     void refresh_client(Iterator entry, Clock::time_point now);
     void publish_statistics(std::optional<Clock::time_point> work_started, bool wait_for_readers = false) noexcept;
     void update_access_policy();
+    void update_live_settings();
     void update_running_hub();
     void admit_client(tcp_detail::Fd& client, const sockaddr_storage& remote, bool secure);
     void process_events(const EventBatch& events, int ready_count, ListenerEvents& listener_events);

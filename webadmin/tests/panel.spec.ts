@@ -552,6 +552,70 @@ test("search monitor reads reactor time even when wall-clock samples coincide", 
   await expect(rates).toHaveText(["—", "—", "—", "—"]);
 });
 
+test("a new hub instance clears monitoring history even with increasing uptime and counters", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-11-13T12:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-11-13T12:00:01Z"));
+  const current = {
+    ...data,
+    server: { ...data.server, instance_id: "a".repeat(32) },
+    observation: { schema: 1, observed_unix_ms: 1_794_571_200_000, uptime_ms: 3_654_000, source_age_ms: 0 },
+    search: structuredClone(searchSnapshot),
+    transfers: structuredClone(transferSnapshot),
+  };
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: current }));
+  await page.goto("/#connections");
+  await expect(page.getByText("API connected", { exact: true })).toBeVisible();
+  const connections = page.getByTestId("connection-plot").locator(":scope > svg > circle");
+  const transferRates = page.getByTestId("transfer-rates").locator(".metric-value");
+  const searchRates = page.getByTestId("search-rates").locator(".metric-value");
+  const refresh = page.getByRole("button", { name: "Refresh now", exact: true });
+  const poll = async (age = 0) => {
+    current.server.uptime_seconds += 5;
+    current.observation.uptime_ms += 5_000;
+    current.observation.source_age_ms = age;
+    current.search.statistics.queries_received += 10;
+    current.transfers.statistics.ctm_received += 15;
+    const response = page.waitForResponse("**/admin-api/v1/status");
+    await page.clock.runFor(5_000);
+    await (await response).finished();
+    await expect(refresh).toBeEnabled();
+  };
+  const emptyRates = ["—", "—", "—", "—"];
+  await expect(connections).toHaveCount(1);
+  await poll();
+  await expect(connections).toHaveCount(2);
+  await expect(transferRates).toHaveText(["3", "0", "0", "0"]);
+  const nav = page.getByRole("navigation", { name: "WebAdmin navigation" });
+  await nav.getByRole("link", { name: "Search", exact: true }).click();
+  await expect(searchRates).toHaveText(["2", "0", "0", "0"]);
+
+  current.server.instance_id = "b".repeat(32);
+  await poll(15_000);
+  await expect(searchRates).toHaveText(emptyRates);
+  await nav.getByRole("link", { name: "Connections", exact: true }).click();
+  await expect(connections).toHaveCount(0);
+  await expect(transferRates).toHaveText(emptyRates);
+  await poll();
+  await expect(connections).toHaveCount(1);
+  await expect(transferRates).toHaveText(emptyRates);
+  await poll();
+  await expect(connections).toHaveCount(2);
+  await expect(transferRates).toHaveText(["3", "0", "0", "0"]);
+  await nav.getByRole("link", { name: "Search", exact: true }).click();
+  await expect(searchRates).toHaveText(["2", "0", "0", "0"]);
+
+  current.server.instance_id = "c".repeat(32);
+  await poll();
+  await expect(searchRates).toHaveText(emptyRates);
+  await nav.getByRole("link", { name: "Connections", exact: true }).click();
+  await expect(connections).toHaveCount(1);
+  await expect(transferRates).toHaveText(emptyRates);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export snapshot", exact: true }).click();
+  const exported = JSON.parse(await readFile((await (await download).path())!, "utf8"));
+  expect(exported.server).not.toHaveProperty("instance_id");
+});
+
 test("connection page shows transfer counters, safe export and Polish mobile fallback", async ({ page }) => {
   const statistics = Object.fromEntries(TRANSFER_COUNTERS.map((key, i) => [key, i + 1]));
   let payload: unknown = { ...data, transfers: { statistics: { ...statistics, token: "TransferPrivate" } } };

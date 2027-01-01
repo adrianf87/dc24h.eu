@@ -582,12 +582,14 @@ token_file = stage4.token
     $adcFixture = (Resolve-Path -LiteralPath 'build-win/adc_authentication_tests.exe').Path
     $previousPath = $env:PATH
     $priorDisposable = $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE
+    $priorTestOpenSsl = $env:DC24H_TEST_OPENSSL
     $env:PATH = "$runtime;$env:PATH"
     Push-Location webadmin
     try {
         if ($StagedPackages) { $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE = '1' }
         if ($QualifyRemoteWebAdmin) {
-            & "$runtime/openssl.exe" version
+            $env:DC24H_TEST_OPENSSL = Join-Path $runtime 'openssl.exe'
+            & $env:DC24H_TEST_OPENSSL version
             if ($LASTEXITCODE) { throw 'Windows Remote WebAdmin TLS fixture requires UCRT64 OpenSSL' }
             node --import tsx --test tests/remote-windows-http.test.ts
             if ($LASTEXITCODE) { throw 'Windows Remote WebAdmin HTTPS contract failed' }
@@ -597,6 +599,7 @@ token_file = stage4.token
         Pop-Location
         $env:PATH = $previousPath
         $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE = $priorDisposable
+        $env:DC24H_TEST_OPENSSL = $priorTestOpenSsl
     }
     if ($LASTEXITCODE) { throw 'Windows Stage IV account integration failed' }
     if ($QualifyLocalWebAdmin -or $QualifyRemoteWebAdmin) {

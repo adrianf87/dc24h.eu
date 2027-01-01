@@ -187,6 +187,7 @@ void log_adc_input(logging::Logger& logger, std::string_view event, std::uint64_
 namespace dc24h::network {
 struct TcpServer::ModerationJob {
     std::function<void(adc::LoginHub&)> action;
+    const tcp_detail::Clock::time_point deadline{tcp_detail::Clock::now() + std::chrono::milliseconds(1500)};
     std::mutex mutex;
     std::condition_variable done;
     bool completed{false};

@@ -72,9 +72,9 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
   const [transferSamples, setTransferSamples] = useState<TransferObservation[]>([]);
   const active = useRef<AbortController | null>(null);
   const lastObservation = useRef<{
-    time: number; ageClockStart: number; sourceAge: number; sourceTime?: number; sourceUptimeMs?: number;
+    time: number; ageClockStart: number; sourceAge: number; uptime: bigint;
+    sourceTime?: number; sourceUptimeMs?: number; instanceId?: string;
   } | null>(null);
-  const previousUptime = useRef(0n);
 
   const snapshotAge = useCallback((time = Date.now(), monotonic = performance.now()) => {
     const previous = lastObservation.current;
@@ -117,21 +117,22 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
       const clockReversed = time < (previous?.time ?? time);
       const sourceTime = value.observation?.observed_unix_ms;
       const sourceUptimeMs = value.observation?.uptime_ms;
-      const restarted = uptime < previousUptime.current || (sourceUptimeMs !== undefined &&
-        previous?.sourceUptimeMs !== undefined && sourceUptimeMs < previous.sourceUptimeMs);
+      const instanceId = value.server.instance_id;
+      const restarted = previous !== null && (instanceId !== previous.instanceId || uptime < previous.uptime ||
+        (sourceUptimeMs !== undefined && previous.sourceUptimeMs !== undefined && sourceUptimeMs < previous.sourceUptimeMs));
       const repeated = previous && !restarted && (sourceUptimeMs === undefined
         ? sourceTime !== undefined && sourceTime === previous.sourceTime && previous.sourceUptimeMs === undefined
         : sourceUptimeMs === previous.sourceUptimeMs);
       const sourceAge = Math.max(value.observation?.source_age_ms ?? 0,
         repeated ? snapshotAge(time, monotonic) : 0);
-      previousUptime.current = uptime;
-      lastObservation.current = { time, ageClockStart: monotonic, sourceAge, sourceTime, sourceUptimeMs };
+      lastObservation.current = { time, ageClockStart: monotonic, sourceAge, uptime, sourceTime, sourceUptimeMs, instanceId };
       setSnapshot(value);
       setLastRead("live");
       setChecked(time);
       setStale(sourceAge >= MAX_SAMPLE_AGE);
       const hasCounters = sourceTime !== undefined || value.server.core_running;
       if (!hasCounters || repeated || sourceAge >= MAX_SAMPLE_AGE) {
+        if (restarted) setSamples([]);
         if (!hasCounters || !value.search || restarted) setSearchSamples([]);
         if (!hasCounters || !value.transfers || restarted) setTransferSamples([]);
         return;
@@ -158,7 +159,6 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
     const previous = active.current;
     active.current = null;
     previous?.abort();
-    previousUptime.current = 0n;
     lastObservation.current = null;
     setSnapshot(null);
     setChecked(null);

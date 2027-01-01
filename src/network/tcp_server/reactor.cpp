@@ -30,13 +30,14 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     Connections connections;
     // On failure close admission before RAII releases any listener or client.
     struct ReactorExit {
-        std::atomic<ListenerState>& listeners;
+        TcpServer& server;
         const std::function<void()>& draining;
         int exceptions{std::uncaught_exceptions()};
         bool begun{};
         void begin() {
             begun = true;
-            listeners.store(ListenerState::inactive);
+            server.listener_state_.store(ListenerState::inactive);
+            server.cancel_moderation();
             if (draining) { draining(); }
         }
         void on_failure() noexcept {
@@ -46,9 +47,9 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         }
         ~ReactorExit() {
             if (std::uncaught_exceptions() > exceptions) { on_failure(); }
-            listeners.store(ListenerState::inactive);
+            server.listener_state_.store(ListenerState::inactive);
         }
-    } reactor_exit{listener_state_, draining_callback};
+    } reactor_exit{*this, draining_callback};
     epoll = Fd(::epoll_create1(EPOLL_CLOEXEC));
     if (epoll.get() == -1) { system_failure("epoll_create1"); }
     watch(epoll.get(), wake_fd_, 0, EPOLLIN);
@@ -153,6 +154,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             }
         }
         reactor.update_access_policy();
+        reactor.update_live_settings();
     };
 
     const auto abort_reactor = [&]() noexcept {
@@ -201,16 +203,6 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                 reactor_exit.begin();
                 listeners.clear();
                 admission_capacity.paused.reset();
-                std::shared_ptr<ModerationJob> moderation;
-                {
-                    const std::lock_guard lock(moderation_mu_);
-                    moderation = std::move(moderation_job_);
-                }
-                if (moderation) {
-                    const std::lock_guard lock(moderation->mutex);
-                    moderation->cancelled = true;
-                    moderation->done.notify_one();
-                }
                 const auto now = Clock::now();
                 drain_deadline = now + drain_budget;
                 for (auto it = connections.begin(); it != connections.end(); ++it) {
@@ -261,7 +253,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             system_failure("epoll_wait");
         }
         busy_from = Clock::now();
-        // An API write can complete while epoll waits. Read the current profile
+        // A live edit can complete while epoll waits. Read the current settings
         // before handling the next client command or connection.
         if (!drain_deadline && !reactor.processing()) { continue; }
         if (!drain_deadline) { apply_live_policies(); }

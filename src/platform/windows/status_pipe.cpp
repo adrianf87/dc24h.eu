@@ -87,6 +87,7 @@ std::string payload(Status& status, ApiOperation route) {
         }
         if (!sampled) { fail(); }
         auto view = *sampled;
+        view.instance_id = status.instance_id;
         if (status.profile) {
             const auto saved = status.profile->get();
             view.user_capacity = saved->user_capacity;

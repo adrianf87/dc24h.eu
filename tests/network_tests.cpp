@@ -19,8 +19,11 @@
 #include <chrono>
 #include <exception>
 #include <filesystem>
+#include <functional>
+#include <future>
 #include <iostream>
 #include <new>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -29,7 +32,8 @@
 namespace {
 using namespace std::chrono_literals;
 
-enum class Fault { none, watch, fatal_watch, transport, session, protocol, parser, frame_quota, parser_work, byte_rate, decode_deadline, hangup };
+enum class Fault { none, watch, fatal_watch, transport, session, protocol, parser, frame_quota, parser_work,
+                   byte_rate, decode_deadline, hangup, moderation };
 
 struct FaultFixture {
     std::array<sockaddr_storage, 2> addresses{};
@@ -38,6 +42,7 @@ struct FaultFixture {
     std::atomic<unsigned> allocation_errors{};
     std::atomic<unsigned> decode_pauses{};
     std::atomic<bool> armed{};
+    std::atomic<bool> waiting_for_moderation{};
     int ipv6_only{-1};
     Fault fault;
     int fault_fd{-1};
@@ -45,6 +50,7 @@ struct FaultFixture {
     std::size_t parser_allocation_size{};
     bool fail_allocation{}, saw_session{};
     unsigned allocations_after_session{};
+    std::function<void(std::span<const epoll_event>)> after_wait{};
 };
 
 // Set only on the reactor thread for this executable's loopback fixtures.
@@ -108,6 +114,11 @@ extern "C" int __wrap_epoll_ctl(int epoll, int operation, int fd, epoll_event* e
 
 extern "C" int __real_epoll_wait(int, epoll_event*, int, int);
 extern "C" int __wrap_epoll_wait(int epoll, epoll_event* events, int maximum, int timeout) {
+    if (faults && faults->fault == Fault::moderation) {
+        // Keep the owner in epoll until the request reaches its slot.
+        faults->waiting_for_moderation = true;
+        timeout = -1;
+    }
     const auto count = __real_epoll_wait(epoll, events, maximum, timeout);
     if (faults && faults->fault == Fault::hangup && faults->fault_token != 0) {
         for (int i = 0; i < count; ++i) {
@@ -115,6 +126,9 @@ extern "C" int __wrap_epoll_wait(int epoll, epoll_event* events, int maximum, in
                 events[i].events = EPOLLHUP;
             }
         }
+    }
+    if (count > 0 && faults && faults->after_wait) {
+        faults->after_wait({events, static_cast<std::size_t>(count)});
     }
     return count;
 }
@@ -227,11 +241,12 @@ template<class Condition> void wait_for(Condition condition, const char* message
     }
 }
 
-std::jthread run_with_faults(dc24h::network::TcpServer& server, FaultFixture& fixture, std::exception_ptr& error) {
-    return std::jthread([&](std::stop_token token) {
+std::jthread run_with_faults(dc24h::network::TcpServer& server, FaultFixture& fixture, std::exception_ptr& error,
+                            std::function<void()> draining = {}) {
+    return std::jthread([&, draining = std::move(draining)](std::stop_token token) {
         const std::stop_callback stop(token, [&] { server.request_stop(); });
         faults = &fixture;
-        try { server.run(); }
+        try { server.run({}, draining); }
         catch (...) { error = std::current_exception(); }
         faults = nullptr;
     });
@@ -256,6 +271,9 @@ public:
 
     void write(std::string_view bytes) const {
         require(::send(fd_, bytes.data(), bytes.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(bytes.size()), "Cannot send fixture input");
+    }
+    void finish_writing() const {
+        require(::shutdown(fd_, SHUT_WR) == 0, "Cannot half-close fixture input");
     }
     std::string negotiate() const {
         constexpr std::string_view prefix = "ISUP ADBASE ADTIGR\nISID ";
@@ -554,6 +572,88 @@ void exceptional_session_cleanup(dc24h::logging::Logger& logger) {
     (void)ready.drain();
 }
 
+void apply_live_preferences_before_input(dc24h::logging::Logger& logger) {
+    using dc24h::network::LiveSettings;
+    using dc24h::network::TcpServer;
+    FaultFixture fixture{.fault = Fault::none};
+    dc24h::network::Options options;
+    options.listeners = {{"127.0.0.1", 0}};
+    options.chat.welcome_enabled = true;
+    options.chat.welcome_message = "previous-welcome";
+    auto active = std::make_shared<const LiveSettings>(options.idle_timeout, options.chat);
+    auto updated_chat = options.chat;
+    updated_chat.welcome_message = "updated-welcome";
+    const auto updated = std::make_shared<const LiveSettings>(options.idle_timeout, updated_chat);
+    std::atomic<bool> publish_on_read{};
+    options.current_live_settings = [&] { return active; };
+    fixture.after_wait = [&](std::span<const epoll_event> events) {
+        // Simulate the worker publishing preferences while epoll is waking
+        // for the next client input. Tokens 0 and 1 belong to the wakeup and listener.
+        if (std::ranges::any_of(events, [](const epoll_event& event) {
+                return event.data.u64 > 1 && (event.events & EPOLLIN) != 0;
+            }) && publish_on_read.exchange(false)) {
+            active = updated;
+        }
+    };
+    TcpServer server(logger, options);
+    std::exception_ptr error;
+    auto worker = run_with_faults(server, fixture, error);
+    wait_for([&] { return server.listeners_ready(); }, "Live preferences fixture never became ready");
+    const LoopbackClient client(fixture.addresses[0]);
+    const auto sid = client.negotiate();
+    const dc24h::adc::TigerDigest pid{};
+    const auto digest = dc24h::adc::tiger192(pid);
+    require(digest.has_value(), "Cannot prepare live preferences fixture identity");
+    publish_on_read = true;
+    client.write("BINF " + sid + " NIPreferences ID" + dc24h::adc::tiger_base32(*digest) +
+                 " PD" + dc24h::adc::tiger_base32(pid) + "\n");
+    client.finish_writing();
+    const auto welcome = client.drain();
+    server.request_stop();
+    worker.join();
+    if (error) { std::rethrow_exception(error); }
+    require(!publish_on_read && welcome.find("IMSG updated-welcome\n") != welcome.npos &&
+            welcome.find("previous-welcome") == welcome.npos,
+            "Login greeting used preferences older than the first input");
+}
+
+void cancel_moderation_before_draining(dc24h::logging::Logger& logger, bool reactor_failure) {
+    FaultFixture fixture{.fault = Fault::moderation};
+    dc24h::network::Options options;
+    options.listeners = {{"127.0.0.1", 0}};
+    dc24h::network::TcpServer server(logger, options);
+    fixture.after_wait = [&](std::span<const epoll_event> events) {
+        if (std::ranges::none_of(events, [](const epoll_event& event) { return event.data.u64 == 0; })) { return; }
+        if (reactor_failure) { throw std::runtime_error("Moderation fixture reactor failure"); }
+        server.request_stop();
+    };
+
+    std::promise<bool> completion;
+    auto result = completion.get_future();
+    bool cancelled_before_drain = false;
+    bool action_run = false;
+    std::exception_ptr error;
+    auto worker = run_with_faults(server, fixture, error, [&] {
+        // Real draining callbacks may wait for a worker's pending live request.
+        cancelled_before_drain = result.wait_for(1s) == std::future_status::ready;
+    });
+    wait_for([&] { return fixture.waiting_for_moderation.load(); }, "Moderation fixture never entered epoll");
+    std::jthread request([&] {
+        completion.set_value(server.run_moderation([&](dc24h::adc::LoginHub&) { action_run = true; }));
+    });
+    request.join();
+    server.request_stop();
+    worker.join();
+    bool expected_error = false;
+    try { if (error) { std::rethrow_exception(error); } }
+    catch (const std::runtime_error& failure) {
+        expected_error = std::string_view(failure.what()) == "Moderation fixture reactor failure";
+    }
+    require(reactor_failure ? expected_error : !error, "Unexpected moderation fixture shutdown result");
+    require(cancelled_before_drain && !result.get() && !action_run,
+            "Shutdown entered the draining callback with a pending moderation request");
+}
+
 void fatal_admission_accounting(dc24h::logging::Logger& logger) {
     FaultFixture fixture{.fault = Fault::fatal_watch};
     dc24h::network::Options options;
@@ -770,6 +870,9 @@ int main() {
         lifecycle_and_rollback(logger);
         consistent_statistics_during_admission(logger);
         exceptional_session_cleanup(logger);
+        apply_live_preferences_before_input(logger);
+        cancel_moderation_before_draining(logger, false);
+        cancel_moderation_before_draining(logger, true);
         fatal_admission_accounting(logger);
         for (const auto fault : {Fault::watch, Fault::transport, Fault::session, Fault::protocol}) {
             admission_recovery(logger, fault);

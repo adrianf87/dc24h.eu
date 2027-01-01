@@ -24,12 +24,13 @@ void LoginHub::poll_command_bot() {
     Message update{MessageType::broadcast, "INF", Command::inf, bot_->sid.str(), {}, {}, {}, 0};
     if (rename) { update.parameters.emplace_back("NI").append(nickname); }
     if (describe) { update.parameters.emplace_back("DE").append(description); }
+    const auto frame = peers_.size() > 1 ? prepare_presence_frame(update) : nullptr;
     bot_->nickname = std::move(nickname);
     bot_->description = std::move(description);
     for (const auto& [id, peer] : peers_) {
         (void)id;
         if (!public_member(peer->lifecycle)) { continue; }
-        try { (void)enqueue(*peer, update, Completion::observe, OutputPolicy::presence); }
+        try { (void)enqueue_presence(*peer, update, frame); }
         catch (const std::bad_alloc&) {
             check_model(sessions_.force_close(peer->lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
         }

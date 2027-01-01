@@ -483,6 +483,7 @@ void nickname_reuse_during_welcome() {
 void late_nickname_reuse_during_welcome() {
     LoginLimits limits;
     limits.welcome_text.reset();
+    limits.hub_profile.topic = "Old topic";
     LoginHub hub(limits);
     const auto first = handshake(hub, 1);
     hub.receive(1, identity(first, 1, "First"));
@@ -499,18 +500,51 @@ void late_nickname_reuse_during_welcome() {
     hub.receive(4, identity(late, 4, "Original"));
     drain(hub, 4);
     auto profile = limits.hub_profile;
+    profile.name = "Renamed";
     profile.topic = "New topic";
     hub.update_hub_profile(profile);
     hub.receive(4, parse("BINF " + late + " NIRenamed"));
     hub.receive(2, parse("BINF " + second + " NIOriginal"));
 
     const auto frames = drain(hub, 3);
-    require(hub.ready(3) && frames.size() == 7 && frames[0].starts_with("BINF " + first + " ") &&
+    require(hub.ready(3) && frames.size() == 8 && frames[0].starts_with("BINF " + first + " ") &&
             frames[1].starts_with("BINF " + second + " ") && frames[1].find(" NISecond") != frames[1].npos &&
             frames[2].starts_with("BINF " + joining + " ") &&
             frames[3].starts_with("BINF " + late + " ") && frames[3].find(" NIOriginal") != frames[3].npos &&
-            frames[4].starts_with("IMSG ") && frames[5] == "BINF " + late + " NIRenamed\n" &&
-            frames[6] == "BINF " + second + " NIOriginal\n", "Welcome reordered a late join, rename, or topic announcement");
+            frames[4].starts_with("IINF CT32 NIRenamed ") && frames[5] == "IMSG Topic:\\sNew\\stopic\n" &&
+            frames[6] == "BINF " + late + " NIRenamed\n" && frames[7] == "BINF " + second + " NIOriginal\n",
+            "Welcome reordered a live profile update or sent the previous topic");
+}
+
+void welcome_topic_under_queue_pressure() {
+    LoginLimits limits;
+    limits.welcome_text.reset();
+    limits.hub_profile.topic = "Old topic";
+    limits.output_per_client = limits.output_total = 512;
+    LoginHub hub(limits);
+    const auto observer = handshake(hub, 1);
+    hub.receive(1, identity(observer, 1, "Observer"));
+    drain(hub, 1);
+    const auto joining = handshake(hub, 2);
+    hub.receive(2, identity(joining, 2, "Joining"));
+    drain(hub, 1);
+    auto profile = limits.hub_profile;
+    profile.topic = "Intermediate topic";
+    hub.update_hub_profile(profile);
+    require(drain(hub, 1) == std::vector<std::string>{"IMSG Topic:\\sIntermediate\\stopic\n"},
+            "The intermediate topic did not enter the live queue");
+    require(hub.queued_bytes() + 6 < limits.output_total, "Welcome already filled the hub queue");
+    const auto backlog = hub.send_hub_message(std::string(limits.output_total - hub.queued_bytes() - 6, 'x'),
+        dc24h::users::SessionId::from_value(1));
+    require(std::get<dc24h::chat::DispatchReport>(backlog).queued == 1 && hub.queued_bytes() == limits.output_total,
+            "Topic pressure fixture failed");
+
+    profile.topic = "New topic";
+    hub.update_hub_profile(profile);
+    require(drain(hub, 1).size() == 1, "Topic unexpectedly fit in a full queue");
+    const auto welcome = drain(hub, 2);
+    require(hub.ready(2) && welcome.size() == 5 && welcome[3] == "IMSG Topic:\\sIntermediate\\stopic\n" &&
+            welcome[4] == "IMSG Topic:\\sNew\\stopic\n", "Welcome reordered two live topic changes under queue pressure");
 }
 
 void closing_member() {
@@ -645,6 +679,24 @@ void command_bot_roster() {
             roster[3] == "BINF 7777 NIStagedBot\n",
             "Bot renames duplicated the roster or crossed the own-INF boundary");
 
+    profile.name = "SharedHub";
+    profile.bot_description = "Shared description";
+    hub.update_hub_profile(profile);
+    hub.poll_command_bot();
+    const auto check_shared = [&](std::string_view expected) {
+        const auto first_frame = hub.output_for_write(1);
+        const auto second_frame = hub.output_for_write(2);
+        require(first_frame.starts_with(expected) && first_frame == second_frame &&
+                first_frame.data() == second_frame.data(), "Live profile update encoded the same frame per recipient");
+        const auto queued = hub.queued_bytes();
+        hub.consume(1, first_frame.size());
+        hub.consume(2, second_frame.size());
+        require(hub.queued_bytes() == queued - first_frame.size() - second_frame.size(),
+                "Live profile update was not charged per recipient");
+    };
+    check_shared("IINF CT32 NISharedHub ");
+    check_shared("BINF 7777 DEShared\\sdescription\n");
+
     const auto congested = dc24h::users::SessionId::from_value(2);
     const auto backlog = hub.send_hub_message(std::string(500, 'x'), congested);
     require(std::get<dc24h::chat::DispatchReport>(backlog).queued == 1, "Bot pressure fixture failed");
@@ -742,7 +794,7 @@ int main() {
         updated_roster_limits(); nickname_update_policy();
         snapshot_roster(); nickname_reuse_during_welcome(); late_nickname_reuse_during_welcome(); closing_member(); global_output_pressure();
         presence_reclaims_multiple_backlogs(); localized_greeting_boundary(); command_bot_roster(); inf_diagnostics();
-        pending_login_uses_current_hub_profile();
+        pending_login_uses_current_hub_profile(); welcome_topic_under_queue_pressure();
         std::cout << "PASS: streamed guest login, queue bounds, registry and INF diagnostics\n";
     }
     catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }

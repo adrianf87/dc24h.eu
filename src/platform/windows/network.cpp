@@ -314,6 +314,7 @@ public:
 #endif
         stage4::maxmind::Databases geoip(settings.maxmind_directory);
         Status status;
+        status.instance_id = api::make_status_instance_id();
         status.profile = settings.editable_profile;
         if (!settings.gateway_token.empty()) {
             status.maxmind_status = [&] { return geoip.metadata_status().dump(); };
@@ -349,6 +350,12 @@ public:
 #ifdef DC24H_WINDOWS_DATABASE
         LiveModerationCall live_kick;
         std::jthread live_api;
+        // On reactor failure, wake an outstanding moderation handoff before
+        // joining its pipe worker, which is waiting on the hub lifecycle.
+        struct StopLiveRequests {
+            std::stop_source& lifecycle;
+            ~StopLiveRequests() { lifecycle.request_stop(); }
+        } stop_live_requests{lifecycle};
         if (!settings.live_token.empty()) {
             status.moderation_instance = settings.login.moderation
                 ? settings.login.moderation->instance() : admin::make_moderation_instance();

@@ -13,10 +13,23 @@ bool TcpServer::run_moderation(std::function<void(adc::LoginHub&)> action) {
     }
     wake_reactor();
     std::unique_lock lock(job->mutex);
-    if (!job->done.wait_for(lock, std::chrono::milliseconds(1500), [&]{ return job->completed || job->cancelled; })) {
+    if (!job->done.wait_until(lock, job->deadline, [&] { return job->completed || job->cancelled; })) {
         job->cancelled = true;
     }
     return job->completed;
+}
+
+void TcpServer::cancel_moderation() noexcept {
+    std::shared_ptr<ModerationJob> job;
+    {
+        const std::lock_guard lock(moderation_mu_);
+        job = std::move(moderation_job_);
+    }
+    if (job) {
+        const std::lock_guard lock(job->mutex);
+        job->cancelled = true;
+        job->done.notify_one();
+    }
 }
 
 void TcpServer::publish_bans(std::shared_ptr<const bans::Directory> policy) noexcept {

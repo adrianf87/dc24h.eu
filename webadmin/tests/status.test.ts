@@ -99,6 +99,21 @@ test("the local adapter carries the reactor's elapsed time across normalization"
       observation: { ...observation, uptime_ms: invalid } }));
   }
 });
+test("the hub instance ID survives local normalization and stays out of the remote projection", () => {
+  const instance_id = "0123456789abcdef0123456789abcdef";
+  const raw = { ...snapshot, server: { ...snapshot.server, instance_id } };
+  const local = parseSnapshot(raw, 30_000);
+  assert.equal(local.server.instance_id, instance_id);
+  assert.deepEqual(parseSnapshot(JSON.parse(JSON.stringify(local))), local);
+  assert.equal(parseSnapshot(snapshot).server.instance_id, undefined);
+  assert.deepEqual(parseRemoteSummary(raw), parseRemoteSummary(snapshot));
+
+  for (const invalid of [null, 1, "", instance_id.slice(1), instance_id.toUpperCase(), `${instance_id}\n`]) {
+    const malformed = { ...snapshot, server: { ...snapshot.server, instance_id: invalid } };
+    assert.throws(() => parseSnapshot(malformed));
+    assert.deepEqual(parseRemoteSummary(malformed), parseRemoteSummary(snapshot));
+  }
+});
 test("status requires the dc24h product ID, brand and API version on both paths", () => {
   assert.throws(() => parseSnapshot({ ...snapshot, api_version: "v2" }), UnsupportedStatusContract);
   assert.equal(parseSnapshot(snapshot).server.name, "dc24h.eu");

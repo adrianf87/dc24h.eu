@@ -1555,7 +1555,8 @@ void owner_reload(const Suite& suite) {
     includes(host, R"(System:\sLinux)");
     includes(host, R"(Architecture:\s)");
 
-    const auto original_chat = config.api().at("chat_configuration");
+    const auto original_status = config.api();
+    const auto& original_chat = original_status.at("chat_configuration");
     expect_equal(original_chat.at("public_enabled"), true);
     expect_equal(original_chat.at("motd_enabled"), false);
     write_private_file(profile, "name=Reloaded\ndescription=Direct Connect\ntopic=\n");
@@ -1581,6 +1582,7 @@ void owner_reload(const Suite& suite) {
     active_chat["public_enabled"] = false;
     active_chat["motd_enabled"] = true;
     hub.wait_for([&] { return config.api().at("chat_configuration") == active_chat; });
+    expect_equal(config.api().at("server").at("instance_id"), original_status.at("server").at("instance_id"));
     excludes(config.api().dump(), {"New welcome.", "Reloaded MOTD"});
     includes(guest.command("!hubinfo"), R"(Hub:\sReloaded)");
     Peer newcomer(hub, config);
@@ -1592,16 +1594,21 @@ void owner_reload(const Suite& suite) {
 constexpr auto restarting = R"(Hub\srestarting.\sReconnect\sin\sa\smoment.)";
 
 void owner_restart(const Suite& suite) {
-    const Config config(suite.options, suite.database.config(), suite.key);
+    Config config(suite.options, suite.database.config(), suite.key);
+    config.enable_api();
     const auto original = read_file(config.ini);
     Hub hub(suite.options, config);
     const auto pid = hub.pid();
     const auto restart = [&](Peer& owner) {
+        const auto instance_id = config.api().at("server").at("instance_id");
         hub.next_generation();
         expect_equal(owner.command("!restart"), restarting);
         owner.terminal();
-        hub.wait_for([&] { return hub.log().find("ADCS listening on ") != std::string::npos; });
+        hub.wait_for([&] { return hub.log().find("ADCS listening on ") != std::string::npos &&
+                                  fs::is_socket(config.api_socket); });
         expect_equal(hub.pid(), pid);
+        require(config.api().at("server").at("instance_id") != instance_id,
+                "Hub reused the instance ID after an in-process restart");
     };
 
     {

@@ -12,6 +12,7 @@ void LoginHub::update_hub_profile(const hub::Profile& profile) {
     const bool changed_info = profile.name != previous.name || profile.description != previous.description;
     const bool changed_topic = profile.topic != previous.topic;
     const auto info = changed_info ? std::optional(hub_information(profile)) : std::nullopt;
+    const auto frame = info && peers_.size() > 1 ? prepare_presence_frame(*info) : nullptr;
     auto next_topic = changed_topic || profile.message("Topic") != previous.message("Topic") ? topic_packet(profile) : topic_message_;
     const auto announcement = changed_topic && !next_topic ? welcome_packet(std::string(profile.message("Topic cleared."))) : next_topic;
     auto updated = profile;
@@ -29,8 +30,15 @@ void LoginHub::update_hub_profile(const hub::Profile& profile) {
             continue;
         }
         try {
-            if (info && !enqueue(*peer, *info, Completion::observe, OutputPolicy::presence)) { continue; }
-            if (changed_topic) { (void)enqueue_shared(*peer, announcement); }
+            if (info && !enqueue_presence(*peer, *info, frame)) { continue; }
+            if (changed_topic) {
+                const bool announced = enqueue_shared(*peer, announcement);
+                if (auto& welcome = peer->welcome_notices;
+                    welcome && welcome->next_notice <= Peer::WelcomeNotices::topic_index) {
+                    welcome->notices[Peer::WelcomeNotices::topic_index] = announced ? nullptr : announcement;
+                    welcome->defer_topic = !announced;
+                }
+            }
         }
         catch (const std::bad_alloc&) {
             check_model(sessions_.force_close(peer->lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));

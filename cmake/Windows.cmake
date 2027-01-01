@@ -10,7 +10,7 @@ set_target_properties(MaxMindDB::MaxMindDB PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${MAXMINDDB_INCLUDE_DIR}")
 if(BUILD_TESTING)
     dc24h_portable_tests()
-    foreach(suite identity authentication)
+    foreach(suite identity authentication login)
         add_executable(adc_${suite}_tests tests/adc_${suite}_tests.cpp)
         target_link_libraries(adc_${suite}_tests PRIVATE dc24h_adc Gcrypt::Gcrypt OpenSSL::Crypto)
         add_test(NAME adc.${suite} COMMAND adc_${suite}_tests)

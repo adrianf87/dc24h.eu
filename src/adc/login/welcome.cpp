@@ -171,7 +171,7 @@ void LoginHub::complete_login(Peer& peer) {
             .summary = include_summary,
         };
         notices.notices[4] = motd_message_;
-        notices.notices[5] = topic_message_;
+        notices.notices[Peer::WelcomeNotices::topic_index] = topic_message_;
         auto frames = std::move(plan).release();
         published = std::move(frames.back());
         frames.pop_back();
@@ -223,10 +223,13 @@ void LoginHub::queue_welcome_notice(Peer& peer) {
             welcome.summary = false;
         }
         while (welcome.next_notice < welcome.notices.size()) {
-            auto notice = std::move(welcome.notices[welcome.next_notice++]);
+            const auto index = welcome.next_notice++;
+            auto notice = std::move(welcome.notices[index]);
             if (notice && notice->wire().size() <= limits_.output_per_client - peer.queued &&
                           notice->wire().size() <= limits_.output_total - queued_) {
-                (void)enqueue_frame(peer, {std::move(notice), Completion::welcome_notice}, OutputPolicy::ordinary, true);
+                // A deferred live topic follows any previously queued edits.
+                const bool front = index != Peer::WelcomeNotices::topic_index || !welcome.defer_topic;
+                (void)enqueue_frame(peer, {std::move(notice), Completion::welcome_notice}, OutputPolicy::ordinary, front);
                 return;
             }
         }

@@ -26,6 +26,18 @@ std::string_view status_description(std::string_view code) noexcept {
 }
 } // namespace
 
+std::shared_ptr<const PreparedFrame> login_detail::prepare_presence_frame(const Message& message) {
+    try {
+        auto encoded = serialize(message);
+        auto* wire = std::get_if<std::string>(&encoded);
+        if (!wire) { throw std::logic_error("Invalid locally generated ADC presence"); }
+        return std::make_shared<const PreparedFrame>(PreparedFrame{message, std::move(*wire)});
+    } catch (const std::bad_alloc&) {
+        // Keep the original message available to each recipient's queue.
+        return {};
+    }
+}
+
 void LoginHub::discard_output(Peer& peer, bool keep_front) noexcept {
     peer.welcome_notices.reset();
     std::size_t remaining = 0;
@@ -119,6 +131,11 @@ bool LoginHub::enqueue(Peer& peer, Message message, Completion completion, Outpu
     auto* wire = std::get_if<std::string>(&encoded);
     if (!wire) { throw std::logic_error("Invalid locally generated ADC output"); }
     return enqueue_prepared(peer, std::move(message), std::move(*wire), completion, policy);
+}
+
+bool LoginHub::enqueue_presence(Peer& peer, const Message& message, const std::shared_ptr<const PreparedFrame>& frame) {
+    return frame ? enqueue_shared(peer, frame, OutputPolicy::presence)
+                 : enqueue(peer, message, Completion::observe, OutputPolicy::presence);
 }
 
 Message LoginHub::localized_status(StatusCode code, std::string_view text, std::optional<std::string_view> command) const {

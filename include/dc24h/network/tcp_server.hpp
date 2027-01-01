@@ -187,6 +187,7 @@ private:
     struct ModerationJob;
     struct Reactor;
     void wake_reactor() noexcept;
+    void cancel_moderation() noexcept;
     std::mutex moderation_mu_;
     std::shared_ptr<ModerationJob> moderation_job_;
     logging::Logger& logger_;

@@ -29,6 +29,7 @@ export interface HubSnapshot {
     product_id: typeof PRODUCT_ID;
     name: typeof PRODUCT_NAME;
     version: string;
+    instance_id?: string;
     hub_name?: string;
     hub_name_editable?: boolean;
     hub_description?: string;
@@ -251,6 +252,7 @@ function parseMonitoring(value: unknown): MonitoringSample {
 export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapshot {
   const root = record(value);
   const server = record(root.server);
+  const instanceId = server.instance_id;
   if (hasProductIdentity(server) &&
       typeof root.api_version === "string" && root.api_version !== STATUS_API_VERSION) {
     throw new UnsupportedStatusContract("Unsupported status API version");
@@ -262,6 +264,8 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
   if (
     !hasStatusIdentity(root, server) ||
     !validProductVersion(server.version) ||
+    (instanceId !== undefined &&
+      (typeof instanceId !== "string" || instanceId.length !== 32 || !/^[0-9a-f]{32}$/.test(instanceId))) ||
     typeof server.core_running !== "boolean" ||
     (server.hub_name !== undefined && !isHubName(server.hub_name)) ||
     (server.hub_name_editable !== undefined &&
@@ -359,6 +363,7 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
       product_id: PRODUCT_ID,
       name: PRODUCT_NAME,
       version: server.version,
+      ...(instanceId === undefined ? {} : { instance_id: instanceId }),
       ...(server.hub_name === undefined ? {} : { hub_name: server.hub_name }),
       ...(server.hub_name_editable === undefined ? {} : { hub_name_editable: server.hub_name_editable }),
       ...(server.hub_description === undefined ? {} : { hub_description: server.hub_description }),

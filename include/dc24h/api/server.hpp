@@ -92,7 +92,10 @@ struct Snapshot {
     std::optional<std::chrono::steady_clock::time_point> observed_at{};
     std::optional<chat::EffectiveSettings> chat_settings{};
     std::optional<std::uint64_t> observed_uptime_ms{};
+    std::string instance_id{};
 };
+// An opaque observation identifier allocated once per hub run.
+[[nodiscard]] std::string make_status_instance_id();
 // Fixed read-only summary of counters already stored on Snapshot. Decimal
 // strings keep the full uint64 range. No SQL, secrets, names or derived rates.
 [[nodiscard]] std::string dashboard_json(const Snapshot& value);

@@ -2,8 +2,29 @@
 #include "json.hpp"
 #include "dc24h/version.hpp"
 
+#include <openssl/rand.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
+
+namespace dc24h::api {
+
+std::string make_status_instance_id() {
+    std::array<unsigned char, 16> random{};
+    if (RAND_bytes(random.data(), static_cast<int>(random.size())) != 1) {
+        return {};
+    }
+    constexpr char hex[] = "0123456789abcdef";
+    std::string id;
+    id.reserve(2 * random.size());
+    for (const auto byte : random) {
+        id += hex[byte >> 4];
+        id += hex[byte & 15];
+    }
+    return id;
+}
+
+} // namespace dc24h::api
 
 namespace dc24h::api::server_detail {
 
@@ -205,6 +226,7 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
         "\",\"sessions_closed\":\""+std::to_string(ban.sessions_closed)+"\",\"last_success_at\":"+std::to_string(ban.last_success_at)+"}";
     return json + ",\"server\":{\"product_id\":\"dc24h\",\"name\":\"dc24h.eu\",\"version\":\"" +
         std::string(dc24h::version) + "\"" +
+        (value.instance_id.empty() ? std::string{} : ",\"instance_id\":" + json_text(value.instance_id)) +
         (value.hub_name.empty() ? std::string{} : ",\"hub_name\":" + json_text(value.hub_name) +
             ",\"hub_name_editable\":" + (value.hub_name_editable ? "true" : "false") +
             ",\"hub_description\":" + json_text(value.hub_description) + ",\"hub_topic\":" + json_text(value.hub_topic) +

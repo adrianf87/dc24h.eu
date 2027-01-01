@@ -332,6 +332,8 @@ Missing/incorrect authentication gives 401 and `WWW-Authenticate: Bearer realm="
 
 On Linux and Windows, `observation.observed_unix_ms` records when the hub reactor last sampled its counters. The `observation` field appears after the first reactor sample. Local and Remote WebAdmin prefer the hub's `observation_age_ms`, measured with its monotonic clock. For earlier v1 hubs, the adapters subtract the sample timestamp from the host's current wall time and treat a sample up to 100 ms ahead as having an age of 0 ms. Local WebAdmin marks samples at least 15 seconds old as historical. Remote WebAdmin accepts samples up to 10 seconds old.
 
+The private status optionally includes `server.instance_id` as 32 lowercase hexadecimal characters. It changes each time the hub starts, including restarts within the same process. Local WebAdmin starts new chart histories when the identifier changes, even when uptime and counters have increased since the previous sample. Earlier hubs can omit the field. The panel still uses uptime and counters to detect resets in that case. The Remote WebAdmin summary and status export omit the identifier.
+
 `observation_uptime_ms` gives the elapsed monotonic time from hub startup to the reactor sample. The local adapter exposes this optional value as `observation.uptime_ms`. Search Monitoring uses it to measure the interval between samples.
 
 ## HTTP subset and resource limits

@@ -251,6 +251,7 @@ private:
         OutputPolicy policy = OutputPolicy::ordinary);
     template<class Packet> bool enqueue_shared(Peer& peer, std::shared_ptr<const Packet> frame,
         OutputPolicy policy = OutputPolicy::ordinary);
+    bool enqueue_presence(Peer& peer, const Message& message, const std::shared_ptr<const PreparedFrame>& frame);
     bool enqueue_frame(Peer& peer, OutputFrame frame, OutputPolicy policy, bool front = false);
     void discard_output(Peer& peer, bool keep_front) noexcept;
     void force_close_for_output(Peer& peer, users::CloseCause cause);
