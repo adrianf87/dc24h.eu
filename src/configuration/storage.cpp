@@ -37,13 +37,15 @@ void LockedConfig::check_primary(const struct stat& expected) const {
 }
 void LockedConfig::persist_backup(std::string_view bytes) const { persist(leaf_ + ".dc24h.bak", bytes, 0600); }
 void LockedConfig::persist_undo(std::string_view bytes) const { persist(leaf_ + ".dc24h.undo", bytes, 0600); }
-void LockedConfig::persist_primary(std::string_view bytes, mode_t mode) const { persist(leaf_, bytes, mode & 0777); }
+void LockedConfig::persist_primary(std::string_view bytes, const struct stat& expected) const {
+    persist(leaf_, bytes, expected.st_mode & 0777, &expected);
+}
 
-void persist_live_file(const std::string& filename, std::string_view bytes) {
+void persist_live_file(const std::string& filename, std::string_view bytes, std::string_view expected) {
     LockedConfig storage(filename);
     const auto current = storage.primary();
-    storage.check_primary(current.state);
-    storage.persist_primary(bytes, current.state.st_mode);
+    if (current.text != expected) { throw StaleReview(); }
+    storage.persist_primary(bytes, current.state);
 }
 
 FileBytes LockedConfig::load(const std::string& name, bool secret) const {
@@ -57,7 +59,8 @@ FileBytes LockedConfig::load(const std::string& name, bool secret) const {
     if (::fstat(file.fd, &after) != 0 || !unchanged(result.state, after)) { throw StaleReview(); }
     return result;
 }
-void LockedConfig::persist(const std::string& name, std::string_view bytes, mode_t mode) const {
+void LockedConfig::persist(const std::string& name, std::string_view bytes, mode_t mode,
+                           const struct stat* expected) const {
     if (bytes.size() > max_file_bytes) { unsafe_file(); }
     struct stat previous{};
     if (::fstatat(directory_.fd, name.c_str(), &previous, AT_SYMLINK_NOFOLLOW) == 0) {
@@ -80,9 +83,9 @@ void LockedConfig::persist(const std::string& name, std::string_view bytes, mode
             if (count <= 0) { unsafe_file(); }
             offset += static_cast<std::size_t>(count);
         }
-        if (::fsync(fd.fd) != 0 || ::renameat(directory_.fd, temporary.c_str(), directory_.fd, name.c_str()) != 0) {
-            unsafe_file();
-        }
+        if (::fsync(fd.fd) != 0) { unsafe_file(); }
+        if (expected) { check_primary(*expected); }
+        if (::renameat(directory_.fd, temporary.c_str(), directory_.fd, name.c_str()) != 0) { unsafe_file(); }
         renamed = true;
         if (::fsync(directory_.fd) != 0) { throw WriteOutcomeUnknown(); }
     } catch (...) {

@@ -4,7 +4,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::pl {
-inline constexpr std::array<std::string_view, 278> messages{{
+inline constexpr auto messages = std::to_array<std::string_view>({
     "Nieprawidłowe dane blokady",
     "Odmowa uprawnień do blokady",
     "Nieaktualna rewizja blokady",
@@ -272,6 +272,7 @@ inline constexpr std::array<std::string_view, 278> messages{{
     "Wybierz jeden format rejestracji listy hubów",
     "Nieoczekiwana sekcja w ustawieniach listy hubów",
     "Nieprawidłowy zapisany kod języka huba",
+    "Nieprawidłowa lub powtórzona ranga powitania w zapisanym profilu",
     "Powtórzony zapisany klucz limitu użytkowników",
     "Nieprawidłowy zapisany klucz limitu użytkowników",
     "Nieprawidłowa jednostka rozmiaru udostępniania",
@@ -288,5 +289,5 @@ inline constexpr std::array<std::string_view, 278> messages{{
     "Nieprawidłowy port listy hubów",
     "Brak adresu wpisu listy hubów",
     "Nie można odczytać prywatnego pliku danych dostępowych",
-}};
+});
 } // namespace dc24h::i18n::pl

@@ -4,7 +4,12 @@ namespace dc24h::configuration {
 using namespace detail;
 
 Hublist::Hublist(const Settings& settings) : filename_(settings.hublist_file) {
-    auto current = editable() ? load_ini(filename_, true).hublist : settings.hublist;
+    auto current = settings.hublist;
+    if (editable()) {
+        auto loaded = load_ini(filename_, true);
+        current = std::move(loaded.settings.hublist);
+        file_bytes_ = std::move(loaded.file_bytes);
+    }
     hublist::validate(current);
     current_ = std::make_shared<const hublist::Settings>(std::move(current));
 }
@@ -23,13 +28,15 @@ void Hublist::edit(const std::function<void(hublist::Settings&)>& change) {
     change(settings);
     hublist::validate(settings);
     if (*previous == settings) { return; }
-    const auto bytes = hublist::ini(settings);
+    auto bytes = hublist::ini(settings);
     auto updated = std::make_shared<const hublist::Settings>(std::move(settings));
-    try { persist_live_file(filename_, bytes); }
+    try { persist_live_file(filename_, bytes, file_bytes_); }
     catch (const WriteOutcomeUnknown&) {
+        file_bytes_ = std::move(bytes);
         std::atomic_store(&current_, std::move(updated));
         throw;
     }
+    file_bytes_ = std::move(bytes);
     std::atomic_store(&current_, std::move(updated));
 }
 
@@ -41,8 +48,9 @@ void reload_hub_files(const Settings& settings, HubProfile& profile, Hublist& hu
         throw ReloadRequiresRestart();
     }
     std::scoped_lock lock(profile.write_mutex_, hublist.write_mutex_);
-    auto proposed_profile = load_initial_profile(settings, profile.default_language_);
-    const Hublist proposed_hublist(settings);
+    auto loaded = load_initial_profile(settings, profile.default_language_);
+    auto& proposed_profile = loaded.profile;
+    Hublist proposed_hublist(settings);
     const auto previous_profile = profile.get();
     if (proposed_profile.language_pack && previous_profile->language_pack &&
         *proposed_profile.language_pack == *previous_profile->language_pack) {
@@ -52,6 +60,8 @@ void reload_hub_files(const Settings& settings, HubProfile& profile, Hublist& hu
     if (*previous_profile != proposed_profile) {
         std::atomic_store(&profile.current_, std::make_shared<const hub::Profile>(std::move(proposed_profile)));
     }
+    profile.file_bytes_ = std::move(loaded.file_bytes);
+    hublist.file_bytes_ = std::move(proposed_hublist.file_bytes_);
     if (*hublist.get() != *proposed_hublist.get()) { std::atomic_store(&hublist.current_, proposed_hublist.get()); }
 }
 

@@ -152,7 +152,7 @@ public:
                              std::string_view secret = password);
     std::vector<std::string> login(const std::string& nick, unsigned seed, const std::string& greeting = welcome,
                                    std::optional<unsigned> share = {});
-    std::string finish();
+    std::string finish(const std::string& greeting = welcome);
     void refused(std::string first, std::string_view status = "ISTA 223 ");
     void refused();
     void terminal(bool close_notify = false, std::source_location where = std::source_location::current());

@@ -14,6 +14,16 @@ SharedHubMessageFrame welcome_packet(const std::optional<std::string>& text) {
     if (auto* frame = std::get_if<SharedHubMessageFrame>(&prepared)) { return std::move(*frame); }
     throw std::invalid_argument("Invalid chat welcome message");
 }
+
+std::array<SharedHubMessageFrame, accounts::role_catalog.size()> role_welcome_packets(const hub::RoleWelcomes& welcomes) {
+    std::array<SharedHubMessageFrame, accounts::role_catalog.size()> frames{};
+    if (!hub::valid_role_welcomes(welcomes)) { throw std::invalid_argument("Invalid role welcome message"); }
+    for (std::size_t index = 0; index < welcomes.size(); ++index) {
+        frames[index] = welcome_packet(welcomes[index]);
+    }
+    return frames;
+}
+
 std::string message_field(const hub::Profile& profile, std::string_view label, std::string_view value) {
     return std::string(profile.message(label)).append(": ").append(value);
 }
@@ -140,8 +150,12 @@ void LoginHub::complete_login(Peer& peer) {
         if (sessions_.by_cid(*info.field("ID"))) { reject(peer, "224"); return; }
         if (sessions_.by_nickname(nickname)) { reject(peer, "222"); return; }
         const auto budget = std::min(limits_.output_per_client - peer.queued, limits_.output_total - queued_);
-        const bool include_summary = default_welcome(limits_.welcome_text);
-        auto greeting = include_summary ? default_greeting(nickname, limits_.hub_profile) : welcome_message_;
+        const auto welcome_index = security::role_rank(role);
+        auto greeting = limits_.welcome_text && welcome_index ? role_welcome_messages_[*welcome_index] : SharedHubMessageFrame{};
+        const bool include_summary = !greeting && default_welcome(limits_.welcome_text);
+        if (!greeting) {
+            greeting = include_summary ? default_greeting(nickname, limits_.hub_profile) : welcome_message_;
+        }
         const auto greeting_bytes = greeting ? greeting->wire().size() : 0;
         if (greeting_bytes > budget) {
             note_capacity_denial(users::CapacityDenialTracker::Gate::welcome_output, users::Clock::now());

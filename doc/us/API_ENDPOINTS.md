@@ -78,9 +78,13 @@ Send form fields `action` (`add` or `del`), `slot` (`1` through the configured l
 
 Send the form field `max_entries` with a value between 1 and 50 to `POST /api/v1/hublist/limit`. Stage IV uses `operation=hublist.limit.set` and `max_entries` as a string. Lowering the limit returns 409 `hublist_limit_in_use` when a higher position is still occupied. Use `hublist.settings.set` to save publication settings independently. [Hub commands](HUB_COMMANDS.md#numbered-hublist-entries)
 
+Live hub directory edits return 409 if the saved file changed after the hub loaded it. Apply manual edits using `!reload` before making further changes in WebAdmin.
+
 Send `{"operation":"session.idle.get"}` or `{"operation":"session.idle.set","seconds":"1800"}` to `POST /stage4/v1/admin` with an active session and its CSRF token. Both operations require `configuration.manage` and return `data.seconds` as an integer. The private Stage IV account API uses the same operations at `POST /api/v1/stage4/admin` with form fields and a validated session digest. The range is 1 to 43,200 seconds (12 hours), and the default is 1,800.
 
 Use `hub.language.get` or `hub.language.set` at the same public endpoint to read or change the hub's message language. Send `code` with a two-letter lowercase language pack code for writes. Both operations require `configuration.manage` and return `code`, `available` and `editable` under `data`. The private live hub endpoint is `POST /api/v1/stage4/hub/language` with the same operation and a session digest. [Hub commands](HUB_COMMANDS.md#hub-language)
+
+Send `hub.welcome.get` or `hub.welcome.set` with `role` to `POST /stage4/v1/admin`. A write also supplies `message` and the value reviewed in `expected`. Use an empty string in either field to represent the general welcome. A stale write returns 409. Both operations require `configuration.manage` and return `data.role`, `data.message` (text or `null`) and `data.editable`. The private live endpoint uses the same fields as a form with a session digest at `POST /api/v1/stage4/hub/welcome`. [Welcome by role](HUB_COMMANDS.md#welcome-by-role)
 
 alpha-0.8.11 adds a `dashboard` object on this same response. Its fixed fields and the WebAdmin page are specified in [WebAdmin Dashboard](WEBADMIN_DASHBOARD.md). The JSON example above is the alpha-0.4.4 shape and does not list later objects.
 

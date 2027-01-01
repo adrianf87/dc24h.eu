@@ -2,6 +2,7 @@
 #include "dc24h/i18n/messages.hpp"
 #include "dc24h/logging/logger.hpp"
 #include "dc24h/security/moderation.hpp"
+#include "dc24h/security/roles.hpp"
 
 #include <unistd.h>
 #include <sys/stat.h>
@@ -118,6 +119,7 @@ void invalid_configs() {
 }
 
 #include "configuration_tests_command_line_and_limits.inc"
+#include "configuration_tests_role_welcomes.inc"
 void search_limits() {
     require(dc24h::i18n::is_diagnostic("Invalid search anti-flood limits") &&
         dc24h::i18n::is_diagnostic("Invalid search token limits"),
@@ -300,6 +302,8 @@ int main() {
         command_line_user_ceiling();
         reload_language_pack();
         saved_profiles_with_bom();
+        saved_role_welcomes();
+        hublist_external_edits();
         configuration_diagnostics();
         transfer_limits();
         search_limits();

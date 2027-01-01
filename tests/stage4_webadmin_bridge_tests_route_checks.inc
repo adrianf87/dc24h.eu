@@ -11,6 +11,7 @@ void live_routes() {
         std::pair{"hublist/entry", std::string("action=add&slot=12&field=entry&value=")},
         std::pair{"hublist/limit", std::string("max_entries=12")},
         std::pair{"hub/language", "operation=hub.language.get&session_digest=" + owner},
+        std::pair{"hub/welcome", "operation=hub.welcome.get&role=operator&session_digest=" + owner},
         std::pair{"hub/share-limits", std::string("scope=global&min_share=0&max_share=4096")},
         std::pair{"hub/user-limits", std::string("scope=guest&max_users=10")}}) {
         const auto route = std::string("/api/v1/stage4/") + suffix;

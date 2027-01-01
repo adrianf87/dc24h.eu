@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "dc24h/security/roles.hpp"
 
 #include <limits>
 
@@ -9,8 +10,11 @@ HubProfile::HubProfile(const Settings& settings, std::string_view default_langua
     : filename_(settings.hub_profile_file.empty() ? settings.hub_name_file : settings.hub_profile_file),
       language_directory_(settings.hub_language_directory),
       default_language_(default_language),
-      full_profile_(!settings.hub_profile_file.empty()),
-      current_(std::make_shared<const hub::Profile>(load_initial_profile(settings, default_language_))) {}
+      full_profile_(!settings.hub_profile_file.empty()) {
+    auto loaded = load_initial_profile(settings, default_language_);
+    current_ = std::make_shared<const hub::Profile>(std::move(loaded.profile));
+    file_bytes_ = std::move(loaded.file_bytes);
+}
 
 std::shared_ptr<const hub::Profile> HubProfile::get() const noexcept { return std::atomic_load(&current_); }
 
@@ -53,6 +57,22 @@ void HubProfile::set_language(std::string_view code, std::string_view expected) 
     });
 }
 
+std::shared_ptr<const hub::Profile> HubProfile::set_role_welcome(accounts::Role role, std::string_view message,
+                                                                std::string_view expected) {
+    const auto index = security::role_rank(role);
+    if (!profile_editable() || !index) { throw std::invalid_argument("Invalid welcome role or read-only profile"); }
+    if (!message.empty() && !hub::valid_role_welcome(message)) { throw std::invalid_argument("Invalid role welcome message"); }
+    return edit([&](auto& profile) {
+        auto& current = profile.role_welcomes[*index];
+        if ((current ? std::string_view(*current) : std::string_view{}) != expected) { throw StaleReview(); }
+        if (message.empty()) {
+            current.reset();
+        } else {
+            current = message;
+        }
+    });
+}
+
 void HubProfile::update(hub::Profile profile) {
     edit([&](auto& current) { current = std::move(profile); });
 }
@@ -69,7 +89,8 @@ std::shared_ptr<const hub::Profile> HubProfile::edit(const std::function<void(hu
         profile.share_limits != previous->share_limits || profile.user_capacity != previous->user_capacity ||
         profile.default_send_user_info != previous->default_send_user_info ||
         profile.saved_send_user_info != previous->saved_send_user_info ||
-        profile.saved_language != previous->saved_language || profile.language_pack != previous->language_pack)) {
+        profile.saved_language != previous->saved_language || profile.language_pack != previous->language_pack ||
+        profile.role_welcomes != previous->role_welcomes)) {
         throw std::invalid_argument("Only the hub name is editable");
     }
     assign_user_limit_revision(profile, *previous);
@@ -92,12 +113,20 @@ std::shared_ptr<const hub::Profile> HubProfile::edit(const std::function<void(hu
                 }
             }
         }
+        for (std::size_t index = 0; index < accounts::role_catalog.size(); ++index) {
+            if (const auto& message = updated->role_welcomes[index]) {
+                bytes.append(hub::role_welcome_key_prefix).append(accounts::role_key(accounts::role_catalog[index]))
+                    .append("=").append(*message).append("\n");
+            }
+        }
     }
-    try { persist_live_file(filename_, bytes); }
+    try { persist_live_file(filename_, bytes, file_bytes_); }
     catch (const WriteOutcomeUnknown&) {
+        file_bytes_ = std::move(bytes);
         std::atomic_store(&current_, std::move(updated));
         throw;
     }
+    file_bytes_ = std::move(bytes);
     std::atomic_store(&current_, updated);
     return updated;
 }

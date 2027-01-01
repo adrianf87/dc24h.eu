@@ -10,6 +10,7 @@ import { parseSnapshot } from "../../lib/status.ts";
 import { useHubSnapshot } from "./live.tsx";
 import { Notice, RecordStatus, api, labels, local, t, useAdmin, useOperation } from "./shared.tsx";
 import { ShareLimitsPanel, UserLimitsPanel } from "./profile-limits.tsx";
+import { RoleWelcomeSettings } from "./role-welcome.tsx";
 
 export function HubProfilePanel({ csrf }: { csrf: string }) {
   const request = useAdmin(csrf);
@@ -148,6 +149,8 @@ export function HubProfilePanel({ csrf }: { csrf: string }) {
     </form>}
     {server && !server.hub_name_editable && <RecordStatus tone="neutral">{t.readOnly}</RecordStatus>}
     {server?.hub_profile_editable && <HubLanguageSettings csrf={csrf}/>}
+    {server?.hub_role_welcome_editable && <RoleWelcomeSettings csrf={csrf}
+      enabled={work.snapshot?.chat_configuration?.welcome_enabled}/>}
     {server?.share_limits && <ShareLimitsPanel csrf={csrf} limits={server.share_limits} editable={!!server.hub_profile_editable}
       onSaved={limits => work.setSnapshot(current => current && { ...current, server: { ...current.server, share_limits: limits } })}/>}
     {server?.user_limits && <UserLimitsPanel csrf={csrf} limits={server.user_limits} overrides={server.user_limit_overrides}

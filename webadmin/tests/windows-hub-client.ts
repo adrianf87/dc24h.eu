@@ -25,7 +25,8 @@ export function expectSocketClose(socket: Socket) {
 }
 
 export async function login(host: string, port: number, ca: Buffer | null, i: number,
-  credential?: { nickname: string; respond: (nonce: string) => string }) {
+  credential?: { nickname: string; respond: (nonce: string) => string },
+  notice = "IMSG Software:\\sdc24h.eu\\s" + WEBADMIN_VERSION) {
   const socket = ca ? secureConnect({ host, port, ca, servername: "localhost" }) : connect(port, host);
   socket.setTimeout(8000, () => socket.destroy());
   const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
@@ -50,6 +51,6 @@ export async function login(host: string, port: number, ca: Buffer | null, i: nu
     socket.write(`HPAS ${response}\n`);
   }
   await until("BINF " + sid);
-  await until("IMSG Software:\\sdc24h.eu\\s" + WEBADMIN_VERSION);
+  await until(notice);
   return { socket, sid, until };
 }

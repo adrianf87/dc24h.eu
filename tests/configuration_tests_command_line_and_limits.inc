@@ -205,6 +205,25 @@ void reload_language_pack() {
         "Removed translation catalog did not fall back to US English");
 }
 
+void hublist_external_edits() {
+    using namespace dc24h::configuration;
+    Fixture fixture;
+    Settings settings;
+    settings.hublist_file = fixture.write("[hublist]\nenabled=off\n", "hublist.ini").string();
+    HubProfile profile(settings);
+    Hublist hublist(settings);
+    fixture.write("[hublist]\nenabled=off\nregistration_interval=28800\n", "hublist.ini");
+    const auto change_interval = [](auto& value) { value.registration_interval = 3600; };
+    bool stale = false;
+    try { hublist.edit(change_interval); }
+    catch (const StaleReview&) { stale = true; }
+    require(stale && hublist.get()->registration_interval == 21600, "Live hublist edit replaced a changed file");
+    require(Hublist(settings).get()->registration_interval == 28800, "The manual hublist edit was lost");
+    reload_hub_files(settings, profile, hublist);
+    hublist.edit(change_interval);
+    require(Hublist(settings).get()->registration_interval == 3600, "Hublist reload did not renew the saved baseline");
+}
+
 void saved_profiles_with_bom() {
     using namespace dc24h::configuration;
     Fixture fixture;
@@ -282,6 +301,7 @@ void configuration_diagnostics() {
         {"Choose one hublist registration format", "Wybierz jeden format rejestracji listy hubów"},
         {"Unexpected section in hublist settings", "Nieoczekiwana sekcja w ustawieniach listy hubów"},
         {"Invalid saved hub language code", "Nieprawidłowy zapisany kod języka huba"},
+        {"Invalid or duplicate saved welcome role", "Nieprawidłowa lub powtórzona ranga powitania w zapisanym profilu"},
         {"Duplicate saved user limit key", "Powtórzony zapisany klucz limitu użytkowników"},
         {"Invalid saved user limit key", "Nieprawidłowy zapisany klucz limitu użytkowników"},
         {"Invalid share size", "Nieprawidłowy rozmiar udostępniania"},

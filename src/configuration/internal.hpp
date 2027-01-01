@@ -101,13 +101,21 @@ bool unchanged(const struct stat& a, const struct stat& b) noexcept;
 std::string read_fd(int fd);
 #endif
 std::string read_file(const std::string& filename, bool allow_missing = false);
-void persist_live_file(const std::string& filename, std::string_view bytes);
+void persist_live_file(const std::string& filename, std::string_view bytes, std::string_view expected);
 fs::path resolved_ini_path(const std::string& filename);
 std::string read_motd(const std::string& filename);
 
 Settings parse_file_data(const fs::path& path, const std::string& data, bool hublist_only = false);
-Settings load_ini(const std::string& filename, bool hublist_only);
+struct LoadedIni {
+    Settings settings;
+    std::string file_bytes;
+};
+LoadedIni load_ini(const std::string& filename, bool hublist_only);
 std::shared_ptr<const hub::LanguagePack> load_hub_language(const std::string& directory, std::string_view code);
-hub::Profile load_initial_profile(const Settings& settings, std::string_view default_language = hub::default_language);
+struct LoadedProfile {
+    hub::Profile profile;
+    std::string file_bytes;
+};
+LoadedProfile load_initial_profile(const Settings& settings, std::string_view default_language);
 
 } // namespace dc24h::configuration::detail

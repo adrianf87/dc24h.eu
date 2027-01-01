@@ -17,6 +17,14 @@ if(BUILD_TESTING)
         set_tests_properties(adc.${suite} PROPERTIES TIMEOUT 45)
     endforeach()
     target_link_options(adc_authentication_tests PRIVATE -Wl,--wrap=RAND_bytes -Wl,--wrap=gcry_md_open -Wl,--wrap=CRYPTO_memcmp -Wl,--wrap=OPENSSL_cleanse)
+
+    add_executable(windows_policy_polling_tests tests/windows_policy_polling_tests.cpp)
+    target_compile_features(windows_policy_polling_tests PRIVATE cxx_std_20)
+    target_include_directories(windows_policy_polling_tests PRIVATE include)
+    target_link_libraries(windows_policy_polling_tests PRIVATE Threads::Threads)
+    target_compile_options(windows_policy_polling_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    add_test(NAME database.policy_polling.windows COMMAND windows_policy_polling_tests)
+    set_tests_properties(database.policy_polling.windows PROPERTIES TIMEOUT 8)
 endif()
 
 add_library(dc24h_configuration

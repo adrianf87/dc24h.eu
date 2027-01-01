@@ -50,6 +50,7 @@ constexpr std::array routes{
     Route{"POST", "/api/v1/stage4/hub/name", "/api/v1/stage4/hub/name", true},
     Route{"POST", "/api/v1/stage4/hub/profile", "/api/v1/stage4/hub/profile", true},
     Route{"POST", "/api/v1/stage4/hub/language", "/api/v1/stage4/hub/language", true},
+    Route{"POST", "/api/v1/stage4/hub/welcome", "/api/v1/stage4/hub/welcome", true},
     Route{"POST", "/api/v1/stage4/hub/share-limits", "/api/v1/stage4/hub/share-limits", true},
     Route{"POST", "/api/v1/stage4/hub/user-limits", "/api/v1/stage4/hub/user-limits", true},
     Route{"POST", "/api/v1/stage4/hublist", "/api/v1/stage4/hublist", true},

@@ -116,6 +116,8 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
     (server.hub_profile_editable !== undefined &&
       (typeof server.hub_profile_editable !== "boolean" || server.hub_name === undefined ||
         server.hub_description === undefined || server.hub_topic === undefined)) ||
+    (server.hub_role_welcome_editable !== undefined &&
+      (typeof server.hub_role_welcome_editable !== "boolean" || (server.hub_role_welcome_editable && !server.hub_profile_editable))) ||
     (server.hub_send_user_info !== undefined && !isSendUserInfo(server.hub_send_user_info)) ||
     (server.user_limit_revision !== undefined && !isUint64Decimal(server.user_limit_revision))
   ) {
@@ -204,6 +206,7 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
       ...(server.hub_description === undefined ? {} : { hub_description: server.hub_description }),
       ...(server.hub_topic === undefined ? {} : { hub_topic: server.hub_topic }),
       ...(server.hub_profile_editable === undefined ? {} : { hub_profile_editable: server.hub_profile_editable }),
+      ...(server.hub_role_welcome_editable === undefined ? {} : { hub_role_welcome_editable: server.hub_role_welcome_editable }),
       ...(server.hub_send_user_info === undefined ? {} : { hub_send_user_info: server.hub_send_user_info }),
       ...parseBotProfile(server.bot_nickname, server.bot_description),
       ...(server.share_limits === undefined ? {} : { share_limits: parseShareLimits(server.share_limits) }),

@@ -4,7 +4,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::us {
-inline constexpr std::array<std::string_view, 278> messages{{
+inline constexpr auto messages = std::to_array<std::string_view>({
     "Invalid ban input",
     "Ban authorization refused",
     "Ban revision is stale",
@@ -272,6 +272,7 @@ inline constexpr std::array<std::string_view, 278> messages{{
     "Choose one hublist registration format",
     "Unexpected section in hublist settings",
     "Invalid saved hub language code",
+    "Invalid or duplicate saved welcome role",
     "Duplicate saved user limit key",
     "Invalid saved user limit key",
     "Invalid share size unit",
@@ -288,5 +289,5 @@ inline constexpr std::array<std::string_view, 278> messages{{
     "Invalid hublist port",
     "Missing hublist address",
     "Cannot read private credential file",
-}};
+});
 } // namespace dc24h::i18n::us

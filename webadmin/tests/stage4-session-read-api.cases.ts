@@ -38,6 +38,7 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
     },
     adminOperation: async (operation: string) => {
       operations.push(operation);
+      if (operation === "hub.welcome.get") return { role: "operator", message: "Witaj operatorze!", editable: true };
       if (operation === "session.idle.set") {
         renewalUnavailable = true;
         return { seconds: 60 };
@@ -55,7 +56,7 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
   await once(server, "listening");
   const address = server.address();
   assert(address && typeof address !== "string");
-  const query = (path: string, options: { cookie?: boolean; method?: string; origin?: string;
+  const query = (path: string, options: { cookie?: boolean; method?: string; origin?: string; csrf?: boolean;
       forwarded?: boolean; body?: string; background?: boolean } = {}) =>
     new Promise<{ code: number; text: string; cookies?: string[]; robots?: string | string[] }>((resolve, reject) => {
     const incoming = request({ hostname: "127.0.0.1", port: address.port,
@@ -66,7 +67,7 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
         ...(options.forwarded ? { "X-Forwarded-For": "192.0.2.99" } : {}),
         ...(options.background ? { "X-DC24H-Background-Refresh": "1" } : {}),
         ...(options.body ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(options.body),
-          "X-DC24H-Stage4-Csrf": csrf } : {}),
+          ...(options.csrf === false ? {} : { "X-DC24H-Stage4-Csrf": csrf }) } : {}),
       },
     }, res => {
       const chunks: Buffer[] = [];
@@ -123,6 +124,8 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
     user.identity.role = "registered";
     assert.equal((await query("identity-summary")).code, 403);
     assert.equal((await query("hub/status", { background: true })).code, 403);
+    const welcome = { method: "POST", origin, body: JSON.stringify({ operation: "hub.welcome.get", role: "operator" }) };
+    assert.equal((await query("admin", welcome)).code, 403);
     user.identity.role = "administrator";
     revokeDuringRead = true;
     assert.equal((await query("hub/status", { background: true })).code, 401);
@@ -152,7 +155,15 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
     assert.equal(afterWrite.code, 503);
     assert.deepEqual(JSON.parse(afterWrite.text), { error: "outcome_unknown" });
     assert.deepEqual(operations, ["audit.list", "session.idle.set"]);
+    renewalUnavailable = false;
+    user.identity.role = "administrator";
+    assert.equal((await query("admin", { ...welcome, csrf: false })).code, 403);
+    const result = await query("admin", welcome);
+    assert.equal(result.code, 200);
+    assert.deepEqual(JSON.parse(result.text).data, { role: "operator", message: "Witaj operatorze!", editable: true });
+    assert.deepEqual(operations, ["audit.list", "session.idle.set", "hub.welcome.get"]);
   } finally {
+    user.identity.role = "owner";
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
 });
@@ -207,6 +218,23 @@ test("the hub profile API accepts a complete bot profile and an optional login m
   assert.equal(readAdminInput({ ...command, ...bot, bot_nickname: "Panel Bot" }), null);
   assert.throws(() => input?.parse({ ...result, bot_description: undefined }));
   assert.throws(() => input?.parse({ ...result, send_user_info: "1" }));
+});
+
+test("role welcome requests validate role, reviewed value and the UTF-8 byte limit", () => {
+  const command = { operation: "hub.welcome.set", role: "operator", message: "Ż".repeat(512), expected: "Witaj!" };
+  const input = readAdminInput(command);
+  assert.equal(input?.values.message, command.message);
+  assert.ok(input?.writes);
+  const result = { role: command.role, message: null, editable: true };
+  assert.deepEqual(input?.parse(result), result);
+  assert.equal(readAdminInput({ ...command, expected: undefined }), null);
+  assert.equal(readAdminInput({ ...command, role: "pinger" }), null);
+  assert.ok(readAdminInput({ ...command, message: "" }));
+  for (const message of [command.message + "a", "One\nTwo", "a\u202eb", "z\u0307", "\ud800"]) {
+    assert.equal(readAdminInput({ ...command, message }), null);
+    assert.equal(readAdminInput({ ...command, expected: message }), null);
+  }
+  assert.throws(() => input?.parse({ ...result, message: "" }));
 });
 
 test("the share limits API validates role keys and exact byte counts", () => {

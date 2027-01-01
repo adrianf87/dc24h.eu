@@ -297,6 +297,7 @@ private:
     MessageRouter message_router_;
     HubMessages hub_messages_;
     SharedHubMessageFrame welcome_message_;
+    std::array<SharedHubMessageFrame, accounts::role_catalog.size()> role_welcome_messages_;
     SharedHubMessageFrame motd_message_;
     SharedHubMessageFrame topic_message_;
     const users::TimePoint started_at_{users::Clock::now()};

@@ -254,7 +254,8 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
         (value.hub_name.empty() ? std::string{} : ",\"hub_name\":" + json_text(value.hub_name) +
             ",\"hub_name_editable\":" + (value.hub_name_editable ? "true" : "false") +
             ",\"hub_description\":" + json_text(value.hub_description) + ",\"hub_topic\":" + json_text(value.hub_topic) +
-            ",\"hub_profile_editable\":" + (value.hub_profile_editable ? "true" : "false")) +
+            ",\"hub_profile_editable\":" + (value.hub_profile_editable ? "true" : "false") +
+            ",\"hub_role_welcome_editable\":" + (value.hub_profile_editable && value.database_enabled ? "true" : "false")) +
         (value.bot_nickname.empty() ? std::string{} : ",\"bot_nickname\":" + json_text(value.bot_nickname) +
             ",\"bot_description\":" + json_text(value.bot_description)) +
         (value.share_limits ? ",\"share_limits\":" + share_limits_json(*value.share_limits) : std::string{}) +

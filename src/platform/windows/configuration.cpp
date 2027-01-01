@@ -169,7 +169,7 @@ Settings read_json(const std::string& filename) {
 Settings adapt_ini(configuration::Settings ini) {
     configuration::validate(ini);
     if (!ini.hublist_file.empty()) {
-        ini.hublist = configuration::detail::load_ini(ini.hublist_file, true).hublist;
+        ini.hublist = configuration::detail::load_ini(ini.hublist_file, true).settings.hublist;
         hublist::validate(ini.hublist);
     }
     Settings settings;
@@ -289,7 +289,7 @@ void apply_overrides(Settings& settings, const std::string& filename, std::vecto
         settings.login.hub_profile = *settings.editable_profile->get();
     } else {
         settings.login.hub_profile = configuration::detail::load_initial_profile(policy,
-            policy.logging.language == i18n::Language::pl ? "pl" : "us");
+            policy.logging.language == i18n::Language::pl ? "pl" : "us").profile;
     }
 }
 } // namespace

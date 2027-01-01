@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "dc24h/security/roles.hpp"
 
 namespace dc24h::configuration::detail {
 
@@ -36,14 +37,15 @@ std::shared_ptr<const hub::LanguagePack> load_hub_language(const std::string& di
     return pack;
 }
 
-hub::Profile load_initial_profile(const Settings& settings, std::string_view default_language) {
+LoadedProfile load_initial_profile(const Settings& settings, std::string_view default_language) {
     const auto& filename = hub_profile_path(settings);
-    auto profile = settings.hub_profile;
+    LoadedProfile loaded{settings.hub_profile, {}};
+    auto& profile = loaded.profile;
     profile.user_capacity.emplace(settings.network.users);
     profile.user_capacity->global.configured_is_ceiling = settings.max_users_from_cli;
     if (!settings.hub_profile_file.empty()) {
-        const auto bytes = read_file(filename);
-        auto remaining = text::without_utf8_bom(bytes);
+        loaded.file_bytes = read_file(filename);
+        auto remaining = text::without_utf8_bom(loaded.file_bytes);
         const auto field = [&](std::string_view prefix, bool last = false) {
             if (!remaining.starts_with(prefix)) { throw std::invalid_argument("Invalid saved hub profile"); }
             const auto end = remaining.find('\n');
@@ -68,19 +70,33 @@ hub::Profile load_initial_profile(const Settings& settings, std::string_view def
             if (!hub::valid_language_code(code)) { throw std::invalid_argument("Invalid saved hub language code"); }
             profile.saved_language = std::move(code);
         }
+        profile.role_welcomes = {};
         std::unordered_set<std::string_view> user_keys;
         while (!remaining.empty()) {
             const auto end = remaining.find('\n');
             const auto line = remaining.substr(0, end);
             remaining.remove_prefix(end == std::string_view::npos ? remaining.size() : end + 1);
             const auto equal = line.find('=');
-            if (equal == std::string_view::npos || !line.starts_with("users.")) {
+            if (equal == std::string_view::npos) {
                 throw std::invalid_argument("Unexpected content in saved hub profile");
             }
-            const auto key = line.substr(6, equal - 6);
-            if (!user_keys.insert(key).second) { throw std::invalid_argument("Duplicate saved user limit key"); }
+            const auto key_name = line.substr(0, equal);
             auto value = line.substr(equal + 1);
             if (value.ends_with('\r')) { value.remove_suffix(1); }
+            if (key_name.starts_with(hub::role_welcome_key_prefix)) {
+                const auto role = accounts::parse_role(key_name.substr(hub::role_welcome_key_prefix.size()));
+                const auto index = role ? security::role_rank(*role) : std::nullopt;
+                if (!index || profile.role_welcomes[*index]) {
+                    throw std::invalid_argument("Invalid or duplicate saved welcome role");
+                }
+                profile.role_welcomes[*index] = value;
+                continue;
+            }
+            if (!key_name.starts_with("users.")) {
+                throw std::invalid_argument("Unexpected content in saved hub profile");
+            }
+            const auto key = key_name.substr(6);
+            if (!user_keys.insert(key).second) { throw std::invalid_argument("Duplicate saved user limit key"); }
             if (const auto share = users::share_setting(key)) {
                 share->set(profile.share_limits, users::parse_share_size(value));
             } else if (const auto capacity = users::user_capacity_key(key)) {
@@ -90,7 +106,8 @@ hub::Profile load_initial_profile(const Settings& settings, std::string_view def
             }
         }
     } else if (!filename.empty()) {
-        profile.name = read_file(filename);
+        loaded.file_bytes = read_file(filename);
+        profile.name = loaded.file_bytes;
         if (profile.name.starts_with(text::utf8_bom)) { profile.name.erase(0, text::utf8_bom.size()); }
         if (profile.name.ends_with('\n')) {
             profile.name.pop_back();
@@ -101,7 +118,7 @@ hub::Profile load_initial_profile(const Settings& settings, std::string_view def
     try { profile.language_pack = load_hub_language(settings.hub_language_directory,
         profile.saved_language ? std::string_view(*profile.saved_language) : default_language); }
     catch (const std::invalid_argument&) { profile.language_pack.reset(); }
-    return profile;
+    return loaded;
 }
 
 } // namespace dc24h::configuration::detail

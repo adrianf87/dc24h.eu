@@ -18,7 +18,7 @@ std::string Server::Impl::dispatch(const Request& request, int peer_pid, std::st
     if (live_kick && request.target == "/api/v1/stage4/kick") { operation = "kick"; return live_kick(request); }
     if (hub_profile && (request.target == hub_name_path || request.target == stage4_hub_name_path ||
                         request.target == hub_profile_path || request.target == stage4_hub_profile_path ||
-                        request.target == stage4_hub_language_path ||
+                        request.target == stage4_hub_language_path || request.target == stage4_hub_welcome_path ||
                         request.target == hub_share_limits_path || request.target == stage4_hub_share_limits_path ||
                         request.target == hub_user_limits_path || request.target == stage4_hub_user_limits_path)) {
         operation = "hub_profile";

@@ -150,9 +150,9 @@ std::vector<std::string> Peer::login(const std::string& nick, unsigned seed, con
     return frames;
 }
 
-std::string Peer::finish() {
+std::string Peer::finish(const std::string& greeting) {
     auto info = roster().back();
-    expect_equal(line(), welcome);
+    expect_equal(line(), greeting);
     return info;
 }
 

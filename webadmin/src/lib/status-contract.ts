@@ -30,6 +30,7 @@ export interface HubSnapshot {
     hub_description?: string;
     hub_topic?: string;
     hub_profile_editable?: boolean;
+    hub_role_welcome_editable?: boolean;
     hub_send_user_info?: 0 | 1;
     bot_nickname?: string;
     bot_description?: string;

@@ -32,6 +32,12 @@ Use `!webadmin set język pl` to switch hub messages to Polish or `!webadmin set
 
 The installer puts the `us` and `pl` catalogs in `<HUB_HOME>/hub/language`. The usual location is `/var/lib/dc24h.eu/<hub-name>/hub/language`. Set `HUB_HOME` to place the hub elsewhere, or set `language_directory` under `[hub]` in the hub INI to load catalogs from another directory. To add a language, copy its `messages.tsv` from the repository's `languages/<code>` into `language/<code>` and refresh the list in WebAdmin. Use two lowercase ASCII letters. Missing lines use US English. [Catalog format](../../languages/us/README.md)
 
+## Welcome by role
+
+Open **WebAdmin → Settings → Hub profile → Welcome by role** as an Owner or Administrator. Select a role, enter a line of up to 1024 UTF-8 bytes and save. Everyone with that role receives the same text on their next login. Clear the field to use the hub’s general welcome.
+
+The hub saves these messages under `welcome.<role>` in the file configured by `[hub] profile_file`. After editing that file by hand, apply it using `!reload` before making further changes in WebAdmin. The chat setting `welcome_enabled=off` disables the general welcome and all role welcomes.
+
 ## Connection details after login
 
 The Owner can enable the private message with `!webadmin set hub.send_user_info 1` and disable it with `!webadmin set hub.send_user_info 0`. The setting is off by default and applies to subsequent logins. The same switch is in **WebAdmin → Settings → Hub profile**. [Web API](API.md)

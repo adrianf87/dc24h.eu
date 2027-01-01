@@ -144,6 +144,67 @@ test("WebAdmin saves the hub profile, bot profile and login message setting", as
   await expect(page.getByRole("button", { name: "Zapisz język huba" })).toBeDisabled();
   await page.reload();
   await expect(languageSelect).toHaveValue("pl");
+  await expect(page.getByRole("region", { name: "Powitania według rangi" })).toHaveCount(0);
+});
+
+test("WebAdmin saves welcomes independently and protects an updated role from stale edits", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect", hub_topic: "",
+    hub_name_editable: true, hub_profile_editable: true, hub_role_welcome_editable: true };
+  const messages = new Map([["operator", "Witaj operatorze!"], ["administrator", "Witaj administratorze!"]]);
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname;
+    if (endpoint.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "administrator", csrf } });
+    if (endpoint.endsWith("/hub/status"))
+      return route.fulfill({ json: { schema: 1, data: { ...snapshot, server } } });
+    if (endpoint.endsWith("/admin")) {
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      const { operation, role, message, expected } = request.postDataJSON();
+      if (operation === "hub.language.get")
+        return route.fulfill({ json: { schema: 1, data: { code: "pl", available: ["us", "pl"], editable: true } } });
+      if (operation === "hub.welcome.set") {
+        if (expected !== (messages.get(role) ?? ""))
+          return route.fulfill({ status: 409, json: { error: "operation_refused" } });
+        if (message) messages.set(role, message);
+        else messages.delete(role);
+      } else {
+        expect(request.postDataJSON()).toEqual({ operation: "hub.welcome.get", role });
+      }
+      return route.fulfill({ json: { schema: 1, data: { role, message: messages.get(role) ?? null, editable: true } } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("link", { name: "Profil huba", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Powitania według rangi" });
+  const rank = panel.getByLabel("Ranga powitania");
+  const field = panel.getByLabel("Treść powitania");
+  const save = panel.getByRole("button", { name: "Zapisz powitanie" });
+  await expect(rank.locator("option")).toHaveCount(7);
+  await expect(field).toHaveValue("");
+  await rank.selectOption("operator");
+  await expect(field).toHaveValue("Witaj operatorze!");
+  await field.fill("Ż".repeat(513));
+  await expect(save).toBeDisabled();
+  await field.fill("Nowe powitanie OP");
+  await save.click();
+  await expect(panel.getByRole("status")).toHaveText("Zapisano zmianę.");
+  await rank.selectOption("administrator");
+  await expect(field).toHaveValue("Witaj administratorze!");
+  messages.set("administrator", "Nowsze powitanie administratora");
+  await field.fill("Edycja starszej wartości");
+  await save.click();
+  await expect(panel.getByRole("status")).toContainText("Rekord się zmienił.");
+  await panel.getByRole("button", { name: "Odśwież powitanie" }).click();
+  await expect(field).toHaveValue("Nowsze powitanie administratora");
+  await field.clear();
+  await save.click();
+  await expect(panel.getByRole("status")).toHaveText("Zapisano zmianę.");
+  await rank.selectOption("operator");
+  await expect(field).toHaveValue("Nowe powitanie OP");
+  expect(messages.has("administrator")).toBe(false);
 });
 
 test("WebAdmin saves global and per-role share limits", async ({ page }) => {

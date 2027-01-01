@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 
 namespace dc24h::configuration {
 struct Settings;
@@ -21,6 +22,7 @@ private:
     friend void reload_hub_files(const Settings&, HubProfile&, Hublist&);
     std::string filename_;
     std::mutex write_mutex_;
+    std::string file_bytes_;
     std::shared_ptr<const hublist::Settings> current_;
 };
 }

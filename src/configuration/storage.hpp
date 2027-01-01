@@ -22,14 +22,15 @@ public:
     void check_primary(const struct stat& expected) const;
     void persist_backup(std::string_view bytes) const;
     void persist_undo(std::string_view bytes) const;
-    void persist_primary(std::string_view bytes, mode_t mode) const;
+    void persist_primary(std::string_view bytes, const struct stat& expected) const;
 private:
     std::string leaf_;
     OwnedFd directory_;
     OwnedFd lock_;
 
     [[nodiscard]] FileBytes load(const std::string& name, bool secret) const;
-    void persist(const std::string& name, std::string_view bytes, mode_t mode) const;
+    void persist(const std::string& name, std::string_view bytes, mode_t mode,
+                 const struct stat* expected = nullptr) const;
 };
 
 } // namespace dc24h::configuration::detail

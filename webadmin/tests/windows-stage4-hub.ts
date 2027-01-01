@@ -80,6 +80,25 @@ async function exerciseLive(backend: PublicBackendTransport, session: string, re
   const forbidden = (error: unknown) => error instanceof PublicUpstreamError && error.status === 403;
   await assert.rejects(post("/api/v1/stage4/hublist/status", {}, registeredSession), forbidden);
   await assert.rejects(post("/api/v1/stage4/hub/name", { name: "Unauthorised" }, registeredSession), forbidden);
+  const welcome = "/api/v1/stage4/hub/welcome";
+  const getGuest = { operation: "hub.welcome.get", role: "guest" };
+  await assert.rejects(post(welcome, getGuest, registeredSession), forbidden);
+  assert.deepEqual(await post(welcome, getGuest), { role: "guest", message: null, editable: true });
+  const setGuest = { operation: "hub.welcome.set", role: "guest", message: "Witaj gościu!", expected: "" };
+  assert.deepEqual(await post(welcome, setGuest), { role: "guest", message: setGuest.message, editable: true });
+  await assert.rejects(post(welcome, { ...setGuest, message: "Stale welcome" }),
+    error => error instanceof PublicUpstreamError && error.status === 409);
+  const profilePath = join(directory, "stage4-live", "profile.txt");
+  const storedProfile = readFileSync(profilePath);
+  const manualProfile = storedProfile.toString("utf8").replace(/^topic=$/m, "topic=Manual topic");
+  assert.notEqual(manualProfile, storedProfile.toString("utf8"));
+  writeFileSync(profilePath, manualProfile);
+  await assert.rejects(post(welcome, { ...setGuest, expected: setGuest.message, message: "Pending welcome" }),
+    error => error instanceof PublicUpstreamError && error.status === 409);
+  assert.equal(readFileSync(profilePath, "utf8"), manualProfile);
+  writeFileSync(profilePath, storedProfile);
+  assert.deepEqual(await post(welcome, { ...getGuest, role: "administrator" }),
+    { role: "administrator", message: null, editable: true });
   const name = await post("/api/v1/stage4/hub/name", { name: "Windows Live Hub" });
   assert.deepEqual(name, { name: "Windows Live Hub", editable: true });
   const profile = await post("/api/v1/stage4/hub/profile", {
@@ -106,8 +125,9 @@ async function exerciseLive(backend: PublicBackendTransport, session: string, re
   assert.equal(snapshot.server.hub_name, "Windows Live Hub");
   assert.equal(snapshot.server.hub_topic, "Live topic");
   assert.equal(snapshot.server.hub_profile_editable, true);
+  assert.equal(snapshot.server.hub_role_welcome_editable, true);
 
-  const client = await login("127.0.0.1", 16123, null, 1);
+  const client = await login("127.0.0.1", 16123, null, 1, undefined, "IMSG Witaj\\sgościu!");
   try {
     const getUsers = () => parseHubUsers(JSON.parse(execFileSync(hub, ["--users", hubToken], { encoding: "utf8", timeout: 5000 })));
     let online = getUsers();

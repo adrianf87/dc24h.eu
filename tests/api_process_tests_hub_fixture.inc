@@ -261,7 +261,8 @@ void hub_profile(const Programs& programs) {
     const auto server = fx.status().at("server");
     require(server.at("hub_description") == saved.at("description") &&
             server.at("hub_topic") == saved.at("topic") && server.at("bot_nickname") == saved.at("bot_nickname") &&
-            server.at("bot_description") == saved.at("bot_description") && server.at("hub_profile_editable") == true);
+            server.at("bot_description") == saved.at("bot_description") && server.at("hub_profile_editable") == true &&
+            server.at("hub_role_welcome_editable") == false);
     require(fx.post(name_route, {{"name", "Europe"}}) == Json{{"name", "Europe"}, {"editable", true}});
     contains(peer.line(), " NIEurope ");
     fx.stop();

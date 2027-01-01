@@ -153,7 +153,7 @@ api::ConfigurationSnapshot public_settings(const Settings& settings, bool mainte
 }
 
 Settings load_file(const std::string& filename) {
-    return load_ini(filename, false);
+    return load_ini(filename, false).settings;
 }
 
 } // namespace dc24h::configuration

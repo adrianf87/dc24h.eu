@@ -272,6 +272,8 @@ void role_change_during_welcome() {
     limits.authentication = initial;
     limits.users.max_users_by_rank[1] = 1;
     limits.users.max_users_by_rank[2] = 1;
+    limits.hub_profile.role_welcomes[*dc24h::security::role_rank(Role::registered)] = "Registered welcome";
+    limits.hub_profile.role_welcomes[*dc24h::security::role_rank(Role::vip)] = "VIP welcome";
     LoginHub hub(limits);
     const auto sid = identify(hub, 1, Transport::adcs);
     require(drain(hub, 1).starts_with("IGPA "));
@@ -293,7 +295,9 @@ void role_change_during_welcome() {
     (void)identify(hub, 2, Transport::adcs);
     require(drain(hub, 2).starts_with("IGPA "));
     hub.receive(2, parse("HPAS " + std::string(response)));
-    (void)drain(hub, 2);
+    const auto frames = drain(hub, 2);
+    require(frames.find("IMSG VIP\\swelcome\n") != frames.npos &&
+        frames.find("IMSG Registered\\swelcome\n") == frames.npos && frames.find("IMSG Software:") == frames.npos);
     require(hub.authenticated_session(2)->role == Role::vip && hub.sessions().role_full(Role::vip));
 }
 }

@@ -195,6 +195,7 @@ std::string decode_form_field(std::string_view field) {
 }
 
 #include "adc_authentication_process_tests_host_settings.inc"
+#include "adc_authentication_process_tests_role_welcomes.inc"
 
 #include "adc_authentication_process_tests_reload_and_stage4_kicks.inc"
 
