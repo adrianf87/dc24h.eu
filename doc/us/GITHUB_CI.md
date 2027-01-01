@@ -44,6 +44,20 @@ Build 95 payload and starts the old hub through SCM. The candidate installer run
 the upgrade plan, rolls back a failed service startup, and applies a successful upgrade.
 [Workflow](../../.github/workflows/windows-2019-qualification.yml) · [Microsoft evaluation media](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2019)
 
+If the disk modification time stays unchanged for 12 minutes before SSH is
+ready and the bootstrap log remains empty, the [QEMU script](../../.github/scripts/windows-vm.sh)
+retries Setup once on a fresh disk without Hyper-V enlightenments.
+Both attempts share the original 55-minute limit. An explicit bootstrap
+or test failure ends qualification.
+
+Windows Server 2019, 2022 and 2025 use a [shared validator](../../.github/scripts/windows-ctest-report.ps1)
+that requires both MSVC tests and seven native UCRT64 tests. It checks each
+test name and result, including `adc.login`. Missing, skipped or duplicate cases
+fail qualification. [Package tests](../../.github/scripts/windows-native.ps1)
+also cover console options with and without database support, installer
+configuration before service registration, the database schema version and
+both TLS 1.2 and 1.3 after failed and successful ADCS certificate rotation.
+
 Use the check name `Windows Server 2019 QEMU/KVM — Full Qualification` in the
 `Main Branch Protection` ruleset. The check verifies the source SHA, run ID and
 attempt, host and guest identity, and checksums for both reports and the CTest

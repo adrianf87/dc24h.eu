@@ -33,7 +33,7 @@ void TcpServer::Reactor::update_running_hub() {
             } catch (...) { /* The requester receives a failed handoff. */ }
         }
         job->cancelled = !job->completed;
-        job->done.notify_one();
+        job->done.release();
     }
     if (server.listener_state_.load() == ListenerState::cooldown && Clock::now() >= resume_accepting) { rearm_listeners(); }
 }

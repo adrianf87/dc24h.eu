@@ -35,11 +35,18 @@ void check_upgrade(SourceChecks& sources, const std::string& version) {
                    "Windows must use a separate inventory and matching migration levels");
     sources.check(".github/workflows/windows.yml",
                   {"windows-2022", "windows-2025", "20348", "26100", "contents: read",
-                   "persist-credentials: false", "security.unit", "security.negotiation",
+                   "persist-credentials: false", "windows-ctest-report.ps1 -Path build-msvc/msvc.xml -Suite Portable",
+                   "windows-ctest-report.ps1 -Path build-win/native.xml -Suite Native",
                    "panel.spec.ts", "DC24H_ENABLE_DATABASE=OFF", "windows-native.ps1",
                    "path: windows-build95", "--build build-win95"});
     sources.check(".github/workflows/windows-2019-qualification.yml",
                   {"windows-2019-full-qualification-", "Verify complete exact-head evidence"});
+    sources.check(".github/scripts/windows-vm-guest.ps1",
+                  {"-Path $msvcReport -Suite Portable", "-Path $nativeReport -Suite Native",
+                   "DC24H_ENABLE_DATABASE=OFF", "windows-native.ps1"});
+    sources.check(".github/scripts/windows-ctest-report.ps1",
+                  {"security.unit", "security.negotiation", "adc.identity", "adc.authentication",
+                   "adc.login", "logging.windows", "maxmind.platform"});
     sources.check(".github/scripts/windows-native.ps1", {"node --import tsx --test tests/remote-windows-http.test.ts"});
     sources.expect(manifest.at("hub_migration") == 15 && sources.sql_file_count("database/migrations") == 32,
                    "Build 96 native migration level differs from its manifest");

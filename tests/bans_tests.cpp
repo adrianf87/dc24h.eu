@@ -30,6 +30,20 @@ void unit(){
     require(canonical_subject(Kind::ip,"2001:DB8:ABCD::123/48")=="2001:db8:abcd::/48");
     require(canonical_subject(Kind::ip,"192.0.2.1/32")=="192.0.2.1");
     for(const auto value:{"192.0.2.0/024","192.0.2.0/-1","2001:db8::/129","::ffff:192.0.2.0/120","192.0.2.0/24/1"}){require(!canonical_subject(Kind::ip,value));}
+    fail_allocation = true;
+    const bool prefixes = narrower_address("192.0.2.0/24", "192.0.2.128/25") &&
+        narrower_address("192.0.2.128/25", "::ffff:192.0.2.255") &&
+        !narrower_address("192.0.2.128/25", "192.0.2.127") &&
+        !narrower_address("192.0.2.128/25", "192.0.2.128/25") &&
+        !narrower_address("192.0.2.128/25", "192.0.2.0/24") &&
+        narrower_address("2001:db8:8000::/33", "2001:db8:ffff::/48") &&
+        !narrower_address("2001:db8:8000::/33", "2001:db8:7fff::1") &&
+        narrower_address("::/0", "2001:db8::1") && !narrower_address("::/0", "192.0.2.1") &&
+        !narrower_address("0.0.0.0/0", "2001:db8::1") &&
+        !narrower_address("192.0.2.0/24", "invalid");
+    fail_allocation = false;
+    require(prefixes);
+    rejects(ErrorKind::invalid_record, [] { (void)narrower_address("192.0.2.1/24", "192.0.2.2"); });
     Directory networks({{Kind::ip,"192.0.2.0/24",30},{Kind::ip,"192.0.2.128/25",40},
         {Kind::ip,"2001:db8::/32",{}},{Kind::ip,"192.0.2.5",20}});
     fail_allocation=true;const auto network=networks.ip("::ffff:192.0.2.200",35),v6=networks.ip("2001:db8:ffff::1",100);fail_allocation=false;

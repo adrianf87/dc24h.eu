@@ -14,6 +14,7 @@
 #include <memory>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 #ifdef _WIN32
 #include <sddl.h>
 #endif
@@ -143,6 +144,54 @@ void update_schedule(const fs::path& root) {
     require(downloads == 1, "Automatic check ran before its next scheduled time");
 }
 
+void automatic_recovery(const fs::path& root) {
+    constexpr std::int64_t modified = 1796342400;
+    std::vector<std::string> fetched;
+    maxmind::Databases databases(root, [&](const std::string& url, const std::string&, bool head, int output,
+                                          std::chrono::seconds, std::size_t limit, const maxmind::Check&) -> maxmind::DownloadReply {
+        if (head) { return {200, {}, modified, 0}; }
+        for (const auto& edition : maxmind::editions) {
+            if (url.find(edition.name) == url.npos) { continue; }
+            fetched.emplace_back(edition.name);
+            const auto body = archive(edition.name, {}, false);
+            require(body.size() <= limit, "Fixture exceeds the MaxMind download limit");
+            maxmind::files::write_all(output, body);
+            return {200, {}, modified, body.size()};
+        }
+        throw std::runtime_error("Unexpected GeoLite2 download");
+    });
+    const auto current = [&] { return root / maxmind::files::read_current(root).value(); };
+    (void)databases.configure({{"action", "save"}, {"account_id", "42"}, {"license_key", "Fixture_Only_mmk"}});
+    databases.check_updates();
+    require(fetched.size() == maxmind::editions.size(), "Automatic installation did not fetch all editions");
+
+    for (const auto& invalid : {std::string{}, std::string(2049, ' ')}) {
+        const auto initial = current();
+        maxmind::files::replace_private_file(initial / "download-dates.json", invalid);
+        fetched.clear();
+        (void)databases.configure({{"action", "check"}});
+        databases.check_updates();
+        require(fetched.size() == maxmind::editions.size() && current() != initial &&
+                maxmind::read_json(current() / "download-dates.json").at(maxmind::city_edition.name) == modified,
+                "Invalid optional date cache prevented a fresh download");
+    }
+
+    const auto incomplete = current();
+    require(fs::remove(incomplete / "GeoLite2-City.mmdb"), "Cannot remove the fixture City database");
+    fetched.clear();
+    const auto queued = databases.configure({{"action", "check"}});
+    require(queued.at("databases").empty() && queued.at("automatic").at("state") == "queued",
+            "Missing edition prevented a repair request or exposed an incomplete catalog");
+    databases.check_updates();
+    require(fetched == std::vector<std::string>{maxmind::city_edition.name} && current() != incomplete &&
+            databases.status().at("databases").size() == maxmind::editions.size(),
+            "Automatic repair did not restore just the missing edition");
+
+    maxmind::files::replace_private_file(root / "automatic.json", "");
+    require(databases.status().at("automatic").at("state") == "unavailable",
+            "Empty private settings were accepted as a missing optional cache");
+}
+
 void write_location_database(const fs::path& generation, const maxmind::Edition& edition, std::string_view city) {
     const auto path = generation / (std::string(edition.name) + ".mmdb");
     const auto file = maxmind::files::create_file(path);
@@ -181,6 +230,7 @@ int main() {
         const TestDirectory directory;
         publication_recovery(directory.path / "recovery");
         update_schedule(directory.path / "schedule");
+        automatic_recovery(directory.path / "automatic");
         partial_location_startup(directory.path / "partial");
         const auto root = directory.path / "maxminddb";
         maxmind::Databases databases(root);

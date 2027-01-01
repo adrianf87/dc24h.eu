@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Check the same native and portable test suites on Windows Server 2019, 2022 and 2025. Exercise both hub packages, installer configuration, MariaDB migration status and ADCS with TLS 1.2 and 1.3.
+- Reject ambiguous Windows `--config` arguments and conflicting service token and ADC key paths, including TLS overrides on the command line.
+- Recover from an unreadable GeoLite2 download date cache and refresh a missing edition without exposing a partial catalog.
+- Avoid rebuilding the IP ban index for each overlapping range. Signal moderation completion or cancellation once and discard requests that expire before the reactor handles them.
 - Return a fixed unavailable response when the private password authority is unreachable or sends an invalid reply. Exercise bounded concurrent logins, anonymous refusals and recovery after 64 failed reads.
 - Require a single JSON content type on the native Stage IV private bridge and clear the bounded upstream response buffer when it is released.
 - Refuse query delimiters and inherited proxy mappings on the private Apache vhost. Align the Windows localhost gateway with the TLS 1.2 ECDHE and AEAD policy, and verify response content types during the HTTPS pilot.

@@ -46,6 +46,9 @@ void validate(const Settings& settings) {
         settings.api.request_timeout != api::Options{}.request_timeout)) {
         throw std::invalid_argument("Windows status uses a named pipe with a token file and default API limits");
     }
+    reject_alias(settings.api.token_file, {settings.source_file, settings.network.tls_certificate,
+        settings.network.tls_private_key, settings.database.password_file},
+        "Windows service tokens require distinct paths");
 #else
     api::validate(settings.api);
 #endif

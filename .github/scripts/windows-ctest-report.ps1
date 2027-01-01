@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $expected = @('security.unit', 'security.negotiation')
 if ($Suite -eq 'Native') {
-    $expected += 'adc.identity', 'adc.authentication', 'logging.windows', 'maxmind.platform'
+    $expected += 'adc.identity', 'adc.authentication', 'adc.login', 'logging.windows', 'maxmind.platform'
 }
 
 $report = [Xml.XmlDocument]::new()

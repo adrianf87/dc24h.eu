@@ -70,10 +70,14 @@ async function reloadTls(executable: string, directory: string, listener: string
   const renewedKey = readFileSync(join(directory, "renewed.key"));
   const command = ["--reload-tls", join(directory, "api.token")];
   async function connectWith(ca: Buffer) {
-    const socket = secureConnect({ host: listener, port, ca, servername: "localhost" });
-    socket.setTimeout(8000, () => socket.destroy(new Error("TLS handshake timed out")));
-    try { await once(socket, "secureConnect"); }
-    finally { socket.destroy(); }
+    for (const version of ["TLSv1.2", "TLSv1.3"] as const) {
+      const socket = secureConnect({ host: listener, port, ca, servername: "localhost", minVersion: version, maxVersion: version });
+      socket.setTimeout(8000, () => socket.destroy(new Error("TLS handshake timed out")));
+      try {
+        await once(socket, "secureConnect");
+        assert.equal(socket.getProtocol(), version);
+      } finally { socket.destroy(); }
+    }
   }
   try {
     assert.throws(() => execFileSync(executable, ["--reload-tls", join(directory, "wrong.token")], { stdio: "ignore", timeout: 5000 }));

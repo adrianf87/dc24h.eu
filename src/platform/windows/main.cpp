@@ -299,7 +299,14 @@ int entry(int argc, wchar_t** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::wstring_view arg = argv[i];
         if (arg == L"--version" && argc == 2) { std::cout << "dc24h.eu " << version << '\n'; return 0; }
-        if (arg == L"--config" && config_file.empty() && ++i < argc) { config_file = utf8(argv[i]); }
+        if (arg == L"--config") {
+            const std::wstring_view path = i + 1 < argc ? argv[i + 1] : L"";
+            if (!config_file.empty() || path.empty() || path.starts_with(L"--")) {
+                throw std::invalid_argument("Provide --config only once with a file");
+            }
+            config_file = utf8(path);
+            ++i;
+        }
         else if (arg == L"--service") { as_service = true; }
         else if (arg == L"--check-config" && mode == Mode::run) { mode = Mode::check_config; }
         else if ((arg == L"--migrate" || arg == L"--migrate-database") && mode == Mode::run) { mode = Mode::migrate; }

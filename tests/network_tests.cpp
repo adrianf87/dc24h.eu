@@ -617,6 +617,42 @@ void apply_live_preferences_before_input(dc24h::logging::Logger& logger) {
             "Login greeting used preferences older than the first input");
 }
 
+void moderation_deadline_and_recovery(dc24h::logging::Logger& logger) {
+    FaultFixture fixture{.fault = Fault::moderation};
+    dc24h::network::Options options;
+    options.listeners = {{"127.0.0.1", 0}};
+    dc24h::network::TcpServer server(logger, options);
+    std::promise<void> resume;
+    auto gate = resume.get_future();
+    bool hold_first_request = true;
+    bool late_action = false;
+    fixture.after_wait = [&](std::span<const epoll_event> events) {
+        if (!hold_first_request ||
+            std::ranges::none_of(events, [](const epoll_event& event) { return event.data.u64 == 0; })) { return; }
+        hold_first_request = false;
+        fixture.waiting_for_moderation = false;
+        require(gate.wait_for(5s) == std::future_status::ready, "Moderation caller missed its deadline");
+    };
+
+    std::exception_ptr error;
+    auto worker = run_with_faults(server, fixture, error);
+    wait_for([&] { return fixture.waiting_for_moderation.load(); }, "Moderation reactor never became ready");
+    const auto started = std::chrono::steady_clock::now();
+    const bool completed = server.run_moderation([&](dc24h::adc::LoginHub&) { late_action = true; });
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    resume.set_value();
+    wait_for([&] { return fixture.waiting_for_moderation.load(); }, "Moderation reactor did not resume");
+    const bool failed = server.run_moderation([](dc24h::adc::LoginHub&) { throw std::runtime_error("fixture"); });
+    std::thread::id owner;
+    const bool recovered = server.run_moderation([&](dc24h::adc::LoginHub&) { owner = std::this_thread::get_id(); });
+    const auto expected = worker.get_id();
+    server.request_stop();
+    worker.join();
+    if (error) { std::rethrow_exception(error); }
+    require(!completed && elapsed >= 1s && !late_action, "Expired moderation request ran or returned too early");
+    require(!failed && recovered && owner == expected, "Moderation did not recover on the reactor thread");
+}
+
 void cancel_moderation_before_draining(dc24h::logging::Logger& logger, bool reactor_failure) {
     FaultFixture fixture{.fault = Fault::moderation};
     dc24h::network::Options options;
@@ -871,6 +907,7 @@ int main() {
         consistent_statistics_during_admission(logger);
         exceptional_session_cleanup(logger);
         apply_live_preferences_before_input(logger);
+        moderation_deadline_and_recovery(logger);
         cancel_moderation_before_draining(logger, false);
         cancel_moderation_before_draining(logger, true);
         fatal_admission_accounting(logger);

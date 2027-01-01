@@ -4,6 +4,13 @@ Build 96 targets Windows Server 2019, 2022 and 2025 x64. The native hub shares C
 
 The Windows profile supports native hub and WebAdmin services, offline backup and recovery, and deployment of renewed ADCS certificates. Stage IV supports account and ban management, live moderation and configuration, and host maintenance. Private Remote WebAdmin supports TOTP and WebAuthn with NTFS-backed state. [Stage IV service setup](STAGE_IV_DEDICATED_SERVICE.md) · [Remote WebAdmin setup](REMOTE_GATEWAY.md)
 
+### Differences between Windows Server releases
+
+Builds 17763 (2019), 20348 (2022) and 26100 (2025) share the same [package profile](../../packaging/windows/profile.json). The package variant and configuration determine which hub features are available. Choose the MariaDB Connector/C package for SQL, accounts and database-backed administration on all three systems.
+
+- The hub uses OpenSSL 3 or later for ADCS with TLS 1.2 and TLS 1.3. [Windows Schannel](https://learn.microsoft.com/en-us/windows/win32/secauthn/protocols-in-tls-ssl--schannel-ssp-) supports TLS 1.3 starting with Windows Server 2022. ADCS needs no changes to Schannel settings on Server 2019. Check the TLS library of any external HTTPS proxy in front of WebAdmin separately.
+- The Build 95 installer supported only 2022 and 2025. Start new installations on 2019 with Build 96. The 2019 upgrade test starts the service from verified Build 95 files and exercises the Build 96 installer for upgrade and rollback.
+
 ## Build from one checkout
 
 Use Node.js 24 and PowerShell 7.4 or newer. From the repository root build the React/TypeScript panel and the local Node adapter.
@@ -185,7 +192,7 @@ Provisioning both `-EnableMaintenance` and `-EnableHubControl` also enables the 
 
 ## Configuration
 
-Use `--config FILE` for the console. Copy the packaged `dc24h.ini.example` to a UTF-8 `dc24h.ini` for INI mode. Run `dc24h.exe --config dc24h.ini --check-config` before startup. The managed service starts with [dc24h.example.json](../../packaging/windows/dc24h.example.json). Relative paths resolve from the configuration directory. Run `Restart-Service dc24h` after changing service settings.
+Specify `--config FILE` at most once in console mode. Use distinct files for tokens, the ADC authentication key and the database password. Copy the packaged `dc24h.ini.example` to a UTF-8 `dc24h.ini` for INI mode. Run `dc24h.exe --config dc24h.ini --check-config` before startup. The managed service starts with [dc24h.example.json](../../packaging/windows/dc24h.example.json). Relative paths resolve from the configuration directory. Run `Restart-Service dc24h` after changing service settings.
 
 - To use INI protocol policy in the managed service, add `"protocol_file": "hub-policy.ini"` to the JSON. Move `address`, `adc_port`, `adcs_port`, `max_connections`, `hub_name` and `tls_timeout_seconds` to the corresponding INI sections. Repeat `listen` or `adcs_listen` for simultaneous IPv4 and IPv6. Keep the TLS paths, private API token and MariaDB credentials in JSON. Put the INI and its referenced files under `%ProgramData%\dc24h` to include them in the backup.
 - INI settings cover user and share limits, MOTD, chat, search, transfer and role policies and Hublist registration. The hub reads separate profile and Hublist files at startup. Restart the hub to apply edits to those files.
@@ -194,5 +201,5 @@ Use `--config FILE` for the console. Copy the packaged `dc24h.ini.example` to a 
 - Use `dc24h.exe --config FILE --backup-database FILE` and `--restore-database FILE` for the shared native hub database format. Write to a private NTFS directory and restore into a prepared empty hub database. The managed `backup.ps1` workflow also saves the dependent Stage IV and Remote WebAdmin state.
 - Set `address` to an IPv4 or IPv6 literal. Set `adc_port` to zero for TLS only. For ADCS set a distinct positive `adcs_port`, `certificate` to a PEM server chain, and `private_key` to its protected PEM key. Keep at least one listener. The default TLS handshake timeout is 10 seconds.
 - Console mode can omit `api_token_file`. The installed profile needs the generated 64-hex-character token for its health check. Test it with `dc24h.exe --status PATH_TO_TOKEN`.
-- For local MariaDB add a `database` object with `name`, `user`, `port`, and `password_file`. Use a TLS-capable server such as the tested MariaDB 11.4.14. For a new empty hub database, stop the hub and run `dc24h.exe --config FILE --migrate` with migration privileges. Normal startup requires clean hub schema 15. WebAdmin migration 11 remains the Stage IV compatibility marker. Windows status does not need the Stage IV database.
+- For local MariaDB add a `database` object with `name`, `user`, `port`, and `password_file`. Use a TLS-capable server such as the tested MariaDB 11.4.14. For a new empty hub database, stop the hub and run `dc24h.exe --config FILE --migrate` with migration privileges. The `--migrate-database` command is an alias for `--migrate`. Use `--check-database` to test connectivity and `--database-status` to inspect the schema version, pending migrations and dirty flag. Normal startup requires clean hub schema 15. WebAdmin migration 11 remains the Stage IV compatibility marker. Windows status does not need the Stage IV database.
 - For registered accounts add `account_key_file` to `database` and enable ADCS. Use the existing protected 64-character lowercase hex key matching the enrolled credentials. Account and ban snapshots refresh on a SQL worker. A failed account refresh suspends registered access until revalidation.

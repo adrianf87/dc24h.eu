@@ -44,6 +44,20 @@ starego huba przez SCM. Instalator kandydata wykonuje plan aktualizacji,
 wycofanie po nieudanym starcie i poprawną aktualizację.
 [Workflow](../../.github/workflows/windows-2019-qualification.yml) · [Obraz ewaluacyjny Microsoft](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2019)
 
+Jeżeli przed uruchomieniem SSH przez 12 minut nie zmieni się czas zapisu dysku
+i dziennik przygotowania gościa pozostanie pusty, [skrypt QEMU](../../.github/scripts/windows-vm.sh)
+raz ponowi instalację na pustym dysku bez dodatkowych funkcji Hyper-V.
+Obie próby mają wspólny limit 55 minut. Jawny błąd przygotowania gościa
+lub testów kończy kwalifikację.
+
+Na Windows Server 2019, 2022 i 2025 [wspólny walidator](../../.github/scripts/windows-ctest-report.ps1)
+wymaga obu testów MSVC oraz siedmiu testów natywnych UCRT64. Sprawdza nazwy
+i wyniki każdego testu, w tym `adc.login`. Brak, pominięcie lub powtórzenie
+testu zatrzymuje kwalifikację. [Testy zainstalowanego pakietu](../../.github/scripts/windows-native.ps1)
+sprawdzają też opcje CLI w wariantach z bazą i bez niej, konfigurację instalatora
+przed rejestracją usług, wersję schematu oraz TLS 1.2 i 1.3 po nieudanej
+i udanej wymianie certyfikatu ADCS.
+
 W rulesecie `Main Branch Protection` użyj nazwy kontroli
 `Windows Server 2019 QEMU/KVM — Full Qualification`. Kontrola sprawdza SHA źródła,
 ID przebiegu, numer próby, tożsamość hosta i gościa oraz sumy kontrolne obu raportów

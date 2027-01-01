@@ -25,6 +25,13 @@ evidence=$(realpath "$2")
 work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/dc24h-windows.XXXXXX")
 pid=
 phase='prepare the guest'
+stop_guest() {
+  if [[ -n $pid ]]; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    pid=
+  fi
+}
 cleanup() {
   local status=$?
   if (( status != 0 )); then
@@ -39,10 +46,7 @@ cleanup() {
     } > "$evidence/failure.log" || true
     cat -- "$evidence/failure.log" >&2 || true
   fi
-  if [[ -n $pid ]]; then
-    kill "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-  fi
+  stop_guest
   rm -rf -- "$work"
 }
 trap cleanup EXIT
@@ -101,19 +105,23 @@ if (( vcpus > 8 )); then vcpus=8; fi
 guest_mib=$(awk '/^MemAvailable:/ {print int($2/1024)-3072}' /proc/meminfo)
 (( guest_mib >= 6144 )) || fail 'Insufficient host memory for the Windows guest'
 if (( guest_mib > 12288 )); then guest_mib=12288; fi
-qemu-img create -f qcow2 "$work/guest.qcow2" 80G
-printf 'Starting Windows Server 2019 with KVM, %s vCPUs and %s MiB memory\n' "$vcpus" "$guest_mib"
 port=22219
-qemu-system-x86_64 -accel kvm -machine pc \
-  -cpu host,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-time,hv-vpindex,hv-synic,hv-stimer \
-  -smp "$vcpus,sockets=1,cores=$vcpus,threads=1" -m "$guest_mib" \
-  -drive "file=$work/guest.qcow2,if=ide,index=0,format=qcow2,cache=none,aio=native,discard=unmap" \
-  -drive "file=$iso,if=ide,index=2,media=cdrom,format=raw,readonly=on" \
-  -drive "file=$work/seed.iso,if=ide,index=3,media=cdrom,format=raw,readonly=on" \
-  -boot order=c,once=d -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:$port-:22" \
-  -device e1000e,netdev=net0 -display none -serial "file:$work/bootstrap.log" \
-  -monitor "unix:$work/monitor,server=on,wait=off" > "$evidence/vm.log" 2>&1 &
-pid=$!
+start_guest() {
+  local cpu=$1
+  qemu-img create -f qcow2 "$work/guest.qcow2" 80G
+  : > "$work/bootstrap.log"
+  printf 'Starting Windows Server 2019 with KVM, %s vCPUs, %s MiB memory, CPU %s\n' "$vcpus" "$guest_mib" "$cpu"
+  qemu-system-x86_64 -accel kvm -machine pc \
+    -cpu "$cpu" -smp "$vcpus,sockets=1,cores=$vcpus,threads=1" -m "$guest_mib" \
+    -drive "file=$work/guest.qcow2,if=ide,index=0,format=qcow2,cache=none,aio=native,discard=unmap" \
+    -drive "file=$iso,if=ide,index=2,media=cdrom,format=raw,readonly=on" \
+    -drive "file=$work/seed.iso,if=ide,index=3,media=cdrom,format=raw,readonly=on" \
+    -boot order=c,once=d -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:$port-:22" \
+    -device e1000e,netdev=net0 -display none -serial "file:$work/bootstrap.log" \
+    -monitor "unix:$work/monitor,server=on,wait=off" >> "$evidence/vm.log" 2>&1 &
+  pid=$!
+}
+start_guest host,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-time,hv-vpindex,hv-synic,hv-stimer
 
 printf '[127.0.0.1]:%s %s\n' "$port" "$(cat "$work/host.pub")" > "$work/known_hosts"
 ssh_opts=(-i "$work/client" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=5
@@ -124,6 +132,12 @@ ready=0
 boot_timeout_minutes=55
 boot_deadline=$((SECONDS + boot_timeout_minutes * 60))
 boot_failure="Windows Setup and guest SSH did not become ready in $boot_timeout_minutes minutes"
+# A nested guest can stall at the Windows logo before Setup reaches first logon.
+# Give an active installation its full budget. Retry a stalled boot only once,
+# on a clean disk without Hyper-V enlightenments, within the original deadline.
+retried=0
+last_write=$(stat -c %y "$work/guest.qcow2")
+last_progress=$SECONDS
 while (( SECONDS < boot_deadline )); do
   kill -0 "$pid" 2>/dev/null || fail 'QEMU terminated before the guest was ready'
   if ssh -p "$port" "${ssh_opts[@]}" "$remote" 'cmd.exe /c exit 0' >"$work/ssh-ready.log" 2>&1; then
@@ -133,6 +147,19 @@ while (( SECONDS < boot_deadline )); do
   if grep -Fq 'Windows bootstrap failed (' "$work/bootstrap.log"; then
     boot_failure='Windows bootstrap stopped before SSH was ready'
     break
+  fi
+  if (( ! retried )) && [[ ! -s $work/bootstrap.log ]]; then
+    disk_write=$(stat -c %y "$work/guest.qcow2")
+    if [[ $disk_write != "$last_write" ]]; then
+      last_write=$disk_write
+      last_progress=$SECONDS
+    elif (( SECONDS - last_progress >= 12 * 60 )); then
+      printf 'No disk writes or bootstrap output for 12 minutes. Retrying Windows Setup with the host CPU.\n'
+      stop_guest
+      rm -f -- "$work/guest.qcow2" "$work/monitor"
+      retried=1
+      start_guest host
+    fi
   fi
   sleep 5
 done

@@ -42,9 +42,12 @@ json catalog_status(const fs::path& root) {
             if (private_directory(current)) {
                 json databases = json::array();
                 for (const auto& edition : editions) {
-                    databases.push_back(metadata(current / (std::string(edition.name) + ".mmdb"), edition));
+                    const auto path = current / (std::string(edition.name) + ".mmdb");
+                    // Report only complete sets. A missing edition can be restored by the next check.
+                    if (fs::symlink_status(path).type() == fs::file_type::not_found) { break; }
+                    databases.push_back(metadata(path, edition));
                 }
-                return databases;
+                if (databases.size() == editions.size()) { return databases; }
             }
         } catch (const std::exception&) {
             // A separate maintenance process can publish while we read metadata.

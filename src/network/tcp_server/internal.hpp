@@ -20,13 +20,13 @@
 #include <cerrno>
 #include <charconv>
 #include <chrono>
-#include <condition_variable>
 #include <exception>
 #include <limits>
 #include <map>
 #include <memory>
 #include <new>
 #include <optional>
+#include <semaphore>
 #include <stdexcept>
 #include <system_error>
 #include <unordered_map>
@@ -189,7 +189,7 @@ struct TcpServer::ModerationJob {
     std::function<void(adc::LoginHub&)> action;
     const tcp_detail::Clock::time_point deadline{tcp_detail::Clock::now() + std::chrono::milliseconds(1500)};
     std::mutex mutex;
-    std::condition_variable done;
+    std::binary_semaphore done{0};
     bool completed{false};
     bool cancelled{false};
     explicit ModerationJob(std::function<void(adc::LoginHub&)> operation) : action(std::move(operation)) {}

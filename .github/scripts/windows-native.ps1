@@ -175,13 +175,60 @@ address = adcs://hub.example.invalid:1512
 '@ | Set-Content -LiteralPath "$root/hublist.ini" -Encoding utf8NoBOM
 $checked = & $noDbHub --config "$root/hublist.ini" --check-config
 if ($LASTEXITCODE -or $checked -ne 'Configuration OK') { throw 'Windows rejected the Hublist registration settings' }
-$configuration = & $noDbHub --config "$root/hublist.ini" --listen 127.0.0.1:1511 --max-users 256 --show-configuration
-if ($LASTEXITCODE) { throw 'Windows rejected the shared configuration command or its overrides' }
-$configuration = $configuration | ConvertFrom-Json
-if ($configuration.mode -cne 'hub' -or $configuration.database.enabled) { throw 'Unexpected Windows configuration summary' }
+# Pass every shared console override to both packaged hubs, including repeated IPv4/IPv6 listeners.
+$overrides = @(
+    '--config', "$root/hublist.ini", '--listen', '127.0.0.1:1511', '--listen', '[::1]:1511',
+    '--adcs-listen', '127.0.0.1:1512', '--adcs-listen', '[::1]:1512',
+    '--tls-cert', "$root/server.pem", '--tls-key', "$root/server.key",
+    '--max-connections', '512', '--max-sessions', '384', '--max-users', '256', '--idle-timeout', '300',
+    '--log-file', "$root/transport-logs/overrides.log", '--log-level', 'warning',
+    '--log-chat', 'off', '--log-connections', 'on', '--language', 'pl',
+    '--max-per-ip', '16', '--accepts-per-minute', '120', '--frames-per-second', '30',
+    '--max-invalid-frames', '3', '--tls-handshake-timeout', '17', '--partial-frame-timeout', '7',
+    '--discard-timeout', '8'
+)
+foreach ($binary in $hub, $noDbHub) {
+    $checked = & $binary @overrides --check-config
+    if ($LASTEXITCODE -or $checked -cne 'Configuration OK') { throw 'Windows rejected the console overrides' }
+    $configuration = & $binary @overrides --show-configuration
+    if ($LASTEXITCODE) { throw 'Windows rejected the configuration summary' }
+    $configuration = $configuration | ConvertFrom-Json
+    if ($configuration.mode -cne 'hub' -or $configuration.database.enabled -or
+        $configuration.authentication.tls_handshake_timeout_seconds -ne 17) {
+        throw 'Unexpected Windows configuration summary'
+    }
+    # Both files are valid on their own. Never combine one profile's credentials with another's listeners.
+    foreach ($arguments in @(
+        @('--config', "$root/example.ini", '--config', "$root/hublist.ini", '--check-config'),
+        @('--check-config', '--config'),
+        @('--config', '--check-config'),
+        @('--config', '', '--check-config')
+    )) {
+        $message = & $binary @arguments 2>&1
+        if ($LASTEXITCODE -ne 1 -or "$message" -cne 'Provide --config only once with a file') {
+            throw 'Windows did not reject an ambiguous configuration argument'
+        }
+    }
+}
 $settings = @{
     adc_port = 16117; adcs_port = 16118; certificate = 'server.pem'; private_key = 'server.key'
     api_token_file = 'api.token'; tls_timeout_seconds = 1
+}
+$probe = $settings.Clone()
+$probe.gateway_token_file = 'brama-Łódź.token'
+$profilePath = Join-Path $root 'Łódź próba.json'
+$probe | ConvertTo-Json | Set-Content -LiteralPath $profilePath -Encoding utf8NoBOM
+$checked = & $noDbHub --config $profilePath --tls-key "$root/server.key" --check-config
+if ($LASTEXITCODE -or $checked -cne 'Configuration OK') { throw 'Windows rejected valid Unicode paths' }
+$message = & $noDbHub --config $profilePath --tls-key "$root/BRAMA-ŁÓDŹ.TOKEN" --show-configuration 2>&1
+if ($LASTEXITCODE -ne 1 -or "$message" -cne 'Windows service tokens require distinct paths') {
+    throw 'TLS override reused a Windows gateway token'
+}
+$probe.gateway_token_file = "gateway`0.token"
+$probe | ConvertTo-Json | Set-Content -LiteralPath $profilePath -Encoding utf8NoBOM
+$message = & $noDbHub --config $profilePath --show-configuration 2>&1
+if ($LASTEXITCODE -ne 1 -or "$message" -cne 'Configuration path contains invalid UTF-8 or formatting characters') {
+    throw 'Windows accepted a truncated JSON path'
 }
 $settings | ConvertTo-Json | Set-Content "$root/config.json" -Encoding utf8NoBOM
 npm --prefix webadmin run test:integration -- $noDbHub $root
@@ -203,6 +250,7 @@ if ((Get-FileHash $archive).Hash -ne '9d9b410eb7b65f6616f29d933d76ee90cf7af4ba17
 }
 Expand-Archive $archive -DestinationPath $root
 $bin = "$root/mariadb-$version-winx64/bin"
+& "$PSScriptRoot/windows-setup-check.ps1" -Package $full -Fixture $root -MariaDbBin $bin
 $password = Get-Content -Raw "$root/db.password"
 & "$bin/mariadb-install-db.exe" "--datadir=$root/data" "--password=$password" --port=16119 --silent
 if ($LASTEXITCODE) { throw 'MariaDB bootstrap failed' }
@@ -225,9 +273,20 @@ GRANT ALL ON dc24h.* TO 'dc24h'@'127.0.0.1';
     Remove-Item Env:MYSQL_PWD
     $settings.database = @{ user = 'dc24h'; name = 'dc24h'; port = 16119; password_file = 'db.password' }
     $settings | ConvertTo-Json | Set-Content "$root/config.json" -Encoding utf8NoBOM
-    foreach ($expected in $candidateProfile.hub_migration, 0) {
-        $message = & $hub --config "$root/config.json" --migrate
-        if ($LASTEXITCODE -or $message -ne "Applied migrations $expected") { throw 'Unexpected migration result' }
+    $message = & $noDbHub --config "$root/config.json" --check-database 2>&1
+    if ($LASTEXITCODE -ne 1 -or "$message" -cne 'This hub was built without MariaDB') {
+        throw 'The database-free hub accepted a database profile or failed unexpectedly'
+    }
+    $message = & $hub --config "$root/config.json" --check-database
+    if ($LASTEXITCODE -or $message -cne 'Database connection OK') { throw 'Windows database check failed' }
+    $level = $candidateProfile.hub_migration
+    $message = & $hub --config "$root/config.json" --migrate
+    if ($LASTEXITCODE -or $message -cne "Applied migrations $level") { throw 'Unexpected migration result' }
+    $message = & $hub --config "$root/config.json" --migrate-database
+    if ($LASTEXITCODE -or $message -cne 'Applied migrations 0') { throw 'Repeated migration changed the schema' }
+    $message = & $hub --config "$root/config.json" --database-status
+    if ($LASTEXITCODE -or $message -cne "Database schema version=$level latest=$level pending=0 dirty=no") {
+        throw 'Windows database migration status does not match the package'
     }
     # Provision an Owner with the installed command and distinct private credentials.
     $owner = "$full/payload/bin/dc24h-owner.exe"
@@ -240,10 +299,41 @@ name = dc24h
 user = dc24h
 password_file = db.password
 '@ | Set-Content -LiteralPath "$root/maintenance.ini" -Encoding utf8NoBOM
+    $ini = Get-Content -Raw -LiteralPath "$root/maintenance.ini"
+    foreach ($token in 'api.token', 'DB.PASSWORD') {
+        Set-Content -LiteralPath "$root/probe.ini" -Encoding utf8NoBOM -Value @($ini, '[api]', 'enabled = on', "token_file = $token")
+        $message = & $hub --config "$root/probe.ini" --show-configuration 2>&1
+        if ($token -ceq 'api.token') {
+            if ($LASTEXITCODE -or !("$message" | ConvertFrom-Json).database.enabled) { throw 'Windows refused distinct INI credentials' }
+        } elseif ($LASTEXITCODE -ne 1 -or "$message" -cne 'Windows service tokens require distinct paths') {
+            throw 'Windows INI profile did not separate the API token'
+        }
+    }
     New-TestSecret "$root/owner.password"
     New-TestSecret "$root/owner.adc-password"
     [IO.File]::WriteAllText("$root/owner.adc-key", [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant())
     Protect-Secret "$root/owner.adc-key"
+    $probe = $settings.Clone()
+    $probe.database = $settings.database.Clone()
+    $probe.database.account_key_file = 'owner.adc-key'
+    $probe | ConvertTo-Json | Set-Content "$root/probe.json" -Encoding utf8NoBOM
+    & $hub --config "$root/probe.json" --check-config
+    if ($LASTEXITCODE) { throw 'Windows refused a JSON profile with distinct credentials' }
+    foreach ($alias in 'API.TOKEN', './db.password', 'server.key') {
+        $probe.database.account_key_file = $alias
+        $probe | ConvertTo-Json | Set-Content "$root/probe.json" -Encoding utf8NoBOM
+        $message = & $hub --config "$root/probe.json" --show-configuration 2>&1
+        if ($LASTEXITCODE -ne 1 -or "$message" -cne 'ADC authentication key must use a separate private file') {
+            throw 'Windows JSON profile did not separate the ADC authentication key'
+        }
+    }
+    $probe.database.Remove('account_key_file')
+    $probe.api_token_file = 'DB.PASSWORD'
+    $probe | ConvertTo-Json | Set-Content "$root/probe.json" -Encoding utf8NoBOM
+    $message = & $hub --config "$root/probe.json" --show-configuration 2>&1
+    if ($LASTEXITCODE -ne 1 -or "$message" -cne 'Windows service tokens require distinct paths') {
+        throw 'Windows JSON profile did not separate the API token'
+    }
     $provisioned = & $owner --config "$root/maintenance.ini" --bootstrap WinOwner --password-file "$root/owner.password" --confirm-stopped
     if ($LASTEXITCODE -or ($provisioned | Select-Object -Last 1) -notmatch '^owner_id=[1-9]\d* owner_revision=1$') {
         throw 'Windows Owner bootstrap failed'
@@ -587,10 +677,13 @@ token_file = stage4.token
     Push-Location webadmin
     try {
         if ($StagedPackages) { $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE = '1' }
+        $env:DC24H_TEST_OPENSSL = Join-Path $runtime 'openssl.exe'
+        & $env:DC24H_TEST_OPENSSL version
+        if ($LASTEXITCODE) { throw 'Windows WebAdmin TLS tests require UCRT64 OpenSSL' }
+        node --import tsx --test tests/windows-local-accounts.test.ts tests/windows-maintenance.test.ts `
+            tests/windows-stage4-database.test.ts tests/windows-stage4-runtime.test.ts
+        if ($LASTEXITCODE) { throw 'Windows WebAdmin account, maintenance or Stage IV contracts failed' }
         if ($QualifyRemoteWebAdmin) {
-            $env:DC24H_TEST_OPENSSL = Join-Path $runtime 'openssl.exe'
-            & $env:DC24H_TEST_OPENSSL version
-            if ($LASTEXITCODE) { throw 'Windows Remote WebAdmin TLS fixture requires UCRT64 OpenSSL' }
             node --import tsx --test tests/remote-windows-http.test.ts
             if ($LASTEXITCODE) { throw 'Windows Remote WebAdmin HTTPS contract failed' }
         }

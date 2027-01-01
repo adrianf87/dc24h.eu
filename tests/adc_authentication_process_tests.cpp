@@ -232,7 +232,8 @@ struct Config {
            bool require_tls = true, std::string_view policy = {}, unsigned login_timeout = 2);
     void append(std::string_view text) const;
     void enable_api();
-    Json api(std::string_view path = "/api/v1/status", const Form& form = {}, int status = 200) const;
+    Json api(std::string_view path = "/api/v1/status", const Form& form = {}, int status = 200,
+             std::source_location where = std::source_location::current()) const;
 
     const TestDirectory directory;
     const fs::path ini;
@@ -425,7 +426,8 @@ void Config::enable_api() {
     append("\n[api]\nenabled=on\nsocket=admin.sock\ntoken_file=admin.token\n");
 }
 
-Json Config::api(std::string_view path, const Form& form, int status) const {
+Json Config::api(std::string_view path, const Form& form, int status, std::source_location where) const {
+    const auto started = std::chrono::steady_clock::now();
     const auto peer = Socket::local(api_socket);
     peer.timeout(4s);
     std::string request = std::string(form.empty() ? "GET " : "POST ") + std::string(path) +
@@ -444,11 +446,16 @@ Json Config::api(std::string_view path, const Form& form, int status) const {
                   std::to_string(body.size()) + "\r\n\r\n" + body);
     }
     const auto reply = peer.read_all();
-    require(reply.starts_with("HTTP/1.1 " + std::to_string(status) + " "),
-        "Expected HTTP " + std::to_string(status) + " for " + std::string(path) + ", got " +
-            reply.substr(0, reply.find("\r\n")));
+    // Several steps use the same endpoint. Identify the caller without dumping the reply or submitted data.
+    if (!reply.starts_with("HTTP/1.1 " + std::to_string(status) + " ")) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
+        const auto code = reply.starts_with("HTTP/1.1 ") ? reply.substr(9, 3) : std::string{};
+        const bool numeric = code.size() == 3 && code.find_first_not_of("0123456789") == code.npos;
+        require(false, "Expected HTTP " + std::to_string(status) + " for " + std::string(path) + ", got " +
+            (numeric ? code : "invalid status") + " after " + std::to_string(elapsed.count()) + " ms", where);
+    }
     const auto body = reply.find("\r\n\r\n");
-    require(body != reply.npos, "Incomplete fixture HTTP response");
+    require(body != reply.npos, "Incomplete fixture HTTP response", where);
     return Json::parse(reply.substr(body + 4), nullptr, false);
 }
 

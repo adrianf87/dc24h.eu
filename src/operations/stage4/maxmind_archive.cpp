@@ -415,6 +415,8 @@ std::pair<bool, bool> prepare_downloads(const json& settings, const fs::path& cu
             }
         } catch (const json::exception&) {
             // The optional HTTP cache can be rebuilt from the next successful download.
+        } catch (const std::runtime_error&) {
+            // A private read also rejects empty, oversized or untrusted files. Never use their dates.
         }
     }
     json dates = json::object();
