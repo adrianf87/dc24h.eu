@@ -83,8 +83,10 @@ bool Server::Impl::service(Peer& peer, short events) {
         return false;
     }
     if ((events & (POLLERR | POLLNVAL)) != 0) { return false; }
-    if (peer.output.empty() && (events & (POLLIN | POLLHUP)) != 0 && !receive(peer)) { return false; }
-    if (!peer.output.empty() && (events & (POLLOUT | POLLHUP)) != 0) {
+    const bool reading = peer.output.empty();
+    if (reading && (events & (POLLIN | POLLHUP)) != 0 && !receive(peer)) { return false; }
+    // Try the nonblocking write before another handler can occupy the worker.
+    if (!peer.output.empty() && (reading || (events & (POLLOUT | POLLHUP)) != 0)) {
         const auto count = ::send(peer.fd.get(), peer.output.data() + peer.sent, peer.output.size() - peer.sent, MSG_NOSIGNAL);
         if (count == 0) { return false; }
         if (count < 0) { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }

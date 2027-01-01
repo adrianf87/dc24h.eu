@@ -175,6 +175,14 @@ Plan reads the installed version and verifies the files the upgrade will replace
 4. Only after successful rehearsal drop/recreate production SQL using the qualified clean-schema dump and compare restored data before reconciling grants with bootstrap. Preserve installation ID, Owners, private keys, data and version history. A changed Git SHA records an upgrade even with the same label. No activation.
 5. On handled failure after publication starts, attempt recovery of original SQL and file archive, quarantine failed installed files and restore the exact saved grants and verify the previous hub's database status. SIGKILL, host failure or failed recovery require manual matched restore. A journal status is not service-health proof. Never restart on partial state.
 
+SIGINT and SIGTERM interrupt the source database queries, SQL dumps, and file archive
+commands used for preparation. The installer lets an in-progress SQL write finish
+before handling the interruption. The MariaDB CLI limits each metadata or
+InnoDB lock wait to 30 seconds. The installer synchronizes the parent directory
+of the recovery location before publishing backups. File rollback flushes the affected
+filesystems after comparison with the archive. Verify the journal and recorded hashes before using
+a bundle from an interrupted upgrade.
+
 ## Qualification limits
 
 Not yet qualified on a real MariaDB/systemd pair. Requires A/B upgrades, injected failures at each phase, privilege/file verification and live ADC/ADCS/WebAdmin checks after controlled restart. No automatic config changes or custom DDL; complex grants and crash recovery need separate verification. Offline preparation is not production approval.

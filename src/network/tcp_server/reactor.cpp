@@ -29,22 +29,24 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     Fd epoll;
     std::vector<Fd> listeners;
     Connections connections;
-    // On failure close admission before RAII releases any listener or client.
+    // Gate admission and notify the rest of the hub once, including startup failure.
     struct ReactorExit {
         TcpServer& server;
         const std::function<void()>& draining;
         int exceptions{std::uncaught_exceptions()};
         bool begun{};
-        void begin() {
+        void stop_admission() noexcept {
             begun = true;
             server.listener_state_.store(ListenerState::inactive);
             server.cancel_moderation();
+        }
+        void notify_draining() {
             if (draining) { draining(); }
         }
         void on_failure() noexcept {
-            if (!begun) {
-                try { begin(); } catch (...) { /* Preserve the reactor error. */ }
-            }
+            if (begun) { return; }
+            stop_admission();
+            try { notify_draining(); } catch (...) { /* Preserve the reactor error. */ }
         }
         ~ReactorExit() {
             if (std::uncaught_exceptions() > exceptions) { on_failure(); }
@@ -162,6 +164,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             }
         }
         reactor.update_access_policy();
+        login.expire_ip_exceptions();
         reactor.update_live_settings();
     };
 
@@ -205,8 +208,9 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         if (!drain_deadline) {
             if (!stop_.stop_requested() && login.poll_hub_commands()) { restart_requested_ = true; }
             if (stop_.stop_requested() || restart_requested_) {
-                reactor_exit.begin();
+                reactor_exit.stop_admission();
                 listeners.clear();
+                reactor_exit.notify_draining();
                 admission_capacity.paused.reset();
                 const auto now = Clock::now();
                 drain_deadline = now + drain_budget;
@@ -216,7 +220,6 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                 }
             } else {
                 apply_live_policies();
-                login.expire_ip_exceptions();
                 reactor.update_running_hub();
             }
         }
@@ -259,8 +262,8 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             system_failure("epoll_wait");
         }
         busy_from = Clock::now();
-        // A live edit can complete while epoll waits. Read the current settings
-        // before handling the next client command or connection.
+        // A live edit can complete or an IP exception can expire while epoll waits.
+        // Apply both before handling the next client command or connection.
         if (!drain_deadline && !reactor.processing()) { continue; }
         if (!drain_deadline) { apply_live_policies(); }
         if (!drain_deadline) { login.poll_command_bot(); }

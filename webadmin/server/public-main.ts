@@ -11,6 +11,7 @@ import { PUBLIC_WEBADMIN_ORIGIN, UBUNTU_WEBADMIN_ORIGIN } from "./public-email-c
 import { createMsmtpModerationSender, createMsmtpPasswordResetSender, createMsmtpSender, dedicatedMsmtpConfigReady, isSafeMailbox } from "./public-msmtp.ts";
 import { installerDatabase, openStage4Store, stage4Identifier } from "./stage4-store.ts";
 import type { RuntimeConfiguration } from "./stage4-store.ts";
+import { createStage4PendingWork } from "./stage4-pending-work.ts";
 
 async function main() {
   const origin = process.env.DC24H_STAGE4_ORIGIN;
@@ -53,31 +54,50 @@ async function main() {
     await db.close();
     throw error;
   }
-  const app = createServer(databasePublicGateway({ backend, db, origin, allowHttp,
+  const work = createStage4PendingWork();
+  const gateway = databasePublicGateway({ backend, db, origin, allowHttp, trackDelivery: work.track,
     sendCode: createMsmtpSender(undefined, settings.mailFrom),
     sendResetLink: createMsmtpPasswordResetSender(undefined, settings.mailFrom),
-  }));
-  const cleanup = setInterval(() => { void db.clean().catch(() => {}); }, 60_000);
+  });
+  let stopping = false;
+  const app = createServer((req, res) => {
+    if (stopping) {
+      res.writeHead(503, { Connection: "close" });
+      res.end();
+      return;
+    }
+    work.track(gateway(req, res));
+  });
+  const cleanup = setInterval(() => work.track(db.clean()), 60_000);
   cleanup.unref();
   const sendModeration = createMsmtpModerationSender(undefined,settings.mailFrom);
-  const moderationMail = setInterval(() => { void db.deliverModerationMail(sendModeration).catch(() => {}); }, 15_000);
+  const moderationMail = setInterval(() => work.track(db.deliverModerationMail(sendModeration)), 15_000);
   moderationMail.unref();
   app.requestTimeout = MAXMINDDB_UPLOAD_TIMEOUT;
   app.headersTimeout = 10_000;
   app.maxRequestsPerSocket = 50;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    clearInterval(cleanup);
+    clearInterval(moderationMail);
+    app.close();
+    // The service supervisor allows 15 seconds from SIGTERM.
+    void work.drain(11_000).then(settled => {
+      if (!settled) {
+        app.closeAllConnections();
+        process.stderr.write("[stage4] Shutdown reached the pending work limit\n");
+      }
+      return db.close();
+    }).catch(() => { process.exitCode = 1; });
+  };
   app.once("error", () => {
     process.stderr.write("Stage IV gateway listener failed\n");
     process.exitCode = 1;
-    clearInterval(cleanup);
-    clearInterval(moderationMail);
-    void db.close();
+    stop();
   });
+  process.once("SIGTERM", stop);
   app.listen(4278, "127.0.0.1", () => process.stdout.write("[stage4] loopback gateway ready\n"));
-  process.once("SIGTERM", () => {
-    clearInterval(cleanup);
-    clearInterval(moderationMail);
-    app.close(() => { void db.close(); });
-  });
 }
 
 main().catch(() => {

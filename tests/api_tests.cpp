@@ -395,6 +395,45 @@ void lifecycle() {
         require(read_reply(busy.get()).starts_with("HTTP/1.1 200 "));
         require(read_reply(waiting.get()).starts_with("HTTP/1.1 200 "));
     }
+    {
+        using namespace std::chrono_literals;
+        auto concurrent_options = options;
+        concurrent_options.request_timeout = 5;
+        std::promise<void> initial_entered, release_initial, slow_entered, release_slow;
+        auto initial_started = initial_entered.get_future();
+        auto initial_release = release_initial.get_future();
+        auto slow_started = slow_entered.get_future();
+        auto slow_release = release_slow.get_future();
+        unsigned observations{};
+        Server server(logger, concurrent_options, [&] {
+            if (++observations == 1) {
+                initial_entered.set_value();
+                initial_release.wait_for(5s);
+            } else {
+                slow_entered.set_value();
+                slow_release.wait_for(5s);
+            }
+            return Snapshot{};
+        }, [] {});
+        server.start();
+        const auto slow = connect();
+        const auto fast = connect();
+        const auto initial = connect();
+        send_request(initial.get(), "/api/v1/status");
+        require(initial_started.wait_for(2s) == std::future_status::ready);
+        // Both client requests become readable while the status handler is busy.
+        send_request(slow.get(), "/api/v1/ready");
+        send_request(fast.get(), "/api/v1/health");
+        release_initial.set_value();
+        require(slow_started.wait_for(2s) == std::future_status::ready);
+        std::array<char, 512> bytes{};
+        const auto received = ::recv(fast.get(), bytes.data(), bytes.size(), MSG_DONTWAIT);
+        release_slow.set_value();
+        require(received > 0);
+        const auto reply = std::string(bytes.data(), static_cast<std::size_t>(received)) + read_reply(fast.get());
+        require(reply.starts_with("HTTP/1.1 200 ") && reply.ends_with("{\"status\":\"ok\"}\n"));
+        require(read_reply(slow.get()).starts_with("HTTP/1.1 503 "));
+    }
     // Shutdown must preserve a replacement at the same pathname.
     {
         Server server(logger, options, status, [] {}); server.start();

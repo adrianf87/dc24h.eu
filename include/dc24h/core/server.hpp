@@ -23,15 +23,19 @@ public:
     void run(const std::function<void()>& stopping = {});
     // Thread-safe and idempotent; valid even before run().
     void request_stop();
+    // Wait for startup or cancellation. A completed startup remains observable during shutdown.
+    [[nodiscard]] bool wait_until_started();
     [[nodiscard]] State state() const;
 
 private:
+    void mark_running() noexcept; // Caller holds mutex_.
     logging::Logger& logger_;
     network::TcpServer* network_;
     mutable std::mutex mutex_;
     std::condition_variable wakeup_;
     State state_{State::created};
     bool run_started_{false};
+    bool reached_running_{false};
     bool stop_requested_{false};
 };
 

@@ -229,13 +229,17 @@ test("Windows Stage IV separates Staff TLS readiness from Owner renewal runs", a
 
 test("Stage IV public read adapters enforce OTP session, role, method and revocation", async () => {
   let actor: typeof user | null = user;
-  let revokeDuringRead = false;
+  let revokeDuringRead = false, renewalUnavailable = false;
   let reads = 0, touched = 0;
   const operations: string[] = [];
   const db = {
     session: async () => actor,
     allowed: async () => true,
-    touch: async () => { touched++; return 1800; },
+    touch: async () => {
+      if (renewalUnavailable) throw Error("Session update unavailable");
+      touched++;
+      return 1800;
+    },
     isCsrf: (scope: string, token: string, value: string) => scope === "session" && token === sessionToken && value === csrf,
   } as unknown as Stage4Store;
   const backend = {
@@ -251,6 +255,10 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
     },
     adminOperation: async (operation: string) => {
       operations.push(operation);
+      if (operation === "session.idle.set") {
+        renewalUnavailable = true;
+        return { seconds: 60 };
+      }
       return { maintenance: true, restart_required: true, next_after: null, events: [
         { id: "1", occurred_at: 4, action: "ownership.bootstrap", actor_id: "7", target_kind: "account",
           target_id: "7", outcome: "succeeded", proof: "private" },
@@ -349,6 +357,18 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
     user.identity.role = "registered";
     assert.equal((await query("admin", { method: "POST", origin, body: audit })).code, 403);
     assert.deepEqual(operations, ["audit.list"]);
+    user.identity.role = "owner";
+    const sessionPolicy = JSON.stringify({ operation: "session.idle.set", seconds: "60" });
+    renewalUnavailable = true;
+    const beforeWrite = await query("admin", { method: "POST", origin, body: sessionPolicy });
+    assert.equal(beforeWrite.code, 503);
+    assert.deepEqual(JSON.parse(beforeWrite.text), { error: "unavailable" });
+    assert.deepEqual(operations, ["audit.list"]);
+    renewalUnavailable = false;
+    const afterWrite = await query("admin", { method: "POST", origin, body: sessionPolicy });
+    assert.equal(afterWrite.code, 503);
+    assert.deepEqual(JSON.parse(afterWrite.text), { error: "outcome_unknown" });
+    assert.deepEqual(operations, ["audit.list", "session.idle.set"]);
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }

@@ -190,7 +190,7 @@ public:
         for (const auto& value : values) {
             input.push_back(value);
         }
-        return web_database(input);
+        return web_database(input, check_interrupted);
     }
 
 private:
@@ -297,7 +297,7 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
     try {
         if (previous_database) {
             indexed = checked_browser_files(source, web.node / "bin/node", inventory, units);
-            ensure_directory(backup_directory, 0700);
+            ensure_backup_directory();
             backup = make_private_directory(backup_directory, old_settings.name + "-web-upgrade-");
             sync_directory(backup_directory);
             record_phase("stopping-services", {{"source", previous_release}, {"target", version},

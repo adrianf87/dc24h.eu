@@ -48,11 +48,11 @@ std::string option_value(std::string_view value) {
 
 class Schema {
 public:
-    explicit Schema(const json& connection)
+    Schema(const json& connection, const upgrade::InterruptionCheck& check)
         : name_(connection.at("name").get<std::string>()),
           client_(upgrade::schema_client(connection.at("config").get<std::string>(),
               connection.at("socket").get<std::string>(), connection.at("host").get<std::string>(),
-              connection.at("port").get<std::string>())) {
+              connection.at("port").get<std::string>(), check)) {
         (void)identifier(name_);
     }
 
@@ -159,7 +159,7 @@ private:
 };
 } // namespace
 
-json web_database(const json& args) {
+json web_database(const json& args, const upgrade::InterruptionCheck& check) {
     const auto operation = args.at(0).get<std::string>();
     const auto& connection = args.at(1);
     if (operation == "configure") {
@@ -170,7 +170,10 @@ json web_database(const json& args) {
         write(file.get(), contents);
         return nullptr;
     }
-    Schema database(connection);
+    // A disconnected client may leave a write running on the server while rollback begins.
+    const bool read_only = operation == "installed-release" || operation == "inventory" ||
+        operation == "backup" || operation == "require-empty";
+    Schema database(connection, read_only ? check : upgrade::InterruptionCheck{});
     if (operation == "installed-release") {
         return database.installed(args.at(2).get<std::string>());
     }

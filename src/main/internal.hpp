@@ -130,7 +130,7 @@ std::jthread start_account_refresh(dc24h::logging::Logger& logger, dc24h::networ
     const dc24h::database::Options& database_options, DatabaseStatus& database_status,
     std::shared_ptr<const dc24h::accounts::AdcAuthenticationDirectory> initial, std::stop_token stopping);
 
-std::jthread start_hub_commands(dc24h::logging::Logger& logger, dc24h::network::TcpServer& network,
+std::jthread start_hub_commands(dc24h::logging::Logger& logger, dc24h::core::Server& server,
     const dc24h::configuration::Settings& settings, dc24h::configuration::Settings& current,
     const dc24h::database::Options& database_options,
     const std::shared_ptr<dc24h::admin::LiveHubCommands>& hub_commands,

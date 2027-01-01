@@ -37,10 +37,11 @@ void lifecycle() {
         std::stop_callback cleanup(stop, [&] { server.request_stop(); });
         server.run();
     });
-    expect_running(server);
+    require(server.wait_until_started(), "Core did not notify startup");
     server.request_stop();
     worker.join();
     require(server.state() == State::stopped, "Core must stop");
+    require(server.wait_until_started(), "Stopped Core lost its completed startup");
     server.request_stop();
     require(server.state() == State::stopped, "Stop must be idempotent");
     bool rejected = false;
@@ -53,8 +54,10 @@ void stop_before_start() {
     Server server(logger);
     server.request_stop();
     require(server.state() == State::stopping, "Early stop must be retained");
+    require(!server.wait_until_started(), "Early stop must unblock startup waiters");
     server.run();
     require(server.state() == State::stopped, "Early stop must not be lost");
+    require(!server.wait_until_started(), "Cancelled Core reported a completed startup");
 }
 
 void concurrent_stop() {

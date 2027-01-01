@@ -193,6 +193,11 @@ void ensure_directory(const fs::path& path, mode_t mode, uid_t uid, gid_t gid) {
             "Unexpected ownership or permissions on " + path.string());
 }
 
+void ensure_backup_directory() {
+    ensure_directory(backup_directory, 0700);
+    sync_directory(backup_directory.parent_path());
+}
+
 fs::path make_private_directory(const fs::path& parent, std::string_view prefix) {
     auto name = (parent / (std::string(prefix) + "XXXXXX")).string();
     require(::mkdtemp(name.data()) != nullptr, "Cannot create private workspace in " + parent.string());
@@ -305,7 +310,7 @@ CommandResult execute_command(Strings args, const CommandOptions& options) {
         }
         require(result == 0 || errno == EINTR, "Cannot wait for installer command");
         const bool expired = options.timeout.count() > 0 && std::chrono::steady_clock::now() >= deadline;
-        if (expired || (interruption && !recovering)) {
+        if (expired || (options.interruptible && interruption && !recovering)) {
             (void)::kill(-pid, SIGKILL);
             (void)::kill(pid, SIGKILL);
             while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}

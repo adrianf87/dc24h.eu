@@ -4,37 +4,67 @@
 
 #include <array>
 #include <cerrno>
+#include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <fcntl.h>
 #include <memory>
 #include <regex>
 #include <sstream>
+#include <sys/prctl.h>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 
 namespace dc24h::upgrade {
-void run_command(Strings args, int input, int output, int error, const char* failure) {
+void run_command(Strings args, int input, int output, int error, const char* failure,
+                 const InterruptionCheck& check) {
     require(input >= 0 && output >= 0 && error >= 0, "Cannot open upgrade command streams");
+    if (check) {
+        check();
+    }
     std::vector<char*> argv;
     for (auto& arg : args) {
         argv.push_back(arg.data());
     }
     argv.push_back(nullptr);
+    const auto parent = ::getpid();
     const auto pid = ::fork();
     require(pid >= 0, "Cannot launch upgrade command");
     if (pid == 0) {
-        if (::dup2(input, STDIN_FILENO) < 0 || ::dup2(output, STDOUT_FILENO) < 0 || ::dup2(error, STDERR_FILENO) < 0) {
+        // Route terminal interrupts to the installer and terminate the child if its owner exits.
+        if (::setpgid(0, 0) != 0 || ::prctl(PR_SET_PDEATHSIG, SIGKILL, 0L, 0L, 0L) != 0 ||
+            ::getppid() != parent ||
+            ::dup2(input, STDIN_FILENO) < 0 || ::dup2(output, STDOUT_FILENO) < 0 || ::dup2(error, STDERR_FILENO) < 0) {
             ::_exit(126);
         }
         ::execv(argv.front(), argv.data());
         ::_exit(127);
     }
+    (void)::setpgid(pid, pid);
     int status = 0;
-    pid_t waited = -1;
-    do {
-        waited = ::waitpid(pid, &status, 0);
-    } while (waited < 0 && errno == EINTR);
-    require(waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0, failure);
+    for (;;) {
+        const auto waited = ::waitpid(pid, &status, check ? WNOHANG : 0);
+        if (waited == pid) {
+            break;
+        }
+        require(waited == 0 || (waited < 0 && errno == EINTR), failure);
+        if (check) {
+            try {
+                check();
+            } catch (...) {
+                (void)::kill(-pid, SIGKILL);
+                (void)::kill(pid, SIGKILL);
+                while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+                throw;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+    if (check) {
+        check();
+    }
+    require(WIFEXITED(status) && WEXITSTATUS(status) == 0, failure);
 }
 
 namespace {
@@ -91,14 +121,16 @@ bool enabled(const Json& value) {
 
 class Client : public Database {
 public:
-    explicit Client(std::string socket) : socket_(std::move(socket)) {
+    Client(std::string socket, InterruptionCheck check)
+        : socket_(std::move(socket)), check_(std::move(check)) {
         static const std::regex local(R"(/run/(?:[a-zA-Z0-9_-]+/)+[a-zA-Z0-9_.-]+\.sock)");
         require(std::regex_match(socket_, local), "Use an absolute local MariaDB socket under /run");
         require(fs::is_socket(canonical_path(socket_)), "MariaDB socket is not a socket");
     }
 
-    Client(const fs::path& options, std::string socket, const std::string& host, const std::string& port)
-        : socket_(std::move(socket)), connection_{"--defaults-file=" + options.string()} {
+    Client(const fs::path& options, std::string socket, const std::string& host, const std::string& port,
+           InterruptionCheck check)
+        : socket_(std::move(socket)), connection_{"--defaults-file=" + options.string()}, check_(std::move(check)) {
         struct stat info{};
         require(options.is_absolute() && ::lstat(options.c_str(), &info) == 0 &&
                 S_ISREG(info.st_mode) && info.st_uid == ::geteuid() &&
@@ -118,13 +150,12 @@ public:
     }
 
     Strings sql(const std::string& statement, const std::string& name = {}) override {
-        auto args = append(command("/usr/bin/mariadb"), {"--connect-timeout=5", "--local-infile=0",
-            "--batch", "--skip-column-names", "--raw"});
+        auto args = append(sql_command(), {"--skip-column-names", "--raw"});
         use_database(args, name);
         TemporaryStream input;
         input.write(statement);
         TemporaryStream output;
-        run_command(std::move(args), input.fd(), output.fd(), null_.get(), "MariaDB query failed");
+        run_command(std::move(args), input.fd(), output.fd(), null_.get(), "MariaDB query failed", check_);
         std::istringstream lines(output.read());
         Strings result;
         for (std::string line; std::getline(lines, line);) {
@@ -191,7 +222,7 @@ public:
 
     void restore(const fs::path& path, const std::string& checksum, const std::string& name = {}) override {
         require(digest(path) == checksum, "SQL backup checksum mismatch");
-        auto args = append(command("/usr/bin/mariadb"), {"--connect-timeout=5", "--local-infile=0", "--binary-mode", "--batch"});
+        auto args = append(sql_command(), {"--binary-mode"});
         use_database(args, name);
         const FileDescriptor src(::open(path.c_str(), O_RDONLY | O_CLOEXEC));
         run_command(std::move(args), src.get(), null_.get(), null_.get(), "MariaDB restore failed");
@@ -215,12 +246,19 @@ public:
         }
         args.push_back(name);
         const FileDescriptor output(::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
-        run_command(std::move(args), null_.get(), output.get(), null_.get(), "MariaDB dump failed");
+        run_command(std::move(args), null_.get(), output.get(), null_.get(), "MariaDB dump failed", check_);
         require(::fsync(output.get()) == 0 && fs::file_size(path) > 0, "Incomplete SQL dump");
         return digest(path);
     }
 
 private:
+    Strings sql_command() const {
+        // Session settings and the outcome of an unacknowledged write cannot be carried across connections.
+        return append(command("/usr/bin/mariadb"), {"--connect-timeout=5", "--skip-reconnect",
+            "--local-infile=0", "--batch",
+            "--init-command=SET SESSION lock_wait_timeout=30, SESSION innodb_lock_wait_timeout=30"});
+    }
+
     Strings command(const std::string& program) const {
         if (!connection_.empty()) {
             return append({program}, connection_);
@@ -237,18 +275,19 @@ private:
 
     const std::string socket_;
     Strings connection_;
+    const InterruptionCheck check_;
     const FileDescriptor null_{::open("/dev/null", O_RDWR | O_CLOEXEC)};
 };
 
 } // namespace
 
-std::unique_ptr<Database> local_client(std::string socket) {
-    return std::make_unique<Client>(std::move(socket));
+std::unique_ptr<Database> local_client(std::string socket, InterruptionCheck check) {
+    return std::make_unique<Client>(std::move(socket), std::move(check));
 }
 
 std::unique_ptr<Database> schema_client(const fs::path& options, std::string socket,
-                                        std::string host, std::string port) {
-    return std::make_unique<Client>(options, std::move(socket), std::move(host), std::move(port));
+                                        std::string host, std::string port, InterruptionCheck check) {
+    return std::make_unique<Client>(options, std::move(socket), host, port, std::move(check));
 }
 
 } // namespace dc24h::upgrade

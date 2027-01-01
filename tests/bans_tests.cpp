@@ -236,6 +236,7 @@ void integration(const database::Options& options){
         require(lock_name && competing.scalar("SELECT GET_LOCK(?,0)", {*lock_name}) == "1");
         require(!plans.activate_due(70));
         require(plans.list(0).front().id == planned.id && plans.list(0).front().state == "pending");
+        require(competing.scalar("SELECT RELEASE_LOCK(?)", {*lock_name}) == "1");
     }
     require(plans.activate_due(70));
     require(plans.list(0).front().id==planned.id && plans.list(0).front().state=="refused");
@@ -272,6 +273,7 @@ void integration(const database::Options& options){
         const auto deferred = plans.list(0);
         require(has_state(deferred, overdue[0], "missed") && has_state(deferred, overdue[1], "pending"));
         for (const auto& plan : ready) { require(has_state(deferred, plan, "pending")); }
+        require(competing.scalar("SELECT RELEASE_LOCK(?)", {*name}) == "1");
     }
     require(plans.activate_due(110));
     const auto selected = plans.list(0);

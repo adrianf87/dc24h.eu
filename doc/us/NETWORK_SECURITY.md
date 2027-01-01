@@ -23,6 +23,10 @@ A bad descriptor, a timeout outside 1–86400000 ms, or a failed `setsockopt` re
 
 The application read buffer `read_buffer_bytes` is 8192 bytes. The current accept and read batches are described in [Network](NETWORK.md). The private API uses a Unix socket.
 
+After a successful Linux ADCS handshake, the hub requests a prompt ACK and enables
+TCP_NODELAY for the connection. This reduces delays between small TLS records
+during ADC negotiation. TCP_NODELAY can send more small segments.
+
 ## Unchanged
 
 Schema v9 is unchanged. No status counter, WebAdmin page, language string, INI key or Apache setting is added. Check status stays on GitHub-hosted Ubuntu 24.04. HTTP/2, OCSP, automatic renewal and a public authenticated gateway remain unimplemented. A client that passes admission can still spend CPU on TLS and password hashing. Kernel buffer caps are not a byte-bandwidth cap.

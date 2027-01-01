@@ -530,6 +530,59 @@ void consistent_statistics_during_admission(dc24h::logging::Logger& logger) {
             "Statistics combined transport and session counters from different reactor turns");
 }
 
+void consistent_statistics_during_ban_refresh(dc24h::logging::Logger& logger) {
+    dc24h::network::Options options;
+    options.bans = std::make_shared<const dc24h::bans::Directory>(std::vector<dc24h::bans::Rule>{});
+    dc24h::network::TcpServer server(logger, options);
+    constexpr std::uint64_t refresh_count = 10000;
+    std::atomic<bool> finished{};
+    std::jthread worker([&] {
+        for (std::uint64_t refresh = 0; refresh < refresh_count; ++refresh) {
+            server.note_ban_refresh(false);
+            server.note_ban_refresh(true);
+        }
+        finished = true;
+    });
+
+    do {
+        const auto sample = server.statistics().ban_refresh;
+        require(sample.enabled && sample.failures == sample.reads + (sample.degraded ? 1U : 0U) &&
+                ((sample.last_success_at != 0) == (sample.reads != 0)),
+                "Ban refresh statistics combined different refresh results");
+    } while (!finished);
+    worker.join();
+
+    const auto sample = server.statistics().ban_refresh;
+    require(sample.reads == refresh_count && sample.failures == refresh_count && !sample.degraded,
+            "Ban refresh statistics lost a completed refresh");
+}
+
+void listeners_close_before_drain_callback(dc24h::logging::Logger& logger) {
+    FaultFixture fixture{.fault = Fault::none};
+    dc24h::network::Options options;
+    options.listeners = {{"127.0.0.1", 0}};
+    dc24h::network::TcpServer server(logger, options);
+    std::exception_ptr error;
+    bool checked = false;
+    auto worker = run_with_faults(server, fixture, error, [&] {
+        const int probe = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        require(probe >= 0, "Cannot create drain test probe");
+        const auto result = ::connect(probe, reinterpret_cast<const sockaddr*>(&fixture.addresses[0]), sizeof(sockaddr_in));
+        const int connect_error = errno;
+        ::close(probe);
+        require(result < 0 && connect_error == ECONNREFUSED, "Listener remained reachable during the drain callback");
+        checked = true;
+    });
+    wait_for([&] { return server.listeners_ready(); }, "Drain fixture never listened");
+    const LoopbackClient existing(fixture.addresses[0]);
+    existing.negotiate();
+    server.request_stop();
+    existing.expect_closed();
+    worker.join();
+    if (error) { std::rethrow_exception(error); }
+    require(checked, "Drain callback did not run");
+}
+
 void exceptional_session_cleanup(dc24h::logging::Logger& logger) {
     FaultFixture fixture{.fault = Fault::none};
     std::atomic<bool> fail_reactor{};
@@ -905,6 +958,8 @@ int main() {
         half_close_interest();
         lifecycle_and_rollback(logger);
         consistent_statistics_during_admission(logger);
+        consistent_statistics_during_ban_refresh(logger);
+        listeners_close_before_drain_callback(logger);
         exceptional_session_cleanup(logger);
         apply_live_preferences_before_input(logger);
         moderation_deadline_and_recovery(logger);

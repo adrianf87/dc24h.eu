@@ -23,6 +23,10 @@ Zły deskryptor, timeout poza 1–86400000 ms albo nieudane `setsockopt` zwraca 
 
 Bufor odczytu aplikacji `read_buffer_bytes` ma 8192 bajty. Aktualne limity partii opisuje [Sieć](NETWORK.md). Prywatne API korzysta z gniazda Unix.
 
+Po udanym uzgodnieniu ADCS w Linuksie hub prosi jądro o szybkie potwierdzenie
+i ustawia TCP_NODELAY dla połączenia. Skraca to opóźnienie między małymi rekordami
+TLS podczas negocjacji ADC. TCP_NODELAY może zwiększyć liczbę małych segmentów.
+
 ## Bez zmian
 
 Schemat v9 pozostaje bez zmian. Nie dodano licznika statusu, strony WebAdmin, ciągu językowego, klucza INI ani ustawienia Apache. Check status zostaje na GitHub-hosted Ubuntu 24.04. HTTP/2, OCSP, automatyczne odnawianie i publiczna uwierzytelniona brama pozostają niezaimplementowane. Klient, który przejdzie przyjęcie, nadal może zużywać CPU na TLS i hashowanie hasła. Limity buforów jądra nie są limitem pasma w bajtach.

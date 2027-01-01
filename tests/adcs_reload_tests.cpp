@@ -40,8 +40,9 @@ void test_reload(const std::string& binary, const std::string& openssl) {
     const auto bogus = directory.path / "bogus.pem";
     write_private_file(bogus, "damaged certificate\n");
 
+    // Certificate probes can overlap while earlier TLS transports finish closing.
     AdcHub hub(binary, openssl, "dc24h-reload-hub",
-               {.api = true, .network_settings = "idle_timeout=95\nmax_connections=8\n",
+               {.api = true, .network_settings = "idle_timeout=95\n",
                 .extra_sections = "[database]\nenabled=off\n[authentication]\nenabled=off\n",
                 .reload_tls = AdcHubOptions::ReloadTls{original, trusted.cert, hostname}});
     const auto pid = hub.pid();

@@ -4,7 +4,11 @@ namespace dc24h::main_detail {
 
 void finish_restart(const RestartAudit& record, bool succeeded, dc24h::logging::Logger* logger) {
     try {
-        dc24h::database::Connection database(record.database);
+        auto options = record.database;
+        // The outcome write shares a short budget with establishing the connection.
+        options.deadline = std::min(options.deadline,
+            std::chrono::steady_clock::now() + std::chrono::seconds(1));
+        dc24h::database::Connection database(options);
         dc24h::audit::Repository(database).finish_service(record.event, record.actor, succeeded);
     } catch (...) {
         if (logger) { logger->warning("Hub restart audit outcome unavailable"); }

@@ -321,10 +321,11 @@ type DatabaseGateway = {
   origin?: string;
   allowHttp?: boolean;
   capabilities?: Stage4Capabilities;
+  trackDelivery?: (task: Promise<unknown>) => void;
 };
 
 export function databasePublicGateway({ db, backend, sendCode, sendResetLink, now = Date.now,
-  origin = PUBLIC_WEBADMIN_ORIGIN, allowHttp = false, capabilities }: DatabaseGateway) {
+  origin = PUBLIC_WEBADMIN_ORIGIN, allowHttp = false, capabilities, trackDelivery = () => {} }: DatabaseGateway) {
   if (!isWebAdminOrigin(origin, allowHttp)) throw Error("Invalid WebAdmin origin for the selected transport");
   const secure = origin.startsWith("https://");
   const transport = secure ? {} : { transport: "http" };
@@ -338,7 +339,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
     if ((initials.get(token) ?? 0) <= now() || !db.isCsrf("init", token, supplied)) return false;
     return initials.delete(token);
   };
-  let registrationSends = 0;
+  let activeRegistrations = 0;
   let maxmindUpload = false;
   const reply = (res: ServerResponse, status: number, data: object, cookies: string[] = []) => {
     if (res.writableEnded || res.destroyed) return;
@@ -379,12 +380,14 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
     reply(res, 200, data, [cookie(sessionCookie, token, idleSeconds)]);
   const renew = async (res: ServerResponse, active: { token: string; identity: Identity }, data: object,
     background = false) => {
-    const verified = await db.session(active.token);
-    if (!verified || verified.identity.id !== active.identity.id ||
-        verified.identity.revision !== active.identity.revision || verified.identity.role !== active.identity.role)
-      return sessionExpired(res);
-    if (background) return reply(res, 200, data);
-    const idleSeconds = await db.touch(active.token);
+    if (background) {
+      const verified = await db.session(active.token);
+      if (!verified || verified.identity.id !== active.identity.id ||
+          verified.identity.revision !== active.identity.revision || verified.identity.role !== active.identity.role)
+        return sessionExpired(res);
+      return reply(res, 200, data);
+    }
+    const idleSeconds = await db.touch(active.token, active.identity);
     if (idleSeconds === null) return sessionExpired(res);
     return sessionRenewed(res, active.token, idleSeconds, data);
   };
@@ -448,19 +451,26 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         if (registration) extras.push([endpoint + ":email:" + email, 2, 5 * minutes]);
         if (!await limited(endpoint, ip, 16, 6, extras)) return rateLimited();
         if (registration) {
-          if (registrationSends >= 4) return rateLimited();
-          const verifier = await backend.prepare(data.username, data.password as string);
-          const attempt = verifier && email !== "admin@dc24h.eu" && !["administrator", "owner"].includes(nameKey) ?
-            await db.beginRegistration(data.username, email, verifier, registrationTermsVersion) : null;
-          const token = attempt?.ticket ?? opaque();
-          // The HTTP result is identical for duplicate names and email addresses.
-          // A challenge cannot verify until msmtp has accepted the message.
-          if (attempt) {
-            registrationSends++;
-            void deliver(attempt.ticket, email, attempt.code).catch(() => {}).finally(() => registrationSends--);
+          if (activeRegistrations >= 4) return rateLimited();
+          // Reserve capacity through credential preparation, database work and email delivery.
+          activeRegistrations++;
+          let attempt: Awaited<ReturnType<Stage4Store["beginRegistration"]>> = null;
+          try {
+            const verifier = await backend.prepare(data.username, data.password as string);
+            attempt = verifier && email !== "admin@dc24h.eu" && !["administrator", "owner"].includes(nameKey) ?
+              await db.beginRegistration(data.username, email, verifier, registrationTermsVersion) : null;
+            const token = attempt?.ticket ?? opaque();
+            // The HTTP result is identical for duplicate names and email addresses.
+            return reply(res, 200, { schema: 1, csrf: db.csrf("register", token), expires_in: 300 },
+              [clear(initialCookie), cookie(pendingCookie, token, 300)]);
+          } finally {
+            // A challenge can verify after the mail transport accepts it.
+            if (attempt) {
+              trackDelivery(deliver(attempt.ticket, email, attempt.code).catch(() => {}).finally(() => activeRegistrations--));
+            } else {
+              activeRegistrations--;
+            }
           }
-          return reply(res, 200, { schema: 1, csrf: db.csrf("register", token), expires_in: 300 },
-            [clear(initialCookie), cookie(pendingCookie, token, 300)]);
         }
         const identity = await backend.prove(data.username, data.password as string);
         const attempt = identity && await db.beginLogin(identity);
@@ -496,7 +506,9 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
             [[endpoint + ":name:" + data.username.toLowerCase(), 3, 5 * minutes]])) return rateLimited();
           // Account lookup and SMTP run after the same response for every login.
           reply(res, 202, { schema: 1, accepted: true }, [clear(initialCookie)]);
-          void deliverReset(data.username).catch(() => process.stderr.write("[stage4] Password reset processing failed\n"));
+          trackDelivery(deliverReset(data.username).catch(() => {
+            process.stderr.write("[stage4] Password reset processing failed\n");
+          }));
           return;
         }
         if (!data || !exactFields(data, ["token", "password"]) || !validToken(data.token))
@@ -634,12 +646,15 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
           return reply(res, 501, { error: "not_implemented" });
         if (!await limited(endpoint, ip, admin ? 120 : 300, admin ? 20 : 30,
           [[endpoint + ":actor:" + active.identity.id, admin ? 20 : 30, minutes]])) return rateLimited();
-        if (input?.operation === "session.idle.set" && await db.touch(token) === null) return sessionExpired(res);
-        let result: unknown;
+        if (input?.operation === "session.idle.set" && await db.touch(token, active.identity) === null) return sessionExpired(res);
         try {
+          let result: unknown;
           if (input) {
             result = input.parse(await backend.adminOperation(input.operation, input.values, stage4SessionDigest(token)));
           } else result = hubRead ? await backend.hubRead(hubRead) : await backend.identitySummary();
+          const background = (hubRead === "status" || hubRead === "users") &&
+            req.headers["x-dc24h-background-refresh"] === "1";
+          return await renew(res, active, { schema: 1, data: result }, background);
         } catch (error) {
           if (error instanceof PublicUpstreamError) {
             if (error.status === 401) return sessionExpired(res);
@@ -662,9 +677,6 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
           }
           return reply(res, 503, { error: input?.writes ? "outcome_unknown" : "unavailable" });
         }
-        const background = (hubRead === "status" || hubRead === "users") &&
-          req.headers["x-dc24h-background-refresh"] === "1";
-        return await renew(res, active, { schema: 1, data: result }, background);
       }
       if (method === "POST" && !db.isCsrf("session", token, supplied))
         return reply(res, 403, { error: "csrf_required" });
@@ -675,7 +687,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         return await renew(res, active, { schema: 1, summary: { account_service: available ? "available" : "unavailable" } });
       }
       if (endpoint === "session") {
-        const idleSeconds = await db.touch(token);
+        const idleSeconds = await db.touch(token, active.identity);
         if (idleSeconds === null) return sessionExpired(res);
         return sessionRenewed(res, token, idleSeconds, { ...sessionOutput(active, idleSeconds), ...transport });
       }
@@ -695,7 +707,12 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
             return reply(res, 503, { error: "unavailable" });
           throw error;
         }
-        await db.revoke(token, active.identity.id, "password_change");
+        try {
+          await db.revoke(token, active.identity.id, "password_change");
+        } catch {
+          // The credential update already passed at the C++ authority.
+          return reply(res, 503, { error: "outcome_unknown" });
+        }
       } else {
         if (!data || !exactFields(data, [])) return reply(res, 400, { error: "bad_request" });
         await db.revoke(token, active.identity.id, endpoint === "logout" ? "logout" : "revoke_sessions");

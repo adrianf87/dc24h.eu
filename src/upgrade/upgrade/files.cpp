@@ -44,14 +44,16 @@ std::vector<fs::path> existing_paths(const Strings& paths) {
     return result;
 }
 
-void tar(const std::string& action, const fs::path& archive, const Strings& extra = {}) {
+void tar(const std::string& action, const fs::path& archive, const Strings& extra = {},
+         const InterruptionCheck& check = {}) {
     const FileDescriptor null(::open("/dev/null", O_RDONLY | O_CLOEXEC));
     Strings args{"/usr/bin/tar", "--acls", "--xattrs", "--numeric-owner", "-C", "/", action, archive.string()};
     if (action == "-xf") {
         args.insert(args.end(), {"--same-owner", "--same-permissions"});
     }
     args.insert(args.end(), extra.begin(), extra.end());
-    run_command(std::move(args), null.get(), STDERR_FILENO, STDERR_FILENO, "Cannot process installation file snapshot");
+    run_command(std::move(args), null.get(), STDERR_FILENO, STDERR_FILENO,
+                "Cannot process installation file snapshot", check);
 }
 
 void require_private_directory(const fs::path& directory) {
@@ -63,11 +65,30 @@ void require_private_directory(const fs::path& directory) {
 
 void sync_directory(const fs::path& directory) {
     const FileDescriptor handle(::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
-    require(handle && sync_file(handle.get()), "Cannot sync installation quarantine directory");
+    require(handle && sync_file(handle.get()), "Cannot sync installation recovery directory");
+}
+
+void sync_restored_files(const Strings& paths) {
+    std::set<dev_t> synced;
+    for (const auto& path : existing_paths(paths)) {
+        const auto parent = path.parent_path();
+        const FileDescriptor handle(::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        struct stat status{};
+        require(handle && ::fstat(handle.get(), &status) == 0,
+                "Cannot open restored installation filesystem: " + parent.string());
+        if (synced.insert(status.st_dev).second) {
+            int result;
+            do {
+                result = ::syncfs(handle.get());
+            } while (result < 0 && errno == EINTR);
+            require(result == 0, "Cannot sync restored installation filesystem: " + parent.string());
+        }
+    }
 }
 } // namespace
 
-Json snapshot_files(const fs::path& folder, const Strings& paths, bool require_installation) {
+Json snapshot_files(const fs::path& folder, const Strings& paths, bool require_installation,
+                    const InterruptionCheck& check) {
     require(::geteuid() == 0, "Installation snapshots require root");
     require_private_directory(folder);
     const auto existing = existing_paths(paths);
@@ -86,9 +107,10 @@ Json snapshot_files(const fs::path& folder, const Strings& paths, bool require_i
             names.push_back(path.relative_path().string());
         }
     }
-    tar("-cf", archive, names);
+    tar("-cf", archive, names, check);
     require(sync_file(output.get()), "Cannot sync file snapshot");
-    tar("-df", archive);
+    tar("-df", archive, {}, check);
+    sync_directory(folder);
     return Json::array({archive.string(), digest(archive)});
 }
 
@@ -115,5 +137,6 @@ void restore_files(const fs::path& folder, const fs::path& archive, const std::s
     }
     tar("-xf", archive);
     tar("-df", archive);
+    sync_restored_files(paths);
 }
 } // namespace dc24h::upgrade

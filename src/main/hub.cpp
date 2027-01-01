@@ -214,7 +214,7 @@ int serve_hub(dc24h::configuration::Settings& current, std::optional<HubRestart>
                 [&](std::string_view message) noexcept { logger.warning(message); });
         }
         if ((hub_commands || starting) && !stopping.stop_requested()) {
-            hub_commands_thread = start_hub_commands(logger, network, settings, current, database_options,
+            hub_commands_thread = start_hub_commands(logger, server, settings, current, database_options,
                 hub_commands, hub_profile, hublist, live_settings, starting, startup_reached, restart, stopping, argc, argv);
         }
         shutdown.phase("Network/TLS startup and reactor");

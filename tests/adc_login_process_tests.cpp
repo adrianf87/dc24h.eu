@@ -218,6 +218,8 @@ void adcs_idle_deadline(const TestTools& tools) {
     expect_line(quiet, "ISTA 230 " + message);
     expect_line(quiet, "IQUI " + quiet.sid + " MS" + message);
     quiet.expect_eof();
+    // The observer receives IQUI after the quiet peer completes the TLS close.
+    quiet.finish_tls();
     expect_line(active, "IQUI " + quiet.sid);
 
     std::this_thread::sleep_for(1s);

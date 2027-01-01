@@ -1639,6 +1639,41 @@ void owner_restart(const Suite& suite) {
     hub.stop();
 }
 
+void owner_restart_with_blocked_audit(const Suite& suite) {
+    const auto database = replaced(suite.database.config(), "\ntimeout=2\n", "\ntimeout=60\n");
+    Config config(suite.options, database, suite.key);
+    config.enable_api();
+    Hub hub(suite.options, config);
+    Peer owner(hub, config);
+    owner.authenticate("OwnerADC", 16);
+
+    dc24h::database::Options lock_options;
+    lock_options.enabled = true;
+    lock_options.socket = suite.database.socket;
+    lock_options.password_file = suite.database.password_file;
+    dc24h::database::Connection lock(lock_options);
+    expect_equal(lock.scalar("SELECT GET_LOCK('dc24h_restart_audit_fixture',0)").value_or(""), "1");
+    suite.database.sql("USE dc24h; CREATE TRIGGER hold_failed_restart_audit BEFORE UPDATE ON dc24h_audit_events "
+        "FOR EACH ROW SET @restart_fixture = IF(OLD.action='hub.restart' AND NEW.outcome='failed',"
+        "GET_LOCK('dc24h_restart_audit_fixture',20),NULL);");
+
+    const auto occupied = Socket::occupy_tcp();
+    write_private_file(config.ini, replaced(read_file(config.ini), "adcs_listen=127.0.0.1:0",
+                                            "adcs_listen=127.0.0.1:" + std::to_string(occupied.port())));
+    hub.next_generation();
+    expect_equal(owner.command("!restart"), restarting);
+    owner.terminal();
+    hub.wait_for([&] { return hub.log().find("ADCS listening on ") != std::string::npos; });
+    includes(hub.log(), "Hub restart audit outcome unavailable");
+    includes(hub.log(), "Hub restart failed. Restoring previous startup settings.");
+    Peer restored(hub, config);
+    restored.authenticate("OwnerADC", 17);
+    expect_equal(lock.scalar("SELECT RELEASE_LOCK('dc24h_restart_audit_fixture')").value_or(""), "1");
+    suite.database.sql("DROP TRIGGER dc24h.hold_failed_restart_audit");
+    hub.next_generation();
+    hub.stop();
+}
+
 void sigterm_restart(const Suite& suite) {
     Config config(suite.options, suite.database.config(), suite.key);
     config.enable_api();
@@ -2659,6 +2694,7 @@ void run_adc(const Suite& suite, const std::string& seeder, bool live_only) {
               {"public role policy", public_role_policy}, {"Owner WebAdmin commands", owner_webadmin},
               {"hub language", hub_language}, {"share limits", share_limits}, {"Owner reload", owner_reload},
               {"Owner restart and listener conflict", owner_restart}, {"SIGTERM during restart", sigterm_restart},
+              {"Owner restart recovery during an audit lock", owner_restart_with_blocked_audit},
               {"live mute", live_mute}, {"live kick", live_kick}, {"live kick duty", live_kick_duty}, {"live ban", live_ban},
               {"live ban refusals", live_ban_refusals}, {"ban list", ban_list},
               {"role permissions and global switches", role_grants}, {"authentication attempt limits", attempt_limits},

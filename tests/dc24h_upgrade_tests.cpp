@@ -1,8 +1,10 @@
 #include "beta_test_support.hpp"
+#include "client.hpp"
 #include "process_test_command.hpp"
 #include "upgrade.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <csignal>
 #include <cstdlib>
 #include <unistd.h>
@@ -39,6 +41,23 @@ Json engine(const std::string& binary, std::string operation, const Json& reques
     }
     require(!result.err.empty() && result.out.empty());
     return nullptr;
+}
+
+void interrupted_upgrade_command() {
+    const CommandStreams streams;
+    pid_t child = 0;
+    rejects([&] {
+        upgrade::run_command({"/bin/sh", "-c", "printf '%s\n' \"$$\"; exec /bin/sleep 15"}, streams.in.get(),
+                             streams.out.get(), streams.err.get(), "Fixture command failed", [&] {
+            auto line = streams.output();
+            if (line.ends_with('\n')) {
+                child = static_cast<pid_t>(std::stoi(line));
+                require(::getpgid(child) == child, "Interruptible command must own its process group");
+                throw upgrade::Error("Fixture interruption");
+            }
+        });
+    }, "Fixture interruption");
+    require(child > 0 && ::kill(child, 0) < 0 && errno == ESRCH, "Interrupted command was left running");
 }
 
 void file_plan(const std::string& binary) {
@@ -352,13 +371,26 @@ void installation_snapshot() {
     const auto retried = Json::parse(read_file(journal_path)).at("quarantine");
     require(retried.size() == 2 && retried.at(0) == journal.at(0), "Retry lost the previous quarantine record");
     require(read_file(config) == "original configuration\n");
+
+    require(fs::remove(config) && fs::remove(managed), "Cannot remove fixture root");
+    upgrade::restore_files(backup, archive, checksum, paths);
+    require(read_file(config) == "original configuration\n", "Restore must recreate a missing managed root");
+    require(Json::parse(read_file(journal_path)).at("quarantine") == retried,
+            "Restoring a missing managed root changed the quarantine");
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--verify-command-group") {
+        return ::getpgrp() == ::getpid() ? 0 : 1;
+    }
     return beta_test::test_main([&] {
         process_test::require(argc == 2, "Usage: dc24h_upgrade_tests UPGRADE-CORE");
+        interrupted_upgrade_command();
+        const CommandStreams streams;
+        upgrade::run_command({"/proc/self/exe", "--verify-command-group"}, streams.in.get(),
+                             streams.out.get(), streams.err.get(), "Protected command shares the foreground process group");
         file_plan(argv[1]);
         retire_units();
         paths_and_journal(argv[1]);

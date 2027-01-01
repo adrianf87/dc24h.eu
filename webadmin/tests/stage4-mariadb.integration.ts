@@ -404,7 +404,16 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert.equal((await second.request("session")).status, 401);
     assert.equal((await owner.send("login/send", replacement)).status, 200);
     assert.equal((await owner.request("login/verify", { code: messages.at(-1)!.code })).status, 200);
+    const staleToken = owner.cookies.get("__Host-dc24h_stage4_session")!;
+    const beforeRoleChange = await db.session(staleToken);
+    assert(beforeRoleChange);
+    const sessionTimes = () => root.execute("SELECT seen_at,expires_at FROM dc24h_sessions WHERE token=UNHEX(?)",
+      [stage4SessionDigest(staleToken)]);
+    const originalTimes = await sessionTimes();
     await root.execute("UPDATE dc24h_accounts SET revision=revision+1,role='administrator' WHERE name='Owner'");
+    time++;
+    assert.equal(await db.touch(staleToken, beforeRoleChange.identity), null);
+    assert.deepEqual(await sessionTimes(), originalTimes);
     assert.equal((await owner.request("session")).status, 401);
     time += 300_001;
     const administrator = browser("192.0.2.13");

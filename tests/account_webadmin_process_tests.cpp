@@ -8,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -481,6 +482,15 @@ void check_stage4_ban_retries(const HttpClient& api, const std::string& session)
     require(api.post(path, plan).status == 400, "A new ban plan accepted a past end time");
 }
 
+std::int64_t ban_observed_at(const Json& response, std::int64_t event_time) {
+    const auto& value = response.at("observed_at");
+    require(value.is_number_integer(), "Stage IV ban observed_at must be an integer");
+    const auto observed = value.get<std::int64_t>();
+    require(observed >= event_time, "Stage IV ban observation precedes its event (observed " +
+        std::to_string(observed) + ", event " + std::to_string(event_time) + ")");
+    return observed;
+}
+
 void check_stage4_ban_times(const Fixture& fixture, const char* executable, const MariaDb& database,
                             const std::string& verified, const std::string& revision) {
     const auto session = random_token();
@@ -509,21 +519,53 @@ void check_stage4_ban_times(const Fixture& fixture, const char* executable, cons
     const auto [create_status, created] = api.post(path, draft);
     require(create_status == 200, "Stage IV ban creation failed");
     const auto& ban = created.at("ban");
-    require(ban.at("expires_at") == ban.at("created_at").get<long long>() + 3600 &&
-            created.at("observed_at").is_number_integer() && created.at("observed_at") >= ban.at("created_at"));
+    require(ban.at("created_at").is_number_integer() && ban.at("expires_at").is_number_integer(),
+        "Stage IV ban creation and expiry timestamps must be integers");
+    const auto created_at = ban.at("created_at").get<std::int64_t>();
+    const auto expires_at = ban.at("expires_at").get<std::int64_t>();
+    require(expires_at == created_at + 3600, "Stage IV ban expiry must be one hour after creation");
+    ban_observed_at(created, created_at);
     const auto replay = api.post(path, draft);
     require(replay.status == 200 && replay.body.at("ban") == ban);
-    const auto receipt = api.post(path, {{"operation", "bans.operation"}, {"session_digest", session},
-        {"operation_id", operation_id}});
+    const Form receipt_request{{"operation", "bans.operation"}, {"session_digest", session}, {"operation_id", operation_id}};
+    const auto receipt = api.post(path, receipt_request);
     require(receipt.status == 200 && receipt.body.at("ban") == ban);
+
+    // Reproduce the ordering after a backward clock step without changing the host clock.
+    const auto future = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now())
+        .time_since_epoch().count() + 300;
+    const auto where_ban = " WHERE id=" + field(ban, "id");
+    const auto set_lifetime = [&](std::int64_t start, std::int64_t end) {
+        database.sql("UPDATE dc24h.dc24h_bans SET created_at=" + std::to_string(start) +
+            ",expires_at=" + std::to_string(end) + where_ban);
+    };
+    set_lifetime(future, future + 3600);
+    const auto future_create = api.post(path, receipt_request);
+    require(future_create.status == 200 && future_create.body.at("ban").at("created_at") == future,
+        "Stage IV receipt did not return the future fixture creation time");
+    require(ban_observed_at(future_create.body, future) == future,
+        "Stage IV receipt observation must use the creation floor when the wall clock is earlier");
+    set_lifetime(created_at, expires_at);
+
     draft["reason"] = "Different Stage IV decision";
     const auto conflict = api.post(path, draft);
     require(conflict.status == 409 && conflict.body.at("error") == "operation_conflict");
     const auto [revoke_status, revoked] = api.post(path, {{"operation", "bans.revoke"}, {"session_digest", session},
         {"id", field(ban, "id")}, {"revision", field(ban, "revision")}});
     require(revoke_status == 200, "Stage IV ban revocation failed");
-    require(revoked.at("observed_at").is_number_integer() &&
-            revoked.at("observed_at") >= revoked.at("ban").at("revoked_at"));
+    const auto& revocation = revoked.at("ban").at("revoked_at");
+    require(revocation.is_number_integer(), "Stage IV ban revocation timestamp must be an integer");
+    const auto revoked_at = revocation.get<std::int64_t>();
+    ban_observed_at(revoked, revoked_at);
+
+    database.sql("UPDATE dc24h.dc24h_bans SET revoked_at=" + std::to_string(future) + where_ban);
+    const auto future_revoke = api.post(path, receipt_request);
+    require(future_revoke.status == 200 && future_revoke.body.at("ban").at("revoked_at") == future,
+        "Stage IV receipt did not return the future fixture revocation time");
+    require(ban_observed_at(future_revoke.body, future) == future,
+        "Stage IV receipt observation must use the revocation floor when the wall clock is earlier");
+    database.sql("UPDATE dc24h.dc24h_bans SET revoked_at=" + std::to_string(revoked_at) + where_ban);
+
     check_stage4_ban_retries(api, session);
 
     authority.stop("Stage IV account authority");
