@@ -47,7 +47,8 @@ void check_upgrade(SourceChecks& sources, const std::string& version) {
     sources.check(".github/scripts/windows-ctest-report.ps1",
                   {"security.unit", "security.negotiation", "adc.identity", "adc.authentication",
                    "adc.login", "logging.windows", "maxmind.platform"});
-    sources.check(".github/scripts/windows-native.ps1", {"node --import tsx --test tests/remote-windows-http.test.ts"});
+    sources.check(".github/scripts/windows-native.ps1", {"windows-native-stage4.ps1"});
+    sources.check(".github/scripts/windows-native-stage4.ps1", {"node --import tsx --test tests/remote-windows-http.test.ts"});
     sources.expect(manifest.at("hub_migration") == 15 && sources.sql_file_count("database/migrations") == 32,
                    "Build 96 native migration level differs from its manifest");
     sources.expect(manifest.at("webadmin_migration") == 11 && sources.sql_file_count("database/stage4") == 11,
@@ -144,8 +145,11 @@ int main(int argc, char** argv) {
         sources.expect(dc24h::version == version && dc24h::release_name == release_name,
                        "The compiled native build identity differs from the release under review");
         sources.check("CMakeLists.txt", {"set(DC24H_VERSION \"" + version + "\")",
-            "add_beta_fixture_test(beta.baseline ", "add_test(NAME beta.release.gate COMMAND beta_release_gate_tests ",
-            "add_subdirectory(cmake/source-policy)", "add_test(NAME remote.pilot.preflight "});
+            "include(cmake/TestSupport.cmake)", "include(cmake/ReleaseTests.cmake)"});
+        sources.check("cmake/ReleaseTests.cmake", {"add_beta_fixture_test(beta.baseline ",
+            "add_test(NAME beta.release.gate COMMAND beta_release_gate_tests "});
+        sources.check("cmake/TestSupport.cmake", {"add_subdirectory(cmake/source-policy)",
+            "add_test(NAME remote.pilot.preflight "});
         sources.check("cmake/source-policy/CMakeLists.txt",
             {"add_dc24h_source_policy_test(remote_gateway_config_tests remote.gateway.config"});
         sources.check("webadmin/src/lib/status.ts", {"WEBADMIN_VERSION = \"" + version + '"',
@@ -159,7 +163,10 @@ int main(int argc, char** argv) {
              "npm audit --omit=dev --audit-level=high", "npm audit --include=dev --include=prod --audit-level=high",
              "sanitizer: [address, undefined]",
              "needs: [application, sanitizers, webadmin-static-preview]", R"(test "$STATIC_PREVIEW_RESULT" = success)"});
-        sources.check("webadmin/server/remote-gateway.ts",
+        sources.check_group({"webadmin/server/remote-gateway.ts", "webadmin/server/remote-gateway-types.ts",
+            "webadmin/server/remote-gateway-http.ts", "webadmin/server/remote-gateway-state.ts",
+            "webadmin/server/remote-gateway-login.ts", "webadmin/server/remote-gateway-passkeys.ts",
+            "webadmin/server/remote-gateway-session.ts"},
             {R"(new Set(["challenge", "login", "session", "summary", "logout", "passkey/devices", ...passkeyPost]))",
              "mfaVerified !== true"},
             {R"("/api/v1/management/configuration/write")", R"("/api/v1/management/hub/start")"});
@@ -168,7 +175,8 @@ int main(int argc, char** argv) {
              "remoteAuditRecord(event, now)"});
         sources.check("webadmin/server/windows-remote.ts",
             {R"(app.listen({ host: "127.0.0.1", port: 8443, exclusive: true)", "OWNER_REMOTE_WEBADMIN_ACTIVATION_GO"});
-        sources.check("webadmin/server/remote-mfa.ts", {"openPrivateLeaf", "0o600", "fsyncSync", "lastUsed", "timingSafeEqual"});
+        sources.check_group({"webadmin/server/remote-mfa.ts", "webadmin/server/remote-mfa-replay.ts"},
+            {"openPrivateLeaf", "0o600", "fsyncSync", "lastUsed", "timingSafeEqual"});
         sources.check("webadmin/server/remote-private-path.ts",
             {"flags | constants.O_NOFOLLOW", "constants.O_DIRECTORY | constants.O_NOFOLLOW"});
         sources.check("webadmin/server/remote-audit.ts",

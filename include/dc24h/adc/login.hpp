@@ -4,6 +4,7 @@
 #include "dc24h/admin/live_hub_commands.hpp"
 
 #include "dc24h/adc/inf.hpp"
+#include "dc24h/adc/login_limits.hpp"
 #include "dc24h/adc/output_limits.hpp"
 #include "dc24h/admin/kick.hpp"
 #include "dc24h/admin/live_moderation.hpp"
@@ -41,30 +42,6 @@ namespace dc24h::logging { class EventSink; }
 namespace dc24h::security { class PeerLimiter; }
 
 namespace dc24h::adc {
-struct LoginLimits {
-    std::size_t connections{1024};
-    std::size_t output_per_client{default_client_output_bytes};
-    std::size_t output_total{16 * 1024 * 1024};
-    users::Limits users{};
-    // Transport policy: Network always supplies its validated chat limits.
-    // Trusted in-process callers may omit them, as with IP/frame admission.
-    std::optional<chat::FloodLimits> anti_flood{};
-    chat::Policy chat{};
-    std::optional<std::string> welcome_text{std::string(chat::default_welcome_message)};
-    std::optional<std::string> motd_text{};
-    hub::Profile hub_profile{};
-    search::SecuritySettings search{};
-    transfers::SecuritySettings transfers{};
-    std::shared_ptr<const AuthenticationSource> authentication{};
-    security::AuthenticationLimits authentication_limits{};
-    security::RolePolicy roles{};
-    std::shared_ptr<const bans::Directory> bans{};
-    std::shared_ptr<admin::LiveModeration> moderation{};
-    std::shared_ptr<const hublist::Settings> hublist{};
-    std::shared_ptr<admin::LiveHubCommands> hub_commands{};
-    bool command_bot{};
-    std::function<UserLocation(const std::string&)> locate_user{};
-};
 enum class CloseReason { login_timeout, idle_timeout, partial_frame_timeout, security_quota, negotiation_limit, identity_limit, tls_closed, shutdown };
 
 // Single reactor-thread owner of guest admission, public presence and ordered

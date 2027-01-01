@@ -201,6 +201,8 @@ if(DC24H_ENABLE_DATABASE)
     install(DIRECTORY database/stage4/ DESTINATION database/stage4 FILES_MATCHING PATTERN "*.sql")
     install(FILES webadmin/public-stage4/index.html webadmin/public-stage4/panel-react.js
         webadmin/public-stage4/panel.css webadmin/public-stage4/panel.js webadmin/public-stage4/zasady.html
+        webadmin/public-stage4/panel-base.css webadmin/public-stage4/panel-console.css
+        webadmin/public-stage4/panel-operations.css webadmin/public-stage4/panel-session.js
         DESTINATION webadmin/stage4)
 endif()
 target_link_options(dc24h PRIVATE -municode)

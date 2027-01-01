@@ -80,8 +80,11 @@ void check_repository_guards(SourceChecks& sources) {
 void check_build(SourceChecks& sources) {
     sources.check("CMakeLists.txt",
         {"project(dc24h VERSION 0.9.20 LANGUAGES CXX)", R"(set(DC24H_VERSION "0.9.20-rc.2+build.96"))",
-         "add_executable(dc24h-service-controller", "service.controller.process",
-         "add_beta_fixture_test(beta.baseline "}, {R"(set(DC24H_VERSION "alpha-)"});
+         "include(cmake/LinuxTargets.cmake)", "include(cmake/TestSupport.cmake)", "include(cmake/ReleaseTests.cmake)"},
+        {R"(set(DC24H_VERSION "alpha-)"});
+    sources.check("cmake/LinuxTargets.cmake", {"add_executable(dc24h-service-controller"});
+    sources.check("cmake/TestSupport.cmake", {"service.controller.process"});
+    sources.check("cmake/ReleaseTests.cmake", {"add_beta_fixture_test(beta.baseline "});
     sources.check("cmake/version.hpp.in", {R"(inline constexpr std::string_view version = "@DC24H_VERSION@";)"});
     const auto workflow = sources.check(".github/workflows/build.yml",
         {"os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]", "sanitizer: [address, undefined]",
@@ -213,7 +216,8 @@ void check_management(SourceChecks& sources) {
     sources.check("include/dc24h/admin/access.hpp",
         {"inline constexpr std::array<RouteTemplate, 12> access_routes{{",
          "Owner-only fixed hub status/action"});
-    sources.check("webadmin/src/lib/status.ts",
+    sources.check_group({"webadmin/src/lib/status.ts", "webadmin/src/lib/status-contract.ts",
+        "webadmin/src/lib/status-snapshot.ts"},
         {R"(export const WEBADMIN_VERSION = "0.9.20-rc.2+build.96";)", "function validProductVersion",
          "!validProductVersion(server.version)", "UnsupportedStatusContract"});
     sources.check("src/security/roles.cpp", {"return !permission_key(p).empty();"});
@@ -224,7 +228,7 @@ void check_management(SourceChecks& sources) {
         {"parseHubServiceStatus", "parseHubServiceResult", R"("dc24h.service")"});
     sources.check("webadmin/src/lib/json-content-type.ts",
         {"isJsonContentType", R"(application\/json)", "charset", "utf-8"});
-    for (const auto adapter : {"local-api.ts", "account-api.ts", "public-backend.ts", "remote-gateway.ts"}) {
+    for (const auto adapter : {"local-api.ts", "account-api.ts", "public-backend.ts", "remote-gateway-http.ts"}) {
         sources.check(fs::path("webadmin/server") / adapter, {"readPrivateApiJson("});
     }
     sources.check("webadmin/server/private-api-json.ts",
@@ -249,14 +253,15 @@ void check_remote_access(SourceChecks& sources) {
         {"CURLOPT_CAINFO", R"("localhost", 8443)", "CURLOPT_SSL_VERIFYPEER, 1L", "CURLOPT_SSL_VERIFYHOST, 2L"});
     sources.check("config/apache2-webadmin-remote.conf.example",
         {"SSLHonorCipherOrder On", "SSLCipherSuite", "Listen 127.0.0.1:8443"});
-    sources.check("CMakeLists.txt", {"remote.pilot.preflight"});
+    sources.check("cmake/TestSupport.cmake", {"remote.pilot.preflight"});
     sources.check("webadmin/server/remote-main.ts",
         {"loadTotpVerifier", "mfaVerify: mfa.verify", "127.0.0.1"});
-    sources.check("webadmin/server/remote-mfa.ts",
+    sources.check_group({"webadmin/server/remote-mfa.ts", "webadmin/server/remote-mfa-replay.ts"},
         {"timingSafeEqual", "fsyncSync", "openPrivateLeaf", "lastUsed"});
     sources.check("webadmin/server/remote-private-path.ts", {"O_NOFOLLOW", "openPrivateLeaf"});
-    sources.check("webadmin/src/remote/RemoteApp.tsx", {"s.mfa === true", R"(name="otp")"});
-    sources.check("tests/database_migrations_tests.cpp",
+    sources.check("webadmin/src/remote/remote-client.ts", {"s.mfa === true"});
+    sources.check("webadmin/src/remote/RemoteSignIn.tsx", {R"(name="otp")"});
+    sources.check_group({"tests/database_migrations_tests.cpp", "tests/database_migrations_tests_migration_locking.inc"},
         {"require(migration_catalog().size() == 15 && entries[0].info.version == 1 && entries[1].info.version == 2);",
          R"(require(entries[8].info.version == 9 && entries[8].info.name == "audit_events");)",
          R"(require(entries[9].info.version == 10 && entries[9].info.name == "configuration_audit");)",

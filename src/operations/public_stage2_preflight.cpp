@@ -64,6 +64,10 @@ bool template_contract(const fs::path& source) {
     if (!unit || !webadmin || !cmake) {
         return false;
     }
+    const auto status_contract = read_text(source / "webadmin/src/lib/status-contract.ts");
+    const auto linux_targets = read_text(source / "cmake/LinuxTargets.cmake");
+    const auto& identity_declarations = status_contract ? *status_contract : *webadmin;
+    const auto& executable_declarations = linux_targets ? *linux_targets : *cmake;
     const std::vector<std::string> required{
         "Conflicts=dc24h-twilight.service", "After=dc24h-twilight.service network-online.target",
         "AssertPathExists=" + std::string(marker), "User=dc24h", "Group=dc24h", "StateDirectory=dc24h",
@@ -78,9 +82,10 @@ bool template_contract(const fs::path& source) {
         std::erase(missing, line);
     }
     return missing.empty() &&
-           webadmin->find("server.product_id === PRODUCT_ID && server.name === PRODUCT_NAME") != webadmin->npos &&
-           cmake->find("add_executable(dc24h src/main.cpp)") != cmake->npos &&
-           cmake->find("OUTPUT_NAME dc24h-twilight") == cmake->npos;
+           identity_declarations.find("server.product_id === PRODUCT_ID && server.name === PRODUCT_NAME") != std::string::npos &&
+           executable_declarations.find("add_executable(dc24h src/main.cpp)") != std::string::npos &&
+           executable_declarations.find("OUTPUT_NAME dc24h-twilight") == std::string::npos &&
+           cmake->find("OUTPUT_NAME dc24h-twilight") == std::string::npos;
 }
 
 Json assess(Json report) {

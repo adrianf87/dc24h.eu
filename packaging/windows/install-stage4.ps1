@@ -56,6 +56,7 @@ foreach ($file in $RuntimeJson, $MaintenanceIni, $DatabasePasswordFile) {
 foreach ($file in $authorityExe, $gatewayExe, $node, (Join-Path $program 'webadmin/windows-stage4.mjs')) { Assert-LocalPath $file }
 if ($EnableMaintenance) {
     foreach ($file in $maintenanceExe, (Join-Path $PSScriptRoot 'stage4-host-maintenance.ps1'),
+        (Join-Path $PSScriptRoot 'stage4-certificate-maintenance.ps1'),
         (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe')) { Assert-LocalPath $file }
 }
 if ((Get-PlainPath $MaintenanceIni).Length -gt 65536 -or (Get-PlainPath $DatabasePasswordFile).Length -notin 1..4096) {

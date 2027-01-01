@@ -1,0 +1,192 @@
+import { expect, test } from "@playwright/test";
+import { snapshot } from "./fixtures.ts";
+import { tlsStatus } from "./tls-renewal-fixture.ts";
+
+test("WebAdmin renames the live hub with the active session and CSRF token", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  let name = "Polska";
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
+    if (path.endsWith("/hub/status"))
+      return route.fulfill({ json: { schema: 1, data: { ...snapshot,
+        server: { ...snapshot.server, hub_name: name, hub_name_editable: true } } } });
+    if (path.endsWith("/admin")) {
+      expect(request.method()).toBe("POST");
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      expect(request.postDataJSON()).toEqual({ operation: "hub.name.set", name: "Europe" });
+      name = "Europe";
+      return route.fulfill({ json: { schema: 1, data: { name, editable: true } } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("link", { name: "Profil huba", exact: true }).click();
+  const input = page.getByLabel("Nowa nazwa huba");
+  await expect(input).toHaveValue("Polska");
+  await input.fill("Europe");
+  await expect(page.getByLabel("Twoje aktualne hasło")).toHaveCount(0);
+  await page.getByRole("button", { name: "Zapisz nazwę huba" }).click();
+  await expect(input).toHaveValue("Europe");
+});
+
+test("the TLS panel displays the timer result and only Owners can change it", async ({ page }) => {
+  let role = "owner";
+  let confirmed = false;
+  let requested = 0;
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname;
+    let status = 200;
+    let payload: unknown;
+    if (endpoint.endsWith("/session")) {
+      payload = { schema: 1, authenticated: true, role, csrf: "a".repeat(64) };
+    } else if (endpoint.endsWith("/tls/renewal") || endpoint.endsWith("/tls/renewal/check")) {
+      if (endpoint.endsWith("/tls/renewal") && request.method() === "POST") {
+        expect(request.headers()["x-dc24h-stage4-csrf"]).toBe("a".repeat(64));
+        expect(request.postDataJSON()).toEqual({ enabled: true });
+        requested++;
+      }
+      payload = { schema: 1, data: { ...tlsStatus,
+        schedule: confirmed ? "active" : "disabled", enabled: confirmed,
+        next_check: confirmed ? 1795500100 : null, request_error: requested === 1 ? "http01_unavailable" : null } };
+    } else {
+      status = 404;
+      payload = { error: "not_found" };
+    }
+    await route.fulfill({ status, json: payload });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("link", { name: "Odnawianie TLS", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Certyfikaty TLS" })).toBeVisible();
+  await expect(page.getByText("tls.test", { exact: true })).toBeVisible();
+  const setting = page.getByLabel("Automatyczne odnawianie certyfikatu");
+  await expect(setting).toHaveValue("off");
+  await setting.selectOption("on");
+  await page.getByRole("button", { name: "Zastosuj ustawienie odnawiania" }).click();
+  await expect(page.getByText("Zatwierdzony adres HTTP-01 lub port 80 jest niedostępny.")).toBeVisible();
+  await expect(setting).toHaveValue("off");
+  confirmed = true;
+  await setting.selectOption("on");
+  await page.getByRole("button", { name: "Zastosuj ustawienie odnawiania" }).click();
+  await expect(setting).toHaveValue("on");
+  await expect(page.getByText("Zatwierdzony adres HTTP-01 lub port 80 jest niedostępny.")).toHaveCount(0);
+  role = "administrator";
+  await page.reload();
+  await expect(page.getByText("tls.test", { exact: true })).toBeVisible();
+  await expect(setting).toHaveCount(0);
+});
+
+test("WebAdmin saves the hub profile, bot profile and login message setting", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const botNickname = "Ż".repeat(128);
+  const language = { code: "us", available: ["us", "pl"], editable: true };
+  const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect",
+    hub_topic: "", hub_name_editable: true, hub_profile_editable: true,
+    bot_nickname: "dc24h.eu", bot_description: "Hub command bot", hub_send_user_info: 0 };
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname;
+    if (endpoint.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
+    if (endpoint.endsWith("/hub/status"))
+      return route.fulfill({ json: { schema: 1, data: { ...snapshot, server } } });
+    if (endpoint.endsWith("/admin") && request.postDataJSON().operation.startsWith("hub.language.")) {
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      const input = request.postDataJSON();
+      if (input.operation === "hub.language.set") {
+        expect(input).toEqual({ operation: "hub.language.set", code: "pl" });
+        language.code = input.code;
+      } else {
+        expect(input).toEqual({ operation: "hub.language.get" });
+      }
+      return route.fulfill({ json: { schema: 1, data: language } });
+    }
+    if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.profile.set") {
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      expect(request.postDataJSON()).toEqual({ operation: "hub.profile.set", name: "Polska",
+        description: "Polska Północ", topic: "Środowe rozmowy", bot_nickname: botNickname,
+        bot_description: "Odpowiedzi huba", send_user_info: "1" });
+      server.hub_send_user_info = 1;
+      return route.fulfill({ json: { schema: 1, data: { name: "Polska", description: "Polska Północ",
+        topic: "Środowe rozmowy", bot_nickname: botNickname, bot_description: "Odpowiedzi huba",
+        send_user_info: 1, editable: true } } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("link", { name: "Profil huba", exact: true }).click();
+  const description = page.getByLabel("Edytuj opis huba");
+  const save = page.getByRole("button", { name: "Zapisz profil huba" });
+  await description.fill("\u0301Opis");
+  await save.click();
+  await expect(description).toHaveJSProperty("validationMessage",
+    "Wpisz jeden wiersz tekstu w formie NFC zgodnej z ADC, do 256 bajtów UTF-8.");
+  await description.fill("Polska Północ");
+  await page.getByLabel("Edytuj temat huba").fill("Środowe rozmowy");
+  await expect(page.getByLabel("Nick bota")).toHaveValue("dc24h.eu");
+  await page.getByLabel("Nick bota").fill(botNickname);
+  await page.getByLabel("Opis bota").fill("Odpowiedzi huba");
+  const sendUserInfo = page.getByRole("checkbox", { name: "Wysyłaj użytkownikowi dane po zalogowaniu" });
+  await expect(sendUserInfo).not.toBeChecked();
+  await sendUserInfo.check();
+  await save.click();
+  await expect(page.getByText("Zapisano zmianę.", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Edytuj temat huba")).toHaveValue("Środowe rozmowy");
+  await expect(page.getByLabel("Nick bota")).toHaveValue(botNickname);
+  await expect(sendUserInfo).toBeChecked();
+  const languageSelect = page.getByLabel("Język komunikatów");
+  await expect(languageSelect).toHaveValue("us");
+  await languageSelect.selectOption("pl");
+  await page.getByRole("button", { name: "Zapisz język huba" }).click();
+  await expect(page.getByRole("button", { name: "Zapisz język huba" })).toBeDisabled();
+  await page.reload();
+  await expect(languageSelect).toHaveValue("pl");
+});
+
+test("WebAdmin saves global and per-role share limits", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const scopes = ["global", "guest", "registered", "vip", "moderator", "operator", "administrator", "owner"];
+  const limits = Object.fromEntries(scopes.map(scope => [scope, { min_share: "0", max_share: "0" }]));
+  const writes: string[] = [];
+  const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect", hub_topic: "",
+    hub_name_editable: true, hub_profile_editable: true, share_limits: limits };
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname;
+    if (endpoint.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
+    if (endpoint.endsWith("/hub/status"))
+      return route.fulfill({ json: { schema: 1, data: { ...snapshot, server } } });
+    if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.share.set") {
+      const { scope } = request.postDataJSON();
+      const expected = scope === "global" ? { min_share: "1024", max_share: "8192" } :
+        { min_share: "2048", max_share: "6144" };
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      expect(request.postDataJSON()).toEqual({ operation: "hub.share.set", scope, ...expected });
+      limits[scope] = expected;
+      writes.push(scope);
+      return route.fulfill({ json: { schema: 1, data: { limits, editable: true } } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("link", { name: "Profil huba", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Limity udziału" });
+  const scope = panel.getByLabel("Zakres");
+  const minimum = panel.getByLabel("Minimalny udział (bajty)");
+  const maximum = panel.getByLabel("Maksymalny udział (bajty)");
+  for (const [rank, min, max] of [["global", "1024", "8192"], ["administrator", "2048", "6144"]]) {
+    await scope.selectOption(rank!);
+    await minimum.fill(min!);
+    await maximum.fill(max!);
+    await panel.getByRole("button", { name: "Zapisz limity udziału" }).click();
+    await expect(panel.getByRole("status")).toHaveText("Zapisano zmianę.");
+  }
+  await scope.selectOption("global");
+  await expect(minimum).toHaveValue("1024");
+  await expect(maximum).toHaveValue("8192");
+  expect(writes).toEqual(["global", "administrator"]);
+});

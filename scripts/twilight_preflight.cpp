@@ -35,10 +35,10 @@ const std::vector<SourceRule> display = {
 constexpr auto applications = {"webadmin/src/App.tsx", "webadmin/src/remote/RemoteApp.tsx"};
 const std::vector<SourceRule> contracts = {
     {"cmake/version.hpp.in", {R"(std::string_view welcome_message = "Welcome <user-login> to <hub-name>";)"}},
-    {"webadmin/src/languages/pl/index.ts", {"footer: `Dla ${PRODUCT_NAME}`"}},
-    {"webadmin/src/languages/us/index.ts", {"footer: `Built for ${PRODUCT_NAME}`"}},
+    {"webadmin/src/languages/pl/common.ts", {"footer: `Dla ${PRODUCT_NAME}`"}},
+    {"webadmin/src/languages/us/common.ts", {"footer: `Built for ${PRODUCT_NAME}`"}},
     {"src/api/server/status.cpp", {R"(\"product_id\":\"dc24h\")", R"(\"name\":\"dc24h.eu\")"}},
-    {"webadmin/src/lib/status.ts", {R"(const PRODUCT_ID = "dc24h";)", R"(const STATUS_API_VERSION = "v1";)",
+    {"webadmin/src/lib/status-contract.ts", {R"(const PRODUCT_ID = "dc24h";)", R"(const STATUS_API_VERSION = "v1";)",
         "return root.api_version === STATUS_API_VERSION && hasProductIdentity(server);",
         "return server.product_id === PRODUCT_ID && server.name === PRODUCT_NAME;"}},
     {"webadmin/server/remote-webauthn.ts", {"rpName: PRODUCT_NAME, rpID", "parsed.hostname !== rpID",
@@ -56,7 +56,8 @@ constexpr CountRule counts[] = {
     {"src/main.cpp", brand, 1},
     {"src/main/hub.cpp", brand, 1},
     {"webadmin/index.html", brand, 2},
-    {"webadmin/src/lib/status.ts", "!hasStatusIdentity(root, server)", 2},
+    {"webadmin/src/lib/status.ts", "!hasStatusIdentity(root, server)", 1},
+    {"webadmin/src/lib/status-snapshot.ts", "!hasStatusIdentity(root, server)", 1},
     {"webadmin/server/remote-webauthn.ts", "expectedOrigin: origin", 2},
     {"webadmin/server/remote-webauthn.ts", "expectedRPID: rpID", 2},
     {"webadmin/server/remote-gateway.ts", "req.headers.origin !== options.origin", 2},

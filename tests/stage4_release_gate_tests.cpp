@@ -10,8 +10,8 @@ int main(int argc, char** argv) {
         require(argc == 2, "Pass the dc24h source checkout");
         SourceChecks checks(argv[1]);
         const std::string version(dc24h::version);
-        checks.check("CMakeLists.txt", {"set(DC24H_VERSION \"" + version + "\")",
-            "beta.04.stage4.perf.command", "beta.04.stage4.recovery", "beta.04.stage4.release",
+        checks.check("CMakeLists.txt", {"set(DC24H_VERSION \"" + version + "\")"});
+        checks.check("cmake/ReleaseTests.cmake", {"beta.04.stage4.perf.command", "beta.04.stage4.recovery", "beta.04.stage4.release",
             "add_test(NAME beta.release.gate "});
         checks.check("webadmin/src/lib/status.ts", {"WEBADMIN_VERSION = \"" + version + "\""});
         checks.check("webadmin/tests/fixtures.ts", {"version: \"" + version + "\""});

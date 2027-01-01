@@ -63,11 +63,13 @@ try {
     }
     Copy-Item -LiteralPath "$PSScriptRoot/install.ps1" -Destination $staged
     $maintenance = New-Item -ItemType Directory -Path (Join-Path $payload 'maintenance')
-    Copy-Item -LiteralPath "$PSScriptRoot/backup.ps1", "$PSScriptRoot/deploy-certificate.ps1", "$PSScriptRoot/maintenance.psm1" `
-        -Destination $maintenance.FullName
+    Copy-Item -LiteralPath "$PSScriptRoot/backup.ps1", "$PSScriptRoot/backup-archive.ps1",
+        "$PSScriptRoot/install-service-operations.ps1", "$PSScriptRoot/deploy-certificate.ps1",
+        "$PSScriptRoot/maintenance.psm1" -Destination $maintenance.FullName
     if (Test-Path -LiteralPath "$payload/bin/dc24h-account-admin.exe") {
         Copy-Item -LiteralPath "$PSScriptRoot/install-stage4.ps1", "$PSScriptRoot/stage4-runtime.example.json",
             "$PSScriptRoot/install-remote.ps1", "$PSScriptRoot/stage4-host-maintenance.ps1",
+            "$PSScriptRoot/stage4-certificate-maintenance.ps1",
             "$PSScriptRoot/public-proxy-tls.psm1", "$PSScriptRoot/deploy-public-certificate.ps1",
             "$PSScriptRoot/bootstrap.psm1", "$PSScriptRoot/setup.example.json" `
             -Destination $maintenance.FullName

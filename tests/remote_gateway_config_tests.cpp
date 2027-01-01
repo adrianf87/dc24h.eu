@@ -55,7 +55,10 @@ void check_systemd(SourceChecks& sources) {
 }
 
 void check_gateway(SourceChecks& sources) {
-    sources.check("webadmin/server/remote-gateway.ts", {
+    sources.check_group({"webadmin/server/remote-gateway.ts", "webadmin/server/remote-gateway-http.ts",
+        "webadmin/server/remote-gateway-types.ts", "webadmin/server/remote-gateway-state.ts",
+        "webadmin/server/remote-gateway-login.ts", "webadmin/server/remote-gateway-passkeys.ts",
+        "webadmin/server/remote-gateway-session.ts"}, {
         "parseRemoteSummary", "/api/v1/admin/access", "/api/v1/management", "/api/v1/status",
         R"("administrator")", R"("owner")", "parseManagement", "sameSecret", "randomBytes",
         "SameSite=Strict", "HttpOnly; Secure", "maxSessions = 4", "absoluteTime = 10 * 60_000", "idleTime = 2 * 60_000",
@@ -72,19 +75,23 @@ void check_gateway(SourceChecks& sources) {
         "DC24H_REMOTE_RP_ID", "DC24H_REMOTE_RATE_LIMIT_FILE", "openRemoteRateLimitStore",
         "auditStore.verify()", "createRemoteSecurityMonitor",
     });
-    sources.check("webadmin/server/remote-mfa.ts",
+    sources.check_group({"webadmin/server/remote-mfa.ts", "webadmin/server/remote-mfa-replay.ts"},
                   {"timingSafeEqual", "fsyncSync", "lastUsed", "0o600", "ledgerLimit", "openPrivateLeaf"});
     sources.check("webadmin/server/remote-private-path.ts",
                   {"withPinnedPrivateParent", "constants.O_DIRECTORY | constants.O_NOFOLLOW", "flags | constants.O_NOFOLLOW"});
 }
 
 void check_ui_and_release(SourceChecks& sources) {
-    sources.check("webadmin/src/remote/RemoteApp.tsx",
+    sources.check_group({"webadmin/src/remote/RemoteApp.tsx", "webadmin/src/remote/remote-client.ts",
+        "webadmin/src/remote/RemoteSignIn.tsx", "webadmin/src/remote/RemoteDevices.tsx",
+        "webadmin/src/remote/RemoteMetrics.tsx", "webadmin/src/remote/remote-copy.ts",
+        "webadmin/src/remote/useRemoteClockUpdates.ts"},
         {"X-DC24H-Remote-CSRF", R"(call("logout")", R"(call("summary")", "s.mfa === true", R"(name="otp")"},
         {"localStorage", "sessionStorage", "Start/Stop/Restart"});
     sources.check("webadmin/vite.config.ts", {"remote.html"});
-    sources.check("CMakeLists.txt", {R"release(set(DC24H_VERSION "0.9.20-rc.2+build.96"))release",
-                                    "apache2.remote.gateway", "remote.pilot.preflight"});
+    sources.check("CMakeLists.txt", {R"release(set(DC24H_VERSION "0.9.20-rc.2+build.96"))release"});
+    sources.check("cmake/ServiceIntegrationTests.cmake", {"apache2.remote.gateway"});
+    sources.check("cmake/TestSupport.cmake", {"remote.pilot.preflight"});
     sources.check("cmake/source-policy/CMakeLists.txt", {"remote.gateway.config"});
     sources.check("webadmin/src/lib/status.ts", {R"(WEBADMIN_VERSION = "0.9.20-rc.2+build.96")"});
     sources.check(".github/workflows/build.yml",

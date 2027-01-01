@@ -1,0 +1,332 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { mkdtempSync, chmodSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { remoteGateway } from "../server/remote-gateway.ts";
+import { initializePasskeyStore, openPasskeyStore } from "../server/remote-passkeys.ts";
+import type { PasskeyCeremonies } from "../server/remote-webauthn.ts";
+import { ACCESS_ROUTES } from "../src/lib/access.ts";
+import { PERMISSION_KEYS } from "../src/lib/roles.ts";
+import { remoteSessionLifetimeHeader } from "../src/lib/remote-status.ts";
+import { snapshot } from "./fixtures.ts";
+import { verifyPasskeyDeviceLifecycle } from "./remote-passkey-device-lifecycle.ts";
+
+test("passkey gateway binds login and enrollment to one-use challenges, password authority, Origin, CSRF, and revocation", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dc24h-passkey-gateway-")); chmodSync(dir, 0o700);
+  try {
+    initializePasskeyStore(join(dir, "passkeys.json"), "localhost");
+    const store = openPasskeyStore(join(dir, "passkeys.json"), "localhost");
+    const handle = store.userHandle("7");
+    const id = "p".repeat(32);
+    store.add({ id, actor: "7", userHandle: handle, publicKey: "q".repeat(60), counter: 0,
+      deviceType: "multiDevice", backedUp: false, transports: [], name: "Phone",
+      createdAt: 10, lastUsedAt: null, revokedAt: null });
+    const ceremonies = {
+      beginLogin: async () => ({ challenge: "passkey-challenge", allowCredentials: store.forActor("7").map(c => ({ id: c.id })) }),
+      finishLogin: async (_actor: string, challenge: string, response: { valid: boolean; expireBeforeReturn?: boolean },
+        _at: number, canRecordUse: () => boolean) => {
+        if (response.expireBeforeReturn) now += 61_000;
+        return challenge === "passkey-challenge" && response.valid && canRecordUse();
+      },
+      beginEnrollment: async () => {
+        const hold = pausedEnrollment;
+        if (hold) { pausedEnrollment = null; hold.entered(); await hold.resume; }
+        return { challenge: "enrollment-challenge", rp: { id: "localhost" } };
+      },
+      finishEnrollment: async (_actor: string, challenge: string, response: { valid: boolean }, at: number,
+        authorizedPersist: (persist: () => void) => Promise<boolean>) => {
+        if (challenge !== "enrollment-challenge" || !response.valid) return false;
+        onEnrollmentVerified?.();
+        return authorizedPersist(() => {
+          store.add({ id: "z".repeat(32), actor: "7", userHandle: handle, publicKey: "q".repeat(60),
+            counter: 0, deviceType: "singleDevice", backedUp: false, transports: [],
+            name: "Passkey", createdAt: at, lastUsedAt: null, revokedAt: null });
+        });
+      },
+    } as unknown as PasskeyCeremonies;
+    const events: string[] = [], called: string[] = [];
+    let now = 100_000;
+    let grantsAllowed = true;
+    let afterCatalogRead: (() => void) | undefined;
+    const gatewayStore = { ...store, forActor(actor: string) {
+      const devices = store.forActor(actor);
+      afterCatalogRead?.();
+      return devices;
+    } };
+    let onEnrollmentVerified: (() => void) | undefined;
+    let pausedAuthorization: { entered: () => void; resume: Promise<void> } | null = null;
+    let pausedEnrollment: { entered: () => void; resume: Promise<void> } | null = null;
+    let pausedBody: { name: string; entered: () => void; resume: Promise<void> } | null = null;
+    const gateway = remoteGateway({ socket: "/private/test.sock", token: "a".repeat(64) }, {
+      origin: "https://localhost:8443", now: () => now,
+      passkeys: { store: gatewayStore, ceremonies }, strictAudit: true, auditHealthy: () => true,
+      audit: (event) => { events.push(event); },
+      upstream: async (_cfg, path, method, body) => {
+        called.push(method + " " + path);
+        if (path === "/api/v1/admin/access") {
+          const form = new URLSearchParams(body);
+          if (form.get("actor_id") !== "7" || form.get("proof") !== "correct")
+            throw Object.assign(Error(), { status: 403 });
+          return { maintenance: true, restart_required: true, expires_in: 600,
+            actor: { id: "7", role: "owner", status: "active" },
+            grant: "b".repeat(64), session: "c".repeat(32), csrf: "d".repeat(64),
+            permissions: PERMISSION_KEYS.map(key => ({ key, granted: true,
+              implemented: true })),
+            routes: ACCESS_ROUTES.map(([verb, target, permission]) => ({
+              method: verb, path: target, permission, allowed: true })),
+          };
+        }
+        if (path === "/api/v1/management") {
+          const hold = pausedAuthorization;
+          if (hold) { pausedAuthorization = null; hold.entered(); await hold.resume; }
+          return {
+            schema: 2, maintenance: true, restart_required: true,
+            areas: ["accounts", "roles", "bans", "configuration", "hub"].map(key => ({
+              key, permission: key === "accounts" ? "accounts.manage" : key === "roles" ? "roles.manage" :
+                key === "bans" ? "users.ban+blocks.manage" : key === "hub" ? "hub.manage" : "configuration.manage",
+              implemented: true, allowed: grantsAllowed,
+            })),
+          };
+        }
+        if (path === "/api/v1/status") return snapshot;
+        throw Error("unexpected private route");
+      },
+    });
+    const call = async (name: string, method = "GET", data: unknown = {}, extra: Record<string, string> = {}) => {
+      const body = method === "POST" ? JSON.stringify(data) : "";
+      const headers: Record<string, string> = { host: "localhost", ...method === "POST" ? {
+        origin: "https://localhost:8443", "content-type": "application/json",
+        "content-length": String(Buffer.byteLength(body)),
+      } : {}, ...extra };
+      const req = { method, url: "/remote/v1/" + name, headers,
+        socket: { remoteAddress: "127.0.0.1" },
+        async *[Symbol.asyncIterator]() {
+          if (body) {
+            const hold = pausedBody;
+            if (hold?.name === name) {
+              pausedBody = null;
+              hold.entered();
+              await hold.resume;
+            }
+            yield Buffer.from(body);
+          }
+        },
+      } as unknown as IncomingMessage;
+      const result = { status: 0, body: "", cookies: [] as string[], headers: {} as Record<string, unknown> };
+      const res = { writableEnded: false, destroyed: false,
+        writeHead(status: number, responseHeaders: Record<string, unknown>) {
+          result.status = status;
+          result.cookies = responseHeaders["Set-Cookie"] as string[] ?? [];
+          result.headers = responseHeaders;
+        },
+        end(text: string) { result.body = text; },
+      } as unknown as ServerResponse;
+      await gateway(req, res);
+      return result;
+    };
+    const csrfHeader = (csrf: string, cookie: string) => ({ cookie,
+      "x-dc24h-remote-csrf": csrf });
+    await verifyPasskeyDeviceLifecycle({ call, csrfHeader, store, id, events, called });
+
+    // The peer-session regression legitimately spends another password-proof
+    // budget slot. Move to a new rate window only after both old sessions
+    // have been proven revoked, before the independent expiry scenarios.
+    now += 60_001;
+
+    // A cryptographic verification may finish after its one-time challenge
+    // expires. The successful proof must not become a new browser session.
+    const expiredStart = await call("challenge");
+    const expiredCsrf = JSON.parse(expiredStart.body).csrf as string;
+    const expiredOptions = await call("passkey/login/options", "POST", { actor_id: "7", password: "correct" },
+      csrfHeader(expiredCsrf, expiredStart.cookies[0]!.split(";")[0]!));
+    assert.equal(expiredOptions.status, 200);
+    const expiredLogin = await call("passkey/login/finish", "POST", { response: { valid: true, expireBeforeReturn: true } },
+      csrfHeader(expiredCsrf, expiredOptions.cookies[0]!.split(";")[0]!));
+    assert.equal(expiredLogin.status, 403, "expired WebAuthn proof cannot create a session");
+    assert.ok(!expiredLogin.cookies.some(value => value.startsWith("dc24h_remote=")));
+
+    const freshStart = await call("challenge");
+    const freshCsrf = JSON.parse(freshStart.body).csrf as string;
+    const freshOptions = await call("passkey/login/options", "POST", { actor_id: "7", password: "correct" },
+      csrfHeader(freshCsrf, freshStart.cookies[0]!.split(";")[0]!));
+    assert.equal(freshOptions.status, 200);
+    const freshLogin = await call("passkey/login/finish", "POST", { response: { valid: true } },
+      csrfHeader(freshCsrf, freshOptions.cookies[0]!.split(";")[0]!));
+    assert.equal(freshLogin.status, 200);
+    const freshSession = freshLogin.cookies[0]!.split(";")[0]!;
+    const freshSessionCsrf = JSON.parse(freshLogin.body).csrf as string;
+
+    // Let freshness expire during the final C++ check, while the
+    // authenticator's enrollment challenge is still valid.
+    now += 10_000;
+    const staleEnrollment = await call("passkey/enroll/options", "POST", {},
+      csrfHeader(freshSessionCsrf, freshSession));
+    assert.equal(staleEnrollment.status, 200);
+    let enteredCommitCheck!: () => void, releaseCommitCheck!: () => void;
+    const commitCheckStarted = new Promise<void>(resolve => { enteredCommitCheck = resolve; });
+    const commitCheckRelease = new Promise<void>(resolve => { releaseCommitCheck = resolve; });
+    onEnrollmentVerified = () => { pausedAuthorization = { entered: enteredCommitCheck, resume: commitCheckRelease }; };
+    const delayedEnrollment = call("passkey/enroll/finish", "POST", { response: { valid: true } },
+      csrfHeader(freshSessionCsrf, freshSession));
+    await commitCheckStarted;
+    now += 51_000;
+    releaseCommitCheck();
+    assert.equal((await delayedEnrollment).status, 403,
+      "stale browser authentication invalidates a verified enrollment before persistence");
+    onEnrollmentVerified = undefined;
+    assert.equal(store.forActor("7").length, 1, "stale enrollment must not persist a key");
+
+    // A password-authorized passkey re-login must not survive logout of its
+    // predecessor while the *final* C++ permission recheck is still pending.
+    const raceStart = await call("challenge", "GET", {}, { cookie: freshSession });
+    const raceCsrf = JSON.parse(raceStart.body).csrf as string;
+    const raceOptions = await call("passkey/login/options", "POST", { actor_id: "7", password: "correct" },
+      csrfHeader(raceCsrf, raceStart.cookies[0]!.split(";")[0]! + "; " + freshSession));
+    assert.equal(raceOptions.status, 200);
+    let signalAuthorization!: () => void;
+    let resumeAuthorization!: () => void;
+    const enteredAuthorization = new Promise<void>(resolve => { signalAuthorization = resolve; });
+    const authorizationGate = new Promise<void>(resolve => { resumeAuthorization = resolve; });
+    pausedAuthorization = { entered: signalAuthorization, resume: authorizationGate };
+    const lateFinish = call("passkey/login/finish", "POST", { response: { valid: true } },
+      csrfHeader(raceCsrf, raceOptions.cookies[0]!.split(";")[0]! + "; " + freshSession));
+    await enteredAuthorization;
+    assert.equal((await call("logout", "POST", {}, csrfHeader(freshSessionCsrf, freshSession))).status, 200);
+    resumeAuthorization();
+    const refused = await lateFinish;
+    assert.equal(refused.status, 403, "logout during the final permission check must cancel passkey login");
+    assert.ok(!refused.cookies.some(value => value.startsWith("dc24h_remote=")),
+      "a revoked predecessor must never mint a replacement cookie");
+
+    // Enrollment option generation can also await an HSM/storage worker.
+    // Logout during that wait must not mint a usable stale ceremony.
+    const nextStart = await call("challenge");
+    const nextCsrf = JSON.parse(nextStart.body).csrf as string;
+    const nextOptions = await call("passkey/login/options", "POST", { actor_id: "7", password: "correct" },
+      csrfHeader(nextCsrf, nextStart.cookies[0]!.split(";")[0]!));
+    assert.equal(nextOptions.status, 200);
+    const nextLogin = await call("passkey/login/finish", "POST", { response: { valid: true } },
+      csrfHeader(nextCsrf, nextOptions.cookies[0]!.split(";")[0]!));
+    assert.equal(nextLogin.status, 200);
+    const nextSession = nextLogin.cookies[0]!.split(";")[0]!;
+    const nextSessionCsrf = JSON.parse(nextLogin.body).csrf as string;
+    const beforeLogout = await call("challenge", "GET", {}, { cookie: nextSession });
+    let signalEnrollment!: () => void;
+    let resumeEnrollment!: () => void;
+    const enteredEnrollment = new Promise<void>(resolve => { signalEnrollment = resolve; });
+    const enrollmentGate = new Promise<void>(resolve => { resumeEnrollment = resolve; });
+    pausedEnrollment = { entered: signalEnrollment, resume: enrollmentGate };
+    const lateOptions = call("passkey/enroll/options", "POST", {}, csrfHeader(nextSessionCsrf, nextSession));
+    await enteredEnrollment;
+    assert.equal((await call("logout", "POST", {}, csrfHeader(nextSessionCsrf, nextSession))).status, 200);
+    resumeEnrollment();
+    assert.equal((await lateOptions).status, 403,
+      "logout during ceremony generation must not expose enrollment options");
+    const callsBefore = called.length;
+    const lateLoginOptions = await call("passkey/login/options", "POST", { actor_id: "7", password: "correct" },
+      csrfHeader(JSON.parse(beforeLogout.body).csrf as string, beforeLogout.cookies[0]!.split(";")[0]!));
+    assert.equal(lateLoginOptions.status, 403, "a challenge issued before logout must not start a new passkey login");
+    assert.equal(called.length, callsBefore, "the stale challenge must not reach C++ password verification");
+
+    // A wall-clock reversal must invalidate a password-authorized pending
+    // WebAuthn assertion instead of prolonging the challenge lifetime.
+    const clockStart = await call("challenge");
+    const clockCsrf = JSON.parse(clockStart.body).csrf as string;
+    const clockOptions = await call("passkey/login/options", "POST", { actor_id: "7", password: "correct" },
+      csrfHeader(clockCsrf, clockStart.cookies[0]!.split(";")[0]!));
+    assert.equal(clockOptions.status, 200);
+    now -= 2_000;
+    const clockFinish = await call("passkey/login/finish", "POST", { response: { valid: true } },
+      csrfHeader(clockCsrf, clockOptions.cookies[0]!.split(";")[0]!));
+    assert.equal(clockFinish.status, 403, "old WebAuthn challenge must be rejected after clock rollback");
+    assert.ok(!clockFinish.cookies.some(value => value.startsWith("dc24h_remote=")));
+
+    // A grant revocation can occur while a request body trickles in. A
+    // previously authorized rename/revoke must not mutate passkeys after the
+    // C++ authority withdraws permissions, even without a second tab polling.
+    for (const mutation of ["passkey/device/rename", "passkey/device/revoke"]) {
+      now += 61_000; // independent rate-limit window for each browser login
+      const start = await call("challenge");
+      const csrf = JSON.parse(start.body).csrf as string;
+      const options = await call("passkey/login/options", "POST", { actor_id: "7", password: "correct" },
+        csrfHeader(csrf, start.cookies[0]!.split(";")[0]!));
+      assert.equal(options.status, 200);
+      const login = await call("passkey/login/finish", "POST", { response: { valid: true } },
+        csrfHeader(csrf, options.cookies[0]!.split(";")[0]!));
+      assert.equal(login.status, 200);
+      const sessionCookie = login.cookies[0]!.split(";")[0]!;
+      const sessionCsrf = JSON.parse(login.body).csrf as string;
+
+      let entered!: () => void, resume!: () => void;
+      const enteredBody = new Promise<void>(resolve => { entered = resolve; });
+      const releasedBody = new Promise<void>(resolve => { resume = resolve; });
+      pausedBody = { name: mutation, entered, resume: releasedBody };
+      const survivingId = "z".repeat(32);
+      const pending = call(mutation, "POST", mutation.endsWith("rename") ?
+        { id: survivingId, name: "Unauthorized rename" } : { id: survivingId },
+        csrfHeader(sessionCsrf, sessionCookie));
+      await enteredBody;
+      grantsAllowed = false;
+      resume();
+      assert.equal((await pending).status, 403,
+        "C++ grant revoked during the request body must prevent the credential mutation");
+      assert.equal(store.get("7", survivingId)?.name, "Passkey");
+      assert.equal(store.get("7", survivingId)?.revokedAt, null);
+      assert.equal((await call("session", "GET", {}, { cookie: sessionCookie })).status, 401,
+        "the denied mutation must invalidate its browser session");
+      grantsAllowed = true;
+    }
+
+    // Two legitimate same-cookie device requests can overlap. If revocation
+    // wins while a rename's body is still in flight, the stale rename must
+    // not resurrect the removed key or create a fresh browser cookie.
+    now += 61_000;
+    const concurrentStart = await call("challenge");
+    const concurrentCsrf = JSON.parse(concurrentStart.body).csrf as string;
+    const concurrentOptions = await call("passkey/login/options", "POST",
+      { actor_id: "7", password: "correct" },
+      csrfHeader(concurrentCsrf, concurrentStart.cookies[0]!.split(";")[0]!));
+    assert.equal(concurrentOptions.status, 200);
+    const concurrentLogin = await call("passkey/login/finish", "POST", { response: { valid: true } },
+      csrfHeader(concurrentCsrf, concurrentOptions.cookies[0]!.split(";")[0]!));
+    assert.equal(concurrentLogin.status, 200);
+    const concurrentCookie = concurrentLogin.cookies[0]!.split(";")[0]!;
+    const concurrentSessionCsrf = JSON.parse(concurrentLogin.body).csrf as string;
+    let renameEntered!: () => void, releaseRename!: () => void;
+    const renameBodyStarted = new Promise<void>(resolve => { renameEntered = resolve; });
+    const renameBodyReleased = new Promise<void>(resolve => { releaseRename = resolve; });
+    pausedBody = { name: "passkey/device/rename", entered: renameEntered, resume: renameBodyReleased };
+    const delayedRename = call("passkey/device/rename", "POST",
+      { id: "z".repeat(32), name: "Should not survive" },
+      csrfHeader(concurrentSessionCsrf, concurrentCookie));
+    await renameBodyStarted;
+    assert.equal((await call("passkey/device/revoke", "POST", { id: "z".repeat(32) },
+      csrfHeader(concurrentSessionCsrf, concurrentCookie))).status, 200);
+    releaseRename();
+    const deniedRename = await delayedRename;
+    assert.equal(deniedRename.status, 403, "revocation wins over an in-flight rename");
+    assert.ok(!deniedRename.cookies.some(value => value.startsWith("dc24h_remote=")));
+    assert.equal(store.forActor("7").length, 0, "revoked device cannot be recreated by stale mutation");
+
+    now += 61_000;
+    store.add({ id: "y".repeat(32), actor: "7", userHandle: handle, publicKey: "q".repeat(60), counter: 0,
+      deviceType: "multiDevice", backedUp: false, transports: [], name: "Replacement",
+      createdAt: now, lastUsedAt: null, revokedAt: null });
+    const newChallenge = await call("challenge");
+    const newCsrf = JSON.parse(newChallenge.body).csrf as string;
+    const newOptions = await call("passkey/login/options", "POST", { actor_id: "7", password: "correct" },
+      csrfHeader(newCsrf, newChallenge.cookies[0]!.split(";")[0]!));
+    assert.equal(newOptions.status, 200);
+    const newLogin = await call("passkey/login/finish", "POST", { response: { valid: true } },
+      csrfHeader(newCsrf, newOptions.cookies[0]!.split(";")[0]!));
+    assert.equal(newLogin.status, 200);
+    const newCookie = newLogin.cookies[0]!.split(";")[0]!;
+    afterCatalogRead = () => { now += 120_000; };
+    const expiredDevices = await call("passkey/devices", "GET", {}, { cookie: newCookie });
+    assert.equal(expiredDevices.status, 401);
+    assert.deepEqual(JSON.parse(expiredDevices.body), { error: "unauthorized" });
+    assert.equal(expiredDevices.headers[remoteSessionLifetimeHeader], undefined);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
