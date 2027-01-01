@@ -84,6 +84,8 @@ Hub przechowuje klucz w prywatnym pliku `maxminddb/automatic.json` z uprawnienia
 
 WebAdmin sprawdza wszystkie trzy edycje MMDB przed wymianą bieżącego kompletu. Pliki dla obsługiwanego huba są dostępne w `<HUB_HOME>/hub/state/maxminddb/current/` lub w `/var/lib/dc24h-stage3/maxminddb/current/` przy starszej lokalizacji. Natywny most weryfikuje archiwa za pomocą libarchive i zlib, a pliki MMDB za pomocą libmaxminddb.
 
+Instalator zachowuje istniejący vhost Apache. Przy jego aktualizacji zastosuj definicje `<Proxy>` i reguły `ProxyPassMatch` z szablonu, zachowując ich kolejność. Ustawiają limit oczekiwania 185 sekund dla instalacji i 25 sekund dla ustawień automatycznych aktualizacji. Dla bramy Windows w adresach zaplecza stosuj HTTPS i opisane wyżej ustawienia mTLS. [Szablon vhostu Apache](../../config/apache2-webadmin-public.conf.example)
+
 ## Starsza instalacja z osobnymi usługami
 
 Poniższa procedura dotyczy osobnych jednostek dostarczanych do builda 26.

@@ -80,10 +80,16 @@ function unixTransport(config: PublicBackendCredentials): PublicBackendTransport
         headers["Content-Type"] = upload ? "application/octet-stream" : "application/x-www-form-urlencoded";
         headers["Content-Length"] = upload ? body.headers["content-length"]! : String(Buffer.byteLength(body));
       }
+      let uploadResponseStarted = false;
       const upstream = request({ socketPath: config.socket, path, method, headers,
         agent: false, signal: AbortSignal.timeout(timeout) }, async res => {
+        if (upload) {
+          uploadResponseStarted = true;
+          body.unpipe(upstream);
+        }
         try {
           const data = await readPrivateApiJson(res, 65_536);
+          if (upload) upstream.destroy();
           if (res.statusCode !== 200) {
             const code = data && typeof data === "object" && "error" in data ? data.error : undefined;
             reject(new PublicUpstreamError(res.statusCode ?? 503, code));
@@ -94,7 +100,7 @@ function unixTransport(config: PublicBackendCredentials): PublicBackendTransport
         }
       });
       upstream.setTimeout(timeout, () => upstream.destroy(Error("upstream_timeout")));
-      upstream.on("error", reject);
+      upstream.on("error", error => { if (!uploadResponseStarted) reject(error); });
       if (upload) {
         const interrupted = () => { if (!body.complete) upstream.destroy(Error("upload_interrupted")); };
         body.once("close", interrupted);

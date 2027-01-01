@@ -182,7 +182,8 @@ public:
           upstream(paths.authority.socket), token_file(paths.authority.token), bridge_socket(paths.socket),
           server(paths, peer, authority()), thread([&](std::stop_token stop) { server.run(stop, false); }) {}
 
-    Reply request(const char* method, std::string_view target, Fields headers = {}, std::string_view body = {}) const {
+    Reply request(const char* method, std::string_view target, Fields headers = {}, std::string_view body = {},
+                  bool keep_write_open = false) const {
         const Fd socket(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
         sockaddr_un address{};
         address.sun_family = AF_UNIX;
@@ -211,7 +212,7 @@ public:
             }
             offset += static_cast<std::size_t>(sent);
         }
-        (void)::shutdown(socket.get(), SHUT_WR);
+        if (!keep_write_open) { (void)::shutdown(socket.get(), SHUT_WR); }
         std::string response;
         for (std::array<char, 4096> block{};;) {
             const auto size = ::recv(socket.get(), block.data(), block.size(), 0);
@@ -226,6 +227,10 @@ public:
         }
         if (response.empty()) {
             return {0, {}};
+        }
+        if (keep_write_open) {
+            require(::send(socket.get(), "x", 1, MSG_NOSIGNAL | MSG_DONTWAIT) == 1,
+                    "Bridge closed the upload reader before the client received the refusal");
         }
         std::istringstream first(response);
         std::string version;
@@ -418,7 +423,7 @@ std::string archive(const std::string& edition, long long epoch, std::string_vie
     return read_file(output);
 }
 
-Reply Fixture::install(long long epoch, bool wrong_city, const std::string& who) const {
+std::string mmdb_bundle(long long epoch, bool wrong_city = false) {
     std::string lengths;
     std::string body;
     for (const std::string edition : editions) {
@@ -428,7 +433,12 @@ Reply Fixture::install(long long epoch, bool wrong_city, const std::string& who)
         }
         body += contents;
     }
-    return request("POST", databases, {{digest, who}, {"Content-Type", "application/octet-stream"}}, lengths + body);
+    return lengths + body;
+}
+
+Reply Fixture::install(long long epoch, bool wrong_city, const std::string& who) const {
+    return request("POST", databases, {{digest, who}, {"Content-Type", "application/octet-stream"}},
+                   mmdb_bundle(epoch, wrong_city));
 }
 
 void manual_mmdb() {
@@ -442,6 +452,12 @@ void manual_mmdb() {
     constexpr long long first_epoch = 1796342400;
     constexpr long long second_epoch = 1796428800;
     require(fixture.install(first_epoch, false, staff).status == 403, "Staff installed MaxMind databases");
+    write_private_file(root, "Unavailable MaxMind staging directory");
+    const auto unavailable = fixture.request("POST", databases, {{digest, owner},
+        {"Content-Type", "application/octet-stream"}, {"Content-Length", "16777216"}}, {}, true);
+    require(unavailable.status == 503 && unavailable.json() == Json{{"error", "maxminddb_unavailable"}},
+            "MaxMind upload did not receive the early storage refusal");
+    require(fs::remove(root), "Cannot clear the unavailable MaxMind staging fixture");
     const auto installed = fixture.install(first_epoch);
     require(installed.status == 200, "First MMDB bundle failed");
     const auto entries = installed.json().at("databases");
@@ -454,6 +470,12 @@ void manual_mmdb() {
     const auto invalid = fixture.install(second_epoch, true);
     require(invalid.status == 400 && invalid.json() == Json{{"error", "invalid_city_archive"}},
             "Wrong MMDB edition accepted");
+    const auto upload = mmdb_bundle(second_epoch);
+    const auto truncated = fixture.request("POST", databases, {{digest, owner},
+        {"Content-Type", "application/octet-stream"}, {"Content-Length", std::to_string(upload.size())}},
+        std::string_view(upload).substr(0, upload.size() - 1));
+    require(truncated.status == 400 && truncated.json() == Json{{"error", "invalid_archives"}},
+            "The bridge did not reject an incomplete GeoLite2 upload");
     require(fs::read_symlink(root / "current") == previous && status().status == 200 &&
             status().json() == installed.json(), "Failed MMDB upload changed the active set");
     const auto updated = fixture.install(second_epoch);
@@ -465,6 +487,37 @@ void manual_mmdb() {
     }
     require(!fs::exists(root / previous) && status().status == 200 && status().json() == updated.json(),
             "MMDB set did not switch completely");
+}
+
+void fragmented_mmdb_upload() {
+    using namespace dc24h::stage4::maxmind;
+    const TestDirectory directory("dc24h-maxmind-fragments");
+    const auto root = directory.path / "maxminddb";
+    Databases catalog(root);
+    const auto install = [&](std::string_view wire) {
+        std::size_t offset = 0;
+        const auto result = catalog.install([&](std::span<char> buffer) {
+            const auto bytes = std::min({buffer.size(), wire.size() - offset, std::size_t{3}});
+            std::copy_n(wire.data() + offset, bytes, buffer.data());
+            offset += bytes;
+            return bytes;
+        }, wire.size(), [&] {
+            require(offset == wire.size(), "GeoLite2 upload was authorized before its body ended");
+        });
+        require(offset == wire.size(), "GeoLite2 upload did not consume all fragments");
+        return result;
+    };
+    require(install(mmdb_bundle(1796342400)).at("databases").size() == editions.size(),
+            "Fragmented GeoLite2 upload failed");
+    const auto current = fs::read_symlink(root / "current");
+    bool rejected = false;
+    try {
+        (void)catalog.install([](std::span<char> buffer) { return buffer.size() + 1; }, frame_header_bytes + 1, [] {});
+    } catch (const Error& error) {
+        rejected = error.status == 400 && std::string_view(error.what()) == "invalid_archives";
+    }
+    require(rejected && fs::read_symlink(root / "current") == current,
+            "Invalid upload read size disturbed the active catalog");
 }
 
 struct Download {
@@ -485,6 +538,7 @@ void automatic_mmdb() {
     for (const auto* edition : editions) {
         epochs.emplace(edition, 1796428800);
     }
+    auto modified = epochs;
     std::vector<Download> calls;
     bool bad_archive = false, foreign_redirect = false, disable_during_download = false;
     Databases reopened(root, [&](const std::string& address, const std::string& credentials, bool head,
@@ -503,8 +557,9 @@ void automatic_mmdb() {
         require(host == storage && path.starts_with('/'), "Unexpected MaxMind storage host");
         const auto edition = path.substr(1);
         const auto epoch = epochs.at(edition);
+        const auto stamp = modified.at(edition);
         if (head) {
-            return {200, {}, epoch, 0};
+            return {200, {}, stamp, 0};
         }
         if (disable_during_download) {
             require(fixture.configure("action=disable").status == 200, "Could not disable during download");
@@ -513,7 +568,7 @@ void automatic_mmdb() {
         const auto body = bad_archive ? "invalid archive" : archive(edition, epoch);
         require(body.size() <= limit, "Fixture archive size limit exceeded");
         dc24h::operations::write_all(output, body);
-        return {200, {}, epoch, body.size()};
+        return {200, {}, stamp, body.size()};
     });
     constexpr std::string_view license = "Fixture_Only_mmk";
     const auto command = "action=save&account_id=42&license_key=" + std::string(license);
@@ -555,7 +610,10 @@ void automatic_mmdb() {
             "MaxMind redownloaded an unchanged edition");
 
     calls.clear();
-    epochs.at(editions[1]) += 86400;
+    auto& city_epoch = epochs.at(editions[1]);
+    auto& city_modified = modified.at(editions[1]);
+    city_epoch += 86400;
+    city_modified += 86400;
     require(fixture.configure("action=check").status == 200, "Could not request an immediate update");
     update();
     std::vector<std::string> downloaded;
@@ -569,11 +627,36 @@ void automatic_mmdb() {
             status().at("databases").at(1).at("build_epoch") == epochs.at(editions[1]),
             "MaxMind did not download only the changed edition");
 
-    bad_archive = true;
-    epochs.at(editions[1]) += 86400;
+    city_epoch -= 86400;
+    city_modified += 86400;
     fixture.configure("action=check");
     update();
-    require(status().at("automatic").at("result") == "invalid_database" && fs::read_symlink(root / "current") == updated,
+    require(status().at("automatic").at("result") == "up_to_date" && fs::read_symlink(root / "current") == updated,
+            "An older MaxMind build changed the active catalog");
+
+    city_epoch += 2 * 86400;
+    city_modified -= 3 * 86400;
+    fixture.configure("action=check");
+    update();
+    require(status().at("automatic").at("result") == "updated" &&
+            status().at("databases").at(1).at("build_epoch") == city_epoch,
+            "An earlier HTTP date prevented installation of a newer MaxMind build");
+
+    const auto repaired_cache = root / fs::read_symlink(root / "current") / "download-dates.json";
+    write_private_file(repaired_cache, "{");
+    fixture.configure("action=check");
+    update();
+    const auto recovered = fs::read_symlink(root / "current");
+    require(status().at("automatic").at("result") == "updated" &&
+            Json::parse(read_file(root / recovered / "download-dates.json")).at(editions[1]) == city_modified,
+            "MaxMind failed to rebuild an unreadable HTTP date cache");
+
+    bad_archive = true;
+    city_epoch += 86400;
+    city_modified += 86400;
+    fixture.configure("action=check");
+    update();
+    require(status().at("automatic").at("result") == "invalid_database" && fs::read_symlink(root / "current") == recovered,
             "Invalid download replaced a working MMDB set");
 
     calls.clear();
@@ -586,7 +669,7 @@ void automatic_mmdb() {
     disable_during_download = true;
     fixture.configure("action=check");
     update();
-    require(status().at("automatic").at("state") == "disabled" && fs::read_symlink(root / "current") == updated &&
+    require(status().at("automatic").at("state") == "disabled" && fs::read_symlink(root / "current") == recovered &&
             !fs::exists(saved), "Disabling MaxMind did not cancel its pending update");
 }
 } // namespace
@@ -604,6 +687,7 @@ int main() {
         framing();
         upstream_response_type();
         manual_mmdb();
+        fragmented_mmdb_upload();
         automatic_mmdb();
         live_routes();
         peer_and_credentials();

@@ -70,10 +70,11 @@ test("Stage IV protects MaxMindDB uploads and automatic-update settings with the
   const directory = await mkdtemp(join(tmpdir(), "dc24h-maxminddb-"));
   const socket = join(directory, "bridge.sock");
   const actor = { ...user, identity: { ...user.identity } };
+  let touched = 0;
   const db = {
     session: async (token: string) => token === sessionToken ? actor : null,
     allowed: async () => true,
-    touch: async () => 1800,
+    touch: async () => { touched++; return 1800; },
     isCsrf: (scope: string, token: string, value: string) => scope === "session" && token === sessionToken && value === csrf,
   } as unknown as Stage4Store;
   const calls: { path?: string; digest: unknown; body: Buffer }[] = [];
@@ -128,12 +129,20 @@ test("Stage IV protects MaxMindDB uploads and automatic-update settings with the
     assert.equal((await configure(authorized)).status, 403);
     assert.equal(calls.length, 0);
     assert.deepEqual(await query(cookie), { status: 200, data: { schema: 1, data: { databases: [] } } });
+    assert.equal(touched, 1);
+    const background = { "X-DC24H-Background-Refresh": "1" };
+    assert.equal((await query(background)).status, 401);
+    assert.deepEqual(await query({ ...cookie, ...background }), { status: 200, data: { schema: 1, data: { databases: [] } } });
+    assert.equal(touched, 1);
     actor.identity.role = "owner";
     assert.equal((await configure(cookie)).status, 403);
     assert.equal((await configure(authorized, { ...command, license_key: "invalid key" })).status, 400);
     assert.deepEqual(await query(authorized, payload), { status: 200, data: { schema: 1, data: { databases } } });
-    assert.deepEqual(await configure(authorized), { status: 200, data: { schema: 1, data: { databases, automatic } } });
+    assert.deepEqual(await configure({ ...authorized, ...background }),
+      { status: 200, data: { schema: 1, data: { databases, automatic } } });
+    assert.equal(touched, 3);
     assert.deepEqual(calls, [
+      { path: "/api/v1/stage4/hub/maxminddb", digest: stage4SessionDigest(sessionToken), body: Buffer.alloc(0) },
       { path: "/api/v1/stage4/hub/maxminddb", digest: stage4SessionDigest(sessionToken), body: Buffer.alloc(0) },
       { path: "/api/v1/stage4/hub/maxminddb", digest: stage4SessionDigest(sessionToken), body: payload },
       { path: "/api/v1/stage4/hub/maxminddb/automatic", digest: stage4SessionDigest(sessionToken),

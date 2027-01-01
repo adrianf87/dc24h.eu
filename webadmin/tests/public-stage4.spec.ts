@@ -92,8 +92,9 @@ test("Stage IV WebAdmin installs the three GeoLite2 archives from the MaxMindDB 
   await Promise.all(MAXMINDDB_EDITIONS.map((edition, index) => page.getByLabel(edition, { exact: true })
     .setInputFiles({ name: edition + (index === 0 ? "_20261205" : "_20261204") + ".tar.gz",
       mimeType: "application/gzip", buffer: archives[index]! })));
-  await page.getByRole("button", { name: "Zainstaluj bazy", exact: true }).click();
-  await expect(page.getByText("Zainstalowano komplet baz GeoLite2.")).toBeVisible();
+  const manual = page.getByRole("region", { name: "Ręczna instalacja baz" });
+  await manual.getByRole("button", { name: "Zainstaluj bazy", exact: true }).click();
+  await expect(manual.getByRole("status")).toHaveText("Zainstalowano komplet baz GeoLite2.");
   await expect(page.getByRole("row")).toHaveCount(4);
   role = "administrator";
   await page.reload();
@@ -105,7 +106,31 @@ test("the MaxMindDB panel saves a write-only license and follows the automatic u
   const csrf = "a".repeat(64);
   const licenseKey = "Fixture_Only_mmk";
   const actions: unknown[] = [];
+  const pollHeaders: (string | undefined)[] = [];
+  let releaseCheck!: () => void;
+  const checkResponse = new Promise<void>(resolve => { releaseCheck = resolve; });
   let state = "disabled";
+  await page.clock.install({ time: new Date("2026-12-04T12:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-12-04T12:00:01Z"));
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    let polls = 0;
+    let pendingSignal: AbortSignal | null = null;
+    window.fetch = (input, init) => {
+      const background = new Headers(init?.headers).has("X-DC24H-Background-Refresh");
+      if (input === "/stage4/v1/maxminddb" && background && ++polls === 3 && init?.signal) {
+        const signal = init.signal;
+        pendingSignal = signal;
+        document.documentElement.dataset.maxMindPollPending = "true";
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      }
+      if (input === "/stage4/v1/maxminddb/automatic" && init?.body === '{"action":"disable"}')
+        document.documentElement.dataset.maxMindPollCancelled = String(pendingSignal?.aborted);
+      return fetch(input, init);
+    };
+  });
   await page.route("**/stage4/v1/**", async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname.slice("/stage4/v1/".length);
@@ -116,9 +141,12 @@ test("the MaxMindDB panel saves a write-only license and follows the automatic u
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
       const input = request.postDataJSON();
       actions.push(input);
+      if (input.action === "check") await checkResponse;
       state = input.action === "disable" ? "disabled" : "queued";
     } else if (path === "maxminddb") {
-      if (state === "queued") state = "enabled";
+      pollHeaders.push(request.headers()["x-dc24h-background-refresh"]);
+      if (state === "queued") state = "running";
+      else if (state === "running") state = "enabled";
     } else return route.fulfill({ status: 404, json: { error: "not_found" } });
     const automatic = { state, last_checked_at: state === "enabled" ? 1796342400 : null,
       next_check_at: state === "disabled" ? null : 1796364000, result: state === "enabled" ? "updated" : null };
@@ -126,6 +154,8 @@ test("the MaxMindDB panel saves a write-only license and follows the automatic u
   });
   await page.goto("/public-stage4/index.html#maxminddb");
   const updates = page.getByRole("region", { name: "Automatyczne aktualizacje" });
+  const install = page.getByRole("button", { name: "Zainstaluj bazy", exact: true });
+  const refresh = page.getByRole("button", { name: "Odśwież", exact: true });
   await expect(updates.getByText("Wyłączone", { exact: true })).toBeVisible();
   await updates.getByLabel("Identyfikator konta MaxMind").fill("42");
   const secret = updates.getByLabel("Klucz licencyjny MaxMind");
@@ -134,12 +164,27 @@ test("the MaxMindDB panel saves a write-only license and follows the automatic u
   await updates.getByRole("button", { name: "Zapisz i aktualizuj" }).click();
   await expect(updates.getByText("Oczekuje na sprawdzenie")).toBeVisible();
   await expect(secret).toHaveValue("");
-  await expect(updates.getByText("Zaktualizowano bazy.")).toBeVisible({ timeout: 8000 });
+  await page.clock.runFor(4_100);
+  await expect(updates.getByText("Sprawdzanie i aktualizacja", { exact: true })).toBeVisible();
+  await expect(install).toBeDisabled();
+  await page.clock.runFor(4_100);
+  await expect(updates.getByText("Zaktualizowano bazy.")).toBeVisible();
+  await expect(install).toBeEnabled();
+  expect(pollHeaders).toEqual([undefined, "1", "1"]);
   await updates.getByRole("button", { name: "Aktualizuj teraz" }).click();
+  try {
+    await expect(refresh).toBeDisabled();
+    await expect(install).toBeDisabled();
+  } finally { releaseCheck(); }
   await expect(updates.getByText("Oczekuje na sprawdzenie")).toBeVisible();
+  await expect(updates.getByText("Zlecono sprawdzenie aktualizacji.")).toBeVisible();
+  await page.clock.runFor(4_100);
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-max-mind-poll-pending", "true");
   await updates.getByRole("button", { name: "Wyłącz i usuń klucz" }).click();
+  await expect(root).toHaveAttribute("data-max-mind-poll-cancelled", "true");
   await expect(updates.getByText("Wyłączone", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Zainstaluj bazy", exact: true })).toBeVisible();
+  await expect(install).toBeEnabled();
   expect(actions).toEqual([{ action: "save", account_id: "42", license_key: licenseKey },
     { action: "check" }, { action: "disable" }]);
 });

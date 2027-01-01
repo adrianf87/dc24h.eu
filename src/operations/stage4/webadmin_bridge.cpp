@@ -137,7 +137,7 @@ void authorize_maxmind(const Endpoint& authority, const std::string& token, std:
 }
 
 http::Response maxmind_response(const http::Request& request, http::Input& input, maxmind::Databases& databases,
-                                const Endpoint& authority, const std::string& token) {
+                                const Endpoint& authority, const std::string& token, std::size_t& upload_remaining) {
     try {
         const bool mutation = request.method == "POST";
         const bool automatic = request.target == automatic_route;
@@ -154,6 +154,7 @@ http::Response maxmind_response(const http::Request& request, http::Input& input
                 throw maxmind::Error(400, "invalid_maxminddb_settings");
             }
         } else if (mutation) {
+            upload_remaining = length;
             if (request.header("content-type") != "application/octet-stream" || length <= maxmind::frame_header_bytes) {
                 throw maxmind::Error(400, "invalid_archives");
             }
@@ -163,14 +164,19 @@ http::Response maxmind_response(const http::Request& request, http::Input& input
         } else if (length != 0) {
             throw maxmind::Error(400, "bad_request");
         }
+        const auto settings_body = automatic ? input.body(length) : std::string{};
         const auto authorize = [&] { authorize_maxmind(authority, token, digest, mutation); };
         authorize();
         json result;
         if (automatic) {
-            result = databases.configure(parse_fields(input.body(length)));
+            result = databases.configure(parse_fields(settings_body));
         } else if (mutation) {
             const auto deadline = http::Clock::now() + maxmind::upload_timeout;
-            result = databases.install([&](std::span<char> buffer) { return input.read(buffer, deadline); }, length, authorize);
+            result = databases.install([&](std::span<char> buffer) {
+                const auto received = input.read(buffer, deadline);
+                upload_remaining -= received;
+                return received;
+            }, length, authorize);
         } else {
             result = databases.status();
         }
@@ -340,18 +346,24 @@ void BridgeServer::run(std::stop_token stop, bool automatic_updates) {
 void BridgeServer::serve(int socket) {
     http::Input input(socket);
     http::Response response{400, no_service};
+    std::size_t upload_remaining = 0;
     try {
         const auto request = input.request();
         if (request.method != "GET" && request.method != "POST") {
             response = {501, no_service};
         } else if (request.target == maxmind_route || request.target == automatic_route) {
-            response = maxmind_response(request, input, databases_, paths_.authority, authority_token_);
+            response = maxmind_response(request, input, databases_, paths_.authority, authority_token_, upload_remaining);
         } else {
             response = forward(request, input, paths_, authority_token_);
         }
     } catch (const std::exception&) {}
     try {
         http::reply(socket, response.status, response.body);
+        if (upload_remaining != 0 && response.status >= 400 && ::shutdown(socket, SHUT_WR) == 0) {
+            // Let the gateway read an early refusal before closing with unread upload bytes.
+            pollfd peer{socket, POLLRDHUP, 0};
+            (void)::poll(&peer, 1, 1000);
+        }
     } catch (const std::exception&) {}
 }
 

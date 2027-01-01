@@ -113,10 +113,17 @@ void check_apache_scope(SourceChecks& sources) {
                    "The static HTTPS preview must not proxy requests");
     const auto public_site = sources.check("config/apache2-webadmin-public.conf.example", {}, {"/remote/v1/", "127.0.0.1:4182"});
     const auto public_proxy = apache_directives(public_site, proxy);
-    sources.expect(public_proxy.size() == 2 && public_proxy[0] == "ProxyRequests Off" &&
-                   public_proxy[1].starts_with(R"(ProxyPassMatch "^(/stage4/v1/(?:)") &&
-                   public_proxy[1].ends_with(R"($" "http://127.0.0.1:4278$1")"),
+    sources.expect(public_proxy.size() == 3 && public_proxy[0] == "ProxyRequests Off" &&
+                   public_proxy[1] == R"(ProxyPassMatch "^(/stage4/v1/maxminddb)$" "http://127.0.0.1:4278$1")" &&
+                   public_proxy[2].starts_with(R"(ProxyPassMatch "^(/stage4/v1/(?:)") &&
+                   public_proxy[2].ends_with(R"(|maxminddb/automatic))$" "http://127.0.0.1:4278$1")"),
                    "The public Stage IV vhost must forward only its own namespace to its dedicated backend");
+    const std::vector<std::string> maxmind_workers{
+        R"(<Proxy "http://127.0.0.1:4278/stage4/v1/maxminddb/automatic">)", "ProxySet timeout=25", "</Proxy>",
+        R"(<Proxy "http://127.0.0.1:4278/stage4/v1/maxminddb">)", "ProxySet timeout=185", "</Proxy>",
+    };
+    sources.expect(apache_directives(public_site, {"<Proxy", "ProxySet", "</Proxy>"}) == maxmind_workers,
+                   "The MaxMindDB upload timeout must apply to its own Apache worker");
 }
 } // namespace
 

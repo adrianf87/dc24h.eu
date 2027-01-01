@@ -114,7 +114,8 @@ export function useOperation(successMessage = labels.saved) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   useEffect(() => () => current.current?.abort(), []);
-  async function run<T>(task: (signal: AbortSignal) => Promise<T>, apply: (value: T) => void, writes = false) {
+  async function run<T>(task: (signal: AbortSignal) => Promise<T>, apply: (value: T) => void, writes = false,
+      messageOnSuccess = successMessage) {
     if (current.current) return;
     const request = new AbortController();
     current.current = request;
@@ -122,7 +123,7 @@ export function useOperation(successMessage = labels.saved) {
     setMessage("");
     try {
       const result = await task(request.signal);
-      if (!request.signal.aborted) { apply(result); if (writes) setMessage(successMessage); }
+      if (!request.signal.aborted) { apply(result); if (writes) setMessage(messageOnSuccess); }
     } catch (error) {
       if (!request.signal.aborted) setMessage(errorMessage(error, writes));
     } finally {

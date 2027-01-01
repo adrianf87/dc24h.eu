@@ -550,7 +550,8 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         if (upload) maxmindUpload = true;
         try {
           const data = await backend.maxminddb(stage4SessionDigest(token), command ?? (upload ? req : undefined));
-          return await renew(res, active, { schema: 1, data });
+          const background = !writes && req.headers["x-dc24h-background-refresh"] === "1";
+          return await renew(res, active, { schema: 1, data }, background);
         } catch (error) {
           if (error instanceof PublicUpstreamError) {
             if (error.status === 401) return sessionExpired(res);

@@ -10,6 +10,7 @@
 #include <curl/curl.h>
 #include <maxminddb.h>
 #include <memory>
+#include <vector>
 #include <zlib.h>
 
 namespace dc24h::stage4::maxmind {
@@ -34,7 +35,7 @@ void valid_archive(bool valid) {
     }
 }
 
-void decompress(int source, std::size_t length, int target, std::size_t limit) {
+void decompress(const Read& read, std::size_t length, int target, std::size_t limit) {
     z_stream gzip{};
     if (inflateInit2(&gzip, 16 + MAX_WBITS) != Z_OK) {
         throw std::runtime_error("Cannot initialize gzip decoder");
@@ -45,8 +46,9 @@ void decompress(int source, std::size_t length, int target, std::size_t limit) {
     std::size_t expanded = 0;
     for (;;) {
         if (gzip.avail_in == 0 && length != 0) {
-            const auto count = files::read_block(source, std::span(input).first(std::min(length, input.size())));
-            valid_archive(count != 0);
+            const auto buffer = std::span(input).first(std::min(length, input.size()));
+            const auto count = read(buffer);
+            valid_archive(count != 0 && count <= buffer.size());
             length -= count;
             gzip.next_in = reinterpret_cast<Bytef*>(input.data());
             gzip.avail_in = static_cast<uInt>(count);
@@ -108,9 +110,9 @@ la_ssize_t archive_block(archive* package, void* context, const void** content) 
     }
 }
 
-void extract(int compressed, std::size_t length, const Edition& edition, const fs::path& destination) {
+void extract(const Read& read, std::size_t length, const Edition& edition, const fs::path& destination) {
     const auto tar = files::spool(destination.parent_path());
-    decompress(compressed, length, tar.get(), edition.limit);
+    decompress(read, length, tar.get(), edition.limit);
     files::rewind(tar.get());
     // CRT descriptors belong to the runtime which opened the staging file.
     ArchiveSource source{tar.get()};
@@ -218,6 +220,14 @@ struct Response {
     std::int64_t stamp;
     std::size_t bytes;
 };
+
+std::int64_t download_date(const json& value) {
+    if (!value.is_number_integer()) {
+        return 0;
+    }
+    const auto date = value.get<std::uint64_t>();
+    return date <= maximum_epoch ? static_cast<std::int64_t>(date) : 0;
+}
 
 DownloadReply curl_request(const std::string& address, const std::string& credentials, bool head,
                            int output, std::chrono::seconds timeout, std::size_t limit, const Check& check) {
@@ -341,24 +351,31 @@ void prepare_archives(const Read& read, std::size_t length, const fs::path& gene
     if (length <= frame_header_bytes || length > upload_bytes) {
         throw Error(400, "invalid_archives");
     }
-    const auto payload = files::spool(generation);
-    std::array<char, block_size> block{};
+    auto remaining = length;
     const auto deadline = Clock::now() + upload_timeout;
-    for (auto remaining = length; remaining != 0;) {
+    const Read upload = [&](std::span<char> buffer) {
         if (Clock::now() >= deadline) {
             throw Error(503, "maxminddb_unavailable");
         }
-        const auto bytes = read(std::span(block).first(std::min(remaining, block.size())));
-        if (!bytes || bytes > remaining) {
+        buffer = buffer.first(std::min(remaining, buffer.size()));
+        const auto bytes = read(buffer);
+        if (!bytes || bytes > buffer.size()) {
             throw Error(400, "invalid_archives");
         }
-        files::write_all(payload.get(), {block.data(), bytes});
         remaining -= bytes;
-    }
-    files::rewind(payload.get());
+        return bytes;
+    };
+    const auto reject = [&](const char* reason) {
+        // The gateway can finish sending the request before receiving an archive error.
+        std::array<char, block_size> discarded{};
+        while (remaining != 0) {
+            upload(discarded);
+        }
+        throw Error(400, reason);
+    };
     std::array<char, frame_header_bytes> header{};
-    if (files::read_block(payload.get(), header) != header.size()) {
-        throw Error(400, "invalid_archives");
+    for (std::size_t offset = 0; offset < header.size();) {
+        offset += upload(std::span(header).subspan(offset));
     }
     std::array<std::size_t, editions.size()> lengths{};
     auto total = frame_header_bytes;
@@ -367,21 +384,21 @@ void prepare_archives(const Read& read, std::size_t length, const fs::path& gene
             lengths[frame] = (lengths[frame] << 8U) | static_cast<unsigned char>(header[frame * 4 + byte]);
         }
         if (lengths[frame] == 0 || lengths[frame] > length - total) {
-            throw Error(400, "invalid_archives");
+            reject("invalid_archives");
         }
         total += lengths[frame];
     }
     if (total != length) {
-        throw Error(400, "invalid_archives");
+        reject("invalid_archives");
     }
     for (std::size_t i = 0; i < editions.size(); ++i) {
         const auto& edition = editions[i];
         const auto destination = generation / (std::string(edition.name) + ".mmdb");
         try {
-            extract(payload.get(), lengths[i], edition, destination);
+            extract(upload, lengths[i], edition, destination);
             (void)metadata(destination, edition);
         } catch (const InvalidArchive&) {
-            throw Error(400, edition.invalid_archive);
+            reject(edition.invalid_archive);
         }
     }
 }
@@ -390,11 +407,18 @@ std::pair<bool, bool> prepare_downloads(const json& settings, const fs::path& cu
                                        const Check& check, const DownloadRequest& download) {
     const auto credentials = settings.at("account_id").get<std::string>() + ':' + settings.at("license_key").get<std::string>();
     const auto deadline = Clock::now() + upload_timeout;
-    auto cached = current.empty() ? json::object() : read_json(current / "download-dates.json");
-    if (!cached.is_object()) {
-        cached = json::object();
+    json cached = json::object();
+    if (!current.empty()) {
+        try {
+            if (auto dates = read_json(current / "download-dates.json"); dates.is_object()) {
+                cached = std::move(dates);
+            }
+        } catch (const json::exception&) {
+            // The optional HTTP cache can be rebuilt from the next successful download.
+        }
     }
     json dates = json::object();
+    std::vector<std::string> retained;
     bool changed = false;
     std::size_t remaining = upload_bytes;
     for (const auto& edition : editions) {
@@ -409,9 +433,10 @@ std::pair<bool, bool> prepare_downloads(const json& settings, const fs::path& cu
             } catch (const InvalidArchive&) {}
         }
         const auto stamp = request(true, edition, credentials, deadline, -1, 0, check, download).stamp;
-        const auto recorded = cached.value(edition.name, json{});
-        if (!installed.is_null() && recorded.is_number_integer() && stamp && stamp <= recorded) {
-            files::retain_database(previous, destination);
+        const auto recorded = download_date(cached.value(edition.name, json{}));
+        // Last-Modified can move backwards after the provider replaces an object.
+        if (!installed.is_null() && recorded != 0 && stamp == recorded) {
+            retained.push_back(name);
             dates[edition.name] = recorded;
             continue;
         }
@@ -419,24 +444,30 @@ std::pair<bool, bool> prepare_downloads(const json& settings, const fs::path& cu
         const auto downloaded = request(false, edition, credentials, deadline, payload.get(), remaining, check, download);
         remaining -= downloaded.bytes;
         const auto date = downloaded.stamp ? downloaded.stamp : stamp;
-        dates[edition.name] = date ? json(date) : json{};
         files::rewind(payload.get());
         json candidate;
         try {
-            extract(payload.get(), downloaded.bytes, edition, destination);
+            extract([&](std::span<char> buffer) { return files::read_block(payload.get(), buffer); },
+                    downloaded.bytes, edition, destination);
             candidate = metadata(destination, edition);
         } catch (const InvalidArchive&) {
             throw Error(503, "invalid_database");
         }
         if (!installed.is_null() && candidate.at("build_epoch") < installed.at("build_epoch")) {
             fs::remove(destination);
-            files::retain_database(previous, destination);
+            retained.push_back(name);
+            dates[edition.name] = recorded ? json(recorded) : json{};
         } else {
+            dates[edition.name] = date ? json(date) : json{};
             changed = true;
         }
     }
     const bool publish = changed || dates != cached;
     if (publish) {
+        for (const auto& name : retained) {
+            check();
+            files::retain_database(current / name, generation / name);
+        }
         files::replace_private_file(generation / "download-dates.json", dates.dump());
     }
     return {changed, publish};

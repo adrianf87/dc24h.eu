@@ -32,7 +32,14 @@ constexpr wchar_t endpoint[] = LR"(\\.\pipe\dc24h-stage4-maintenance-v1)";
 constexpr DWORD chunk_size = 64U << 10;
 constexpr DWORD maximum = chunk_size + digest_size;
 constexpr DWORD io_timeout = 8000;
+constexpr DWORD upload_timeout = 150'000;
 constexpr DWORD response_timeout = 190000;
+
+DWORD upload_time_left(ULONGLONG deadline) {
+    const auto now = GetTickCount64();
+    if (now >= deadline) { throw Error(408, "upload_interrupted"); }
+    return static_cast<DWORD>(deadline - now);
+}
 
 fs::path program_data() {
     const auto* path = _wgetenv(L"ProgramData");
@@ -117,11 +124,12 @@ bool matches(const std::string& proof, std::string_view actual) noexcept {
     return actual.size() == digest_size && CRYPTO_memcmp(proof.data(), actual.data(), digest_size) == 0;
 }
 
-void send(Channel& channel, const Token& token, std::string_view domain, std::string_view session, std::string_view bytes) {
+void send(Channel& channel, const Token& token, std::string_view domain, std::string_view session, std::string_view bytes,
+          DWORD timeout = private_pipe::operation_timeout) {
     auto message = token.mac(domain, session, bytes);
     private_pipe::Erase erase{message};
     message.append(bytes);
-    channel.write(message);
+    channel.write(message, timeout);
 }
 
 std::string receive(Channel& channel, const Token& token, std::string_view domain, std::string_view session,
@@ -208,16 +216,21 @@ json operation(Channel& channel, const Token& token, std::string_view session, H
     }
     if (route == "maxmind.install") {
         const MaintenanceLock lock;
-        send(channel, token, "maint-continue-v1", session, "");
         std::size_t sequence{}, position{}, transferred{};
         std::string bytes;
         private_pipe::Erase erase{bytes};
-        const auto deadline = GetTickCount64() + 150000;
+        ULONGLONG deadline{};
         const auto read = [&](std::span<char> buffer) {
-            if (GetTickCount64() >= deadline) { throw Error(408, "upload_interrupted"); }
+            if (!deadline) {
+                // Staging is ready to receive the body once the installer requests bytes.
+                send(channel, token, "maint-continue-v1", session, "");
+                deadline = GetTickCount64() + upload_timeout;
+            }
+            const auto time_left = upload_time_left(deadline);
             if (position == bytes.size()) {
                 OPENSSL_cleanse(bytes.data(), bytes.size());
-                bytes = receive(channel, token, "maint-chunk-v1-" + std::to_string(sequence++), session, chunk_size);
+                bytes = receive(channel, token, "maint-chunk-v1-" + std::to_string(sequence++), session, chunk_size,
+                                std::min(time_left, io_timeout));
                 if (bytes.empty()) { throw Error(400, "invalid_archives"); }
                 position = 0;
             }
@@ -225,9 +238,12 @@ json operation(Channel& channel, const Token& token, std::string_view session, H
             std::copy_n(bytes.data() + position, count, buffer.data());
             position += count;
             transferred += count;
-            if (transferred == header.upload &&
-                (position != bytes.size() || !receive(channel, token, "maint-upload-end-v1", session, 0).empty())) {
-                throw Error(400, "invalid_archives");
+            if (transferred == header.upload) {
+                if (position != bytes.size() || !receive(channel, token, "maint-upload-end-v1", session, 0,
+                                                        std::min(upload_time_left(deadline), io_timeout)).empty()) {
+                    throw Error(400, "invalid_archives");
+                }
+                (void)upload_time_left(deadline);
             }
             return count;
         };
@@ -351,14 +367,17 @@ std::string request(const std::string& token_path, std::string_view wire) {
         if (message.size() == digest_size && matches(token.mac("maint-continue-v1", session), message)) {
             std::array<char, chunk_size> bytes{};
             std::size_t sequence{};
+            const auto deadline = GetTickCount64() + upload_timeout;
             for (auto remaining = header.upload; remaining;) {
                 const auto received = std::fread(bytes.data(), 1, std::min(bytes.size(), remaining), stdin);
                 if (!received) { private_pipe::fail(); }
-                send(channel, token, "maint-chunk-v1-" + std::to_string(sequence++), session, {bytes.data(), received});
+                // Archive validation can pause reads while the installer finishes a frame.
+                send(channel, token, "maint-chunk-v1-" + std::to_string(sequence++), session, {bytes.data(), received},
+                     upload_time_left(deadline));
                 remaining -= received;
             }
             if (std::fgetc(stdin) != EOF || std::ferror(stdin)) { private_pipe::fail(); }
-            send(channel, token, "maint-upload-end-v1", session, "");
+            send(channel, token, "maint-upload-end-v1", session, "", upload_time_left(deadline));
         } else {
             if (message.size() < digest_size) { private_pipe::fail(); }
             const auto body = std::string_view(message).substr(digest_size);

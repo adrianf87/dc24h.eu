@@ -5,8 +5,11 @@
 #include <chrono>
 #include <filesystem>
 #include <maxminddb.h>
+#include <memory>
 #include <optional>
 #include <string>
+
+namespace dc24h::stage4::maxmind { struct Edition; }
 
 namespace dc24h::network {
 // Read the same atomically published GeoLite2 set that Stage IV WebAdmin manages.
@@ -22,18 +25,22 @@ private:
         Database(const Database&) = delete;
         Database& operator=(const Database&) = delete;
 
-        void open(const std::filesystem::path& path) noexcept;
-        void close() noexcept;
-        [[nodiscard]] std::optional<MMDB_entry_s> lookup(const std::string& address) const noexcept;
+        [[nodiscard]] bool open(const std::filesystem::path& directory, const stage4::maxmind::Edition& edition) noexcept;
+        [[nodiscard]] std::optional<MMDB_entry_s> lookup(const sockaddr& address) const noexcept;
 
         MMDB_s handle{};
         bool opened{};
     };
 
+    struct Generation {
+        std::string name;
+        Database city, country;
+    };
+
     void refresh();
 
-    std::filesystem::path directory_, generation_;
-    Database city_, country_;
+    std::filesystem::path directory_;
+    std::unique_ptr<Generation> generation_;
     std::chrono::steady_clock::time_point next_refresh_{};
 };
 }

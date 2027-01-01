@@ -84,6 +84,8 @@ The hub stores the license in the private `maxminddb/automatic.json` file with m
 
 WebAdmin validates the three MMDB editions before replacing the current set. The files are available under `<HUB_HOME>/hub/state/maxminddb/current/` or `/var/lib/dc24h-stage3/maxminddb/current/` for a legacy hub home. They belong to the hub that WebAdmin manages. The native bridge validates archives with libarchive and zlib and reads MMDB metadata with libmaxminddb.
 
+The installer preserves an existing Apache virtual host. When updating it, keep the `<Proxy>` definitions and `ProxyPassMatch` rules in the template's order. They give uploads a 185-second proxy timeout and automatic update settings a 25-second timeout. For the Windows gateway, use HTTPS for the upstream URLs with the mTLS settings described above. [Apache virtual host template](../../config/apache2-webadmin-public.conf.example)
+
 ## Legacy split services
 
 The procedure below applies to the split units shipped through Build 26.

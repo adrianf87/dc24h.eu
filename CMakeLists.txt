@@ -607,6 +607,15 @@ if(BUILD_TESTING)
     target_link_libraries(process_test_support PUBLIC OpenSSL::SSL PRIVATE OpenSSL::Crypto Threads::Threads)
     add_subdirectory(cmake/source-policy)
 
+    find_package(LibArchive REQUIRED)
+    add_executable(maxmind_platform_tests tests/maxmind_platform_tests.cpp)
+    target_link_libraries(maxmind_platform_tests PRIVATE dc24h_stage4_bridge dc24h_network
+        LibArchive::LibArchive MaxMindDB::MaxMindDB Threads::Threads)
+    target_compile_options(maxmind_platform_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    set_target_properties(maxmind_platform_tests PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME maxmind.platform COMMAND maxmind_platform_tests)
+    set_tests_properties(maxmind.platform PROPERTIES TIMEOUT 20)
+
     add_library(api_test_support STATIC tests/api_support.cpp)
     target_link_libraries(api_test_support PUBLIC process_test_support nlohmann_json::nlohmann_json)
     target_compile_options(api_test_support PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)

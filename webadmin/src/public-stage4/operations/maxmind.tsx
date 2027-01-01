@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   MAXMINDDB_EDITIONS, MAXMINDDB_LENGTH_BYTES, MAXMINDDB_UPLOAD_BYTES, parseMaxMindStatus,
@@ -16,36 +16,64 @@ const maxMindUpdateResults: Record<MaxMindUpdateResult, string> = {
   storage_unavailable: local("The update could not be saved.", "Nie udało się zapisać aktualizacji."),
 };
 
+type Operation = "read" | "install" | "automatic";
+
 export function MaxMindPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
-  const work = useOperation(local("The GeoLite2 databases are installed.", "Zainstalowano komplet baz GeoLite2."));
-  const automaticWork = useOperation();
+  const work = useOperation();
   const [status, setStatus] = useState<MaxMindStatus | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const read = () => work.run(async signal => parseMaxMindStatus(await api("maxminddb", signal)), setStatus);
-  useEffect(() => { void read(); }, []);
+  const [operation, setOperation] = useState<Operation>("read");
+  const pollRequest = useRef<AbortController | null>(null);
+  function notice(kind: Operation) {
+    return { busy: work.busy && operation === kind, message: operation === kind ? work.message : "" };
+  }
+
+  function run(kind: Operation, request: (signal: AbortSignal) => Promise<unknown>,
+      apply: (status: MaxMindStatus) => void = setStatus, success?: string) {
+    void work.run(async signal => {
+      pollRequest.current?.abort();
+      setOperation(kind);
+      return parseMaxMindStatus(await request(signal));
+    }, apply, success !== undefined, success);
+  }
+
+  const read = () => run("read", signal => api("maxminddb", signal));
+  useEffect(() => { read(); }, []);
   const automatic = status?.automatic;
-  const pending = automatic?.state === "queued" || automatic?.state === "running";
+  const running = automatic?.state === "running";
+  const pending = automatic?.state === "queued" || running;
   useEffect(() => {
-    if (!pending || work.busy || automaticWork.busy) return;
-    const controller = new AbortController();
+    if (!pending || work.busy) return;
+    let active = true;
     let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
+    function schedule() {
+      const request = new AbortController();
+      pollRequest.current = request;
+      timer = setTimeout(() => void refresh(request.signal), 4000);
+    }
+    async function refresh(signal: AbortSignal) {
       try {
-        const value = parseMaxMindStatus(await api("maxminddb", controller.signal));
-        if (!controller.signal.aborted) setStatus(value);
+        if (signal.aborted) return;
+        const value = parseMaxMindStatus(await api("maxminddb", signal, undefined, undefined, true));
+        if (!signal.aborted) setStatus(value);
       } catch {
         // The next check can recover from a temporary connection error.
       } finally {
-        if (!controller.signal.aborted) timer = setTimeout(() => void refresh(), 4000);
+        if (active) schedule();
       }
     }
-    timer = setTimeout(() => void refresh(), 4000);
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [pending, work.busy, automaticWork.busy]);
+    schedule();
+    return () => {
+      active = false;
+      pollRequest.current?.abort();
+      pollRequest.current = null;
+      clearTimeout(timer);
+    };
+  }, [pending, work.busy]);
 
   function updateAutomatic(command: MaxMindCommand, form?: HTMLFormElement) {
-    void automaticWork.run(async signal => parseMaxMindStatus(await api("maxminddb/automatic", signal, csrf, command)),
-      value => { setStatus(value); form?.reset(); }, command.action !== "check");
+    const success = command.action === "check" ? local("Update check requested.", "Zlecono sprawdzenie aktualizacji.") : labels.saved;
+    run("automatic", signal => api("maxminddb/automatic", signal, csrf, command),
+      value => { setStatus(value); form?.reset(); }, success);
   }
 
   function saveCredentials(event: FormEvent<HTMLFormElement>) {
@@ -61,7 +89,7 @@ export function MaxMindPanel({ csrf, owner }: { csrf: string; owner: boolean }) 
     const form = event.currentTarget;
     const input = new FormData(form);
     const files = MAXMINDDB_EDITIONS.map(edition => input.get(edition));
-    void work.run(async signal => {
+    run("install", async signal => {
       if (!files.every((file): file is File => file instanceof File && file.size > 0 && /\.tar\.gz$/i.test(file.name)))
         throw new ApiError(400, false, "invalid_archives");
       if (files.reduce((bytes, file) => bytes + file.size, MAXMINDDB_LENGTH_BYTES) > MAXMINDDB_UPLOAD_BYTES)
@@ -69,13 +97,9 @@ export function MaxMindPanel({ csrf, owner }: { csrf: string; owner: boolean }) 
       // Three big-endian size fields precede the ASN, City and Country archives.
       const lengths = new DataView(new ArrayBuffer(MAXMINDDB_LENGTH_BYTES));
       files.forEach((file, index) => lengths.setUint32(index * Uint32Array.BYTES_PER_ELEMENT, file.size));
-      setUploading(true);
-      try {
-        return parseMaxMindStatus(await api("maxminddb", signal, csrf, new Blob([lengths.buffer, ...files])));
-      } finally {
-        if (!signal.aborted) setUploading(false);
-      }
-    }, installed => { setStatus(installed); form.reset(); }, true);
+      return api("maxminddb", signal, csrf, new Blob([lengths.buffer, ...files]));
+    }, installed => { setStatus(installed); form.reset(); },
+      local("The GeoLite2 databases are installed.", "Zainstalowano komplet baz GeoLite2."));
   }
 
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" });
@@ -91,7 +115,7 @@ export function MaxMindPanel({ csrf, owner }: { csrf: string; owner: boolean }) 
     <section className="surface operation-card" aria-labelledby="maxminddb-status">
       <div className="section-title">
         <h2 id="maxminddb-status">{local("Installed databases", "Zainstalowane bazy")}</h2>
-        <button type="button" disabled={work.busy} onClick={() => void read()}>{labels.refresh}</button>
+        <button type="button" disabled={work.busy} onClick={read}>{labels.refresh}</button>
       </div>
       {status?.databases.length === 0 && <p className="empty-panel">
         {local("The hub has no GeoLite2 databases installed.", "Hub nie ma zainstalowanych baz GeoLite2.")}
@@ -106,8 +130,7 @@ export function MaxMindPanel({ csrf, owner }: { csrf: string; owner: boolean }) 
           <td className="numeric">{number(database.size)}</td>
         </tr>)}</tbody>
       </table></div>}
-      <Notice {...work} busyMessage={uploading ?
-        local("Uploading and checking the archives…", "Przesyłanie i sprawdzanie archiwów…") : labels.loading}/>
+      <Notice {...notice("read")}/>
     </section>
     <div className="view-stack">
       {automatic && <section className="surface operation-card" aria-labelledby="maxminddb-automatic">
@@ -127,9 +150,9 @@ export function MaxMindPanel({ csrf, owner }: { csrf: string; owner: boolean }) 
           </>}
         </dl>
         {owner && <>
-          <p className="api-note">{local("WebAdmin checks MaxMind for new databases every six hours.",
-            "WebAdmin sprawdza dostępność nowych baz w MaxMind co 6 godzin.")}</p>
-          <form onSubmit={saveCredentials}><fieldset disabled={automaticWork.busy}>
+          <p className="api-note">{local("The server checks MaxMind for new databases every six hours.",
+            "Serwer sprawdza dostępność nowych baz w MaxMind co 6 godzin.")}</p>
+          <form onSubmit={saveCredentials}><fieldset disabled={work.busy}>
             <label>{local("MaxMind account ID", "Identyfikator konta MaxMind")}
               <input name="account_id" inputMode="numeric" pattern="[1-9][0-9]{0,18}" maxLength={19}
                 autoComplete="off" required/>
@@ -140,13 +163,13 @@ export function MaxMindPanel({ csrf, owner }: { csrf: string; owner: boolean }) 
             <button type="submit">{local("Save and update", "Zapisz i aktualizuj")}</button>
           </fieldset></form>
           {automatic.state !== "disabled" && <div className="api-actions">
-            <button type="button" disabled={pending || automaticWork.busy || automatic.state === "unavailable"}
+            <button type="button" disabled={pending || work.busy || automatic.state === "unavailable"}
               onClick={() => updateAutomatic({ action: "check" })}>{local("Update now", "Aktualizuj teraz")}</button>
-            <button type="button" disabled={automaticWork.busy} onClick={() => updateAutomatic({ action: "disable" })}>
+            <button type="button" disabled={work.busy} onClick={() => updateAutomatic({ action: "disable" })}>
               {local("Disable and remove key", "Wyłącz i usuń klucz")}
             </button>
           </div>}
-          <Notice {...automaticWork}/>
+          <Notice {...notice("automatic")}/>
         </>}
       </section>}
       {owner && <section className="surface operation-card" aria-labelledby="maxminddb-install">
@@ -157,8 +180,14 @@ export function MaxMindPanel({ csrf, owner }: { csrf: string; owner: boolean }) 
           {MAXMINDDB_EDITIONS.map(edition => <label key={edition}>{edition}
             <input type="file" name={edition} accept=".tar.gz,.gz,application/gzip" required/>
           </label>)}
-          <button className="button-primary" type="submit">{local("Install databases", "Zainstaluj bazy")}</button>
+          <button className="button-primary" type="submit" disabled={running}>
+            {local("Install databases", "Zainstaluj bazy")}
+          </button>
+          {running && <p className="api-note">{local("Wait for the automatic update check to finish.",
+            "Poczekaj na zakończenie automatycznego sprawdzania aktualizacji.")}</p>}
         </fieldset></form>
+        <Notice {...notice("install")} busyMessage={local("Uploading and checking the archives…",
+          "Przesyłanie i sprawdzanie archiwów…")}/>
       </section>}
     </div>
   </div>;

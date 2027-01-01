@@ -124,9 +124,9 @@ std::string Channel::read(DWORD maximum, DWORD timeout) {
     }
 }
 
-void Channel::write(std::string_view data) {
+void Channel::write(std::string_view data, DWORD timeout) {
     if (data.size() > maximum_ ||
-        wait(WriteFile(pipe_, data.data(), static_cast<DWORD>(data.size()), nullptr, begin()), operation_timeout) != data.size()) {
+        wait(WriteFile(pipe_, data.data(), static_cast<DWORD>(data.size()), nullptr, begin()), timeout) != data.size()) {
         fail();
     }
 }
