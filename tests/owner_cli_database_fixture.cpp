@@ -30,7 +30,8 @@ public:
     std::string call(const Arguments& args, bool success = false,
                      std::source_location where = std::source_location::current()) const {
         const auto result = capture(append(base, args), 20s);
-        require((result.status == 0) == success && result.status < 126, "Unexpected owner CLI exit", where);
+        require((result.status == 0) == success && result.status < 126,
+                "Unexpected owner CLI exit: " + std::to_string(result.status), where);
         for (const std::string& secret : {std::string("Owner CLI private password"),
                 std::string("Wrong CLI private password"), std::string("WebAdmin Owner separate password"),
                 std::string("Owner ADC private password"), std::string("$dc24h-scrypt$"), proof.string(), adc.string()}) {
@@ -42,6 +43,12 @@ public:
     std::string stopped(const Arguments& args, bool success = false,
                         std::source_location where = std::source_location::current()) const {
         return call(append(args, {"--confirm-stopped"}), success, where);
+    }
+
+    void use_fixture_timestamps(const std::string& owner) const {
+        // Subsequent CLI processes read the wall clock independently of bootstrap.
+        database.sql("UPDATE dc24h.dc24h_accounts a JOIN dc24h.dc24h_account_credentials c ON c.account_id=a.id "
+                     "SET a.created_at=42,a.updated_at=42,c.created_at=42 WHERE a.id=" + owner);
     }
 
     const MariaDb& database;
@@ -67,6 +74,7 @@ std::string bootstrap_hub_owner(const OwnerFixture& f) {
     const auto owner = owner_id(f.stopped(bootstrap, true));
     f.stopped(bootstrap);
     require(f.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_accounts WHERE role='owner'") == "1");
+    f.use_fixture_timestamps(owner);
 
     const std::string cid = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFA";
     const Arguments enroll{"--hub-enroll-owner", "HubOwnerCLI", "--nickname", "HubOwnerCLI", "--cid", cid,
@@ -136,6 +144,7 @@ void shared_web_owner(const OwnerFixture& f, const fs::path& source) {
             "WebPanelOwner:owner:disabled");
     require(db.sql("SELECT CONCAT(email,':',initial_owner) FROM dc24h.dc24h_emails WHERE account_id=" + owner) ==
             "webowner@example.test:1");
+    f.use_fixture_timestamps(owner);
     f.stopped({"--stage4-bootstrap", "SecondWebOwner", "--password-file", proof, "--email-file", email});
     f.stopped({"--bootstrap", "SecondHubOwner", "--password-file", f.proof.string()});
     const std::string cid = "BBCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFI";

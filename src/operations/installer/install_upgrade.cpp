@@ -49,11 +49,7 @@ void restore_unit_state(const Strings& enabled) {
         args.insert(args.end(), enabled.begin(), enabled.end());
         run(std::move(args));
     }
-    const fs::path profile("/etc/apparmor.d/usr.bin.msmtp");
-    if (fs::is_regular_file(profile) && fs::is_directory("/sys/kernel/security/apparmor") &&
-        !exists_entry("/etc/apparmor.d/disable/usr.bin.msmtp") && has_tool("apparmor_parser")) {
-        run({"apparmor_parser", "-r", profile});
-    }
+    reload_msmtp_profile();
 }
 
 void verify_destination(const std::string& path, const Json& indexed) {

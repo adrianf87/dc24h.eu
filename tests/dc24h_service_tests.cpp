@@ -3,6 +3,7 @@
 #include "supervisor.hpp"
 
 #include <csignal>
+#include <pthread.h>
 #include <stdexcept>
 #include <sys/wait.h>
 #include <thread>
@@ -119,6 +120,33 @@ void scenario_exit_during_probe(const fs::path& binary) {
     contains(diagnostic, "account-admin exited with code 42");
     require(!fs::exists(pid_file), "Supervisor left the PID marker behind");
 }
+
+void run_pre_exec_signal_fixture(const fs::path& binary, const fs::path& directory) {
+    // Deliver SIGTERM in the child immediately after fork, before start can reset its handlers.
+    require(::pthread_atfork(nullptr, nullptr, [] { (void)::kill(::getpid(), SIGTERM); }) == 0,
+            "Cannot install the fork signal fixture");
+    dc24h::service::supervise({
+        {"hub", {binary.string(), "--child", "hub", directory.string()}, directory, {}},
+    }, directory / "auth.pid", {
+        [] { return true; },
+        [&] {
+            require(!fs::exists(directory / "hub.ready"), "Hub executed despite a pre-exec stop signal");
+            return false;
+        },
+        [](std::string_view) {},
+    });
+}
+
+void scenario_signal_during_fork(const fs::path& binary) {
+    const TestDirectory directory("dc24h-service-pre-exec");
+    const CommandStreams output;
+    Child supervisor({binary.string(), "--pre-exec-signal", directory.path.string()},
+                     output.in.get(), output.out.get(), output.err.get());
+    const auto result = output.wait(supervisor, 5s);
+    result.expect(1);
+    contains(result.err, "hub exited on signal " + std::to_string(SIGTERM));
+    require(!fs::exists(directory.path / "hub.pid"), "Hub executable ran after a pre-exec stop signal");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -126,6 +154,8 @@ int main(int argc, char** argv) {
         const auto binary = std::filesystem::canonical(argv[0]);
         if (argc == 3 && std::string_view(argv[1]) == "--fixture") {
             run_fixture(binary, argv[2]);
+        } else if (argc == 3 && std::string_view(argv[1]) == "--pre-exec-signal") {
+            run_pre_exec_signal_fixture(binary, argv[2]);
         } else if (argc == 3 && std::string_view(argv[1]) == "--exit-after-release") {
             process_test::wait_for([&] { return fs::exists(argv[2]); }, 3s, "Readiness probe did not release its child");
             ::_exit(42);
@@ -136,6 +166,7 @@ int main(int argc, char** argv) {
             scenario(binary, false);
             scenario(binary, true);
             scenario_exit_during_probe(binary);
+            scenario_signal_during_fork(binary);
         }
     });
 }

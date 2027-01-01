@@ -31,6 +31,8 @@ constexpr auto assets_directory = "/usr/local/share/dc24h/stage4";
 constexpr auto bootstrap = "/usr/local/sbin/dc24h-stage4-init";
 constexpr auto sysusers = "/etc/sysusers.d/dc24h-stage4-webadmin.conf";
 constexpr auto apache = "/etc/apache2/sites-available/dc24h-stage4-webadmin.conf";
+constexpr auto apparmor_parser = "/usr/sbin/apparmor_parser";
+const fs::path msmtp_profile("/etc/apparmor.d/usr.bin.msmtp");
 constexpr auto remote_build = "build:remote:ci";
 constexpr auto remote_tools_build = "build:remote:tools";
 constexpr auto remote_bundle = "remote-main.mjs";
@@ -223,9 +225,7 @@ void configure_msmtp_apparmor(const std::string& rule) {
         std::cout << "Stage IV: hosted CI: no host AppArmor policy changes\n";
         return;
     }
-    constexpr auto parser = "/usr/sbin/apparmor_parser";
-    const fs::path profile("/etc/apparmor.d/usr.bin.msmtp");
-    if (!fs::is_regular_file(profile) || ::access(parser, X_OK) != 0) {
+    if (!fs::is_regular_file(msmtp_profile) || ::access(apparmor_parser, X_OK) != 0) {
         return;
     }
     run({"install", "-d", "-m", "0755", "/etc/apparmor.d/local"});
@@ -244,10 +244,7 @@ void configure_msmtp_apparmor(const std::string& rule) {
         output << '\n' << rule << '\n';
         output.close();
     }
-    if (fs::is_directory("/sys/kernel/security/apparmor") &&
-        !fs::exists(fs::symlink_status("/etc/apparmor.d/disable/usr.bin.msmtp"))) {
-        run({parser, "-r", profile});
-    }
+    reload_msmtp_profile();
     std::cout << "Stage IV: msmtp AppArmor policy installed\n";
 }
 
@@ -330,6 +327,14 @@ void write_inventory(const fs::path& output, json manifest, const std::string& r
     stream.close();
 }
 } // namespace
+
+void reload_msmtp_profile() {
+    if (fs::is_regular_file(msmtp_profile) && ::access(apparmor_parser, X_OK) == 0 &&
+        fs::is_directory("/sys/kernel/security/apparmor") &&
+        !fs::exists(fs::symlink_status("/etc/apparmor.d/disable/usr.bin.msmtp"))) {
+        run({apparmor_parser, "-r", msmtp_profile});
+    }
+}
 
 void validate_stage4_release_files(const fs::path& checkout, const fs::path& build, const json& manifest) {
     (void)release_file_copies(checkout, build, manifest);

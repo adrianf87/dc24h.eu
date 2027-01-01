@@ -2,6 +2,7 @@
 
 #ifndef _WIN32
 #include <fcntl.h>
+#include <openssl/rand.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -21,44 +22,76 @@ Split split_path(const std::string& path) {
     if (result.leaf.empty() || result.leaf == "." || result.leaf == "..") { refuse(); }
     return result;
 }
+
+std::string staging_name() {
+    std::array<unsigned char, 16> random{};
+    if (RAND_bytes(random.data(), static_cast<int>(random.size())) != 1) { refuse(); }
+    constexpr std::string_view digits = "0123456789abcdef";
+    std::string name = ".dc24h-backup-";
+    for (const auto byte : random) {
+        name.push_back(digits[byte >> 4U]);
+        name.push_back(digits[byte & 15U]);
+    }
+    return name;
+}
+
+bool own_name(int dir, const char* name, int file, struct stat& state) noexcept {
+    struct stat named{};
+    return ::fstat(file, &state) == 0 && ::fstatat(dir, name, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+        storage::identity(state) == storage::identity(named);
+}
+
+bool remove_name(int dir, const char* name) noexcept {
+    while (::unlinkat(dir, name, 0) != 0) {
+        if (errno == ENOENT) { return true; }
+        if (errno != EINTR) { return false; }
+    }
+    return true;
+}
+
+bool sync(int descriptor) noexcept {
+    while (::fsync(descriptor) != 0) {
+        if (errno != EINTR) { return false; }
+    }
+    return true;
+}
 } // namespace
 
 Destination::Destination(const std::string& path) {
-    const auto parts = split_path(path);
-    leaf = parts.leaf;
-    dir = ::open(parts.parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (dir < 0) { refuse(); }
-    file = ::openat(dir, leaf.c_str(), O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_WRONLY, 0600);
-    if (file < 0) { abandon(); refuse(); }
-    created = true;
+    auto parts = split_path(path);
+    leaf = std::move(parts.leaf);
+    dir = storage::FileDescriptor(::open(parts.parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (!dir) { refuse(); }
     struct stat state{};
+    if (::fstatat(dir.get(), leaf.c_str(), &state, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) { refuse(); }
+    staged_name = staging_name();
+    file = storage::FileDescriptor(::openat(dir.get(), staged_name.c_str(),
+        O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_WRONLY, 0600));
+    if (!file) { refuse(); }
+    staged = true;
     digest = EVP_MD_CTX_new();
-    if (::fchmod(file, 0600) != 0 || ::fstat(file, &state) != 0 || !S_ISREG(state.st_mode) ||
+    if (::fchmod(file.get(), 0600) != 0 || ::fstat(file.get(), &state) != 0 || !S_ISREG(state.st_mode) ||
         state.st_nlink != 1 || state.st_uid != ::geteuid() || (state.st_mode & 0777) != 0600 ||
         digest == nullptr || EVP_DigestInit_ex(digest, EVP_sha256(), nullptr) != 1) {
         abandon(); refuse();
     }
 }
-Destination::~Destination() {
-    if (!commit) { abandon(); }
-    else {
-        if (digest != nullptr) { EVP_MD_CTX_free(digest); }
-        if (file >= 0) { ::close(file); }
-        if (dir >= 0) { ::close(dir); }
-    }
-}
+Destination::~Destination() { abandon(); }
 
 void Destination::abandon() noexcept {
-    if (created && dir >= 0) { ::unlinkat(dir, leaf.c_str(), 0); }
-    created = false;
-    if (digest != nullptr) { EVP_MD_CTX_free(digest); digest = nullptr; }
-    if (file >= 0) { ::close(file); file = -1; }
-    if (dir >= 0) { ::close(dir); dir = -1; }
+    struct stat state{};
+    if (staged && own_name(dir.get(), staged_name.c_str(), file.get(), state)) {
+        const bool removed = remove_name(dir.get(), staged_name.c_str());
+        if (published && removed) { (void)sync(dir.get()); }
+    }
+    staged = false;
+    EVP_MD_CTX_free(digest);
+    digest = nullptr;
 }
 void Destination::write(std::string_view bytes) {
     std::size_t done = 0;
     while (done < bytes.size()) {
-        const auto count = ::write(file, bytes.data() + done, bytes.size() - done);
+        const auto count = ::write(file.get(), bytes.data() + done, bytes.size() - done);
         if (count < 0 && errno == EINTR) { continue; }
         if (count <= 0) { refuse(); }
         done += static_cast<std::size_t>(count);
@@ -66,13 +99,26 @@ void Destination::write(std::string_view bytes) {
 }
 
 void Destination::flush() {
-    for (;;) {
-        if (::fsync(file) == 0 && ::fsync(dir) == 0) { return; }
-        if (errno != EINTR) { refuse(); }
-    }
+    if (!sync(file.get())) { refuse(); }
 }
 
-void Destination::publish() { commit = true; }
+void Destination::publish() {
+    struct stat state{};
+    if (!own_name(dir.get(), staged_name.c_str(), file.get(), state) || state.st_nlink != 1 ||
+        state.st_uid != ::geteuid() || (state.st_mode & 0777) != 0600) { refuse(); }
+    if (::renameat2(dir.get(), staged_name.c_str(), dir.get(), leaf.c_str(), RENAME_NOREPLACE) == 0) {
+        staged = false;
+    } else {
+        if (errno != ENOSYS && errno != EINVAL && errno != EOPNOTSUPP) { refuse(); }
+        // A successful link publishes the complete archive even if removing the temporary name fails.
+        if (::linkat(dir.get(), staged_name.c_str(), dir.get(), leaf.c_str(), 0) != 0) { refuse(); }
+        staged = !remove_name(dir.get(), staged_name.c_str());
+    }
+    published = true;
+    const bool synced = sync(dir.get());
+    if (staged) { throw std::runtime_error("Database backup published but temporary name removal failed"); }
+    if (!synced) { throw std::runtime_error("Database backup published but directory sync failed"); }
+}
 
 std::string read_backup_bytes(const std::string& path) {
     const auto parts = split_path(path);

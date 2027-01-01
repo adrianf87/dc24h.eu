@@ -90,3 +90,33 @@ test("a proof response for a different account clears the previous catalog and a
   await expect.poll(() => seen.at(-1)).toBe("");
   await expect(page.getByLabel("Account password")).toHaveValue("");
 });
+
+test("refreshing an account that became a peer removes the prior maintenance action", async ({page}) => {
+  const account = {id: "2", name: "RisingStaff", role: "operator", status: "active", revision: "1",
+    created_at: 1, updated_at: 1, last_login_at: null};
+  await page.route("**/admin-api/v1/admin/access", route => route.fulfill({json: accessBody()}));
+  await page.route("**/admin-api/v1/admin", route => route.fulfill({json: administration}));
+  await page.route("**/admin-api/v1/accounts?after=0", route =>
+    route.fulfill({json: {maintenance: true, accounts: [account], next_after: null}}));
+  await page.route("**/admin-api/v1/accounts/2", route =>
+    route.fulfill({json: {maintenance: true, account: {...account, role: "administrator", revision: "2"}}}));
+
+  await page.goto("/#adminCore");
+  await page.getByLabel("Active account ID").fill("1");
+  await page.getByLabel("Account password").fill("Synthetic access proof!");
+  await page.getByRole("button", {name: "Prove access", exact: true}).click();
+  await expect(page.getByTestId("admin-access-result")).toContainText("Access proved");
+  await page.getByRole("link", {name: "Accounts", exact: true}).first().click();
+
+  await page.getByRole("button", {name: account.name}).click();
+  const operation = page.getByLabel("Operation", {exact: true});
+  await expect(operation).toHaveValue("disable");
+  await page.getByLabel("Administrator account password").fill("Synthetic action proof!");
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", {name: "Refresh account details"}).click();
+  await expect(page.getByRole("cell", {name: "Administrator", exact: true})).toBeVisible();
+  await expect(operation).toHaveValue("create");
+  await expect(page.getByLabel("Account name", {exact: true})).toBeVisible();
+  await expect(page.getByLabel("Administrator account password")).toHaveValue("");
+  await expect(page.getByRole("checkbox")).not.toBeChecked();
+});

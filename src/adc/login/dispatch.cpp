@@ -45,7 +45,7 @@ std::optional<chat::Event> LoginHub::receive(Id id, const Message& message, chat
         if (found != peers_.end()) {
             auto& peer = *found->second;
             peer.authentication.cancel();
-            check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
+            force_close_for_output(peer, users::CloseCause::internal_error);
         }
     }
 

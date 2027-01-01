@@ -227,11 +227,17 @@ void partial_location_startup(const fs::path& root) {
 
 int main() {
     try {
+        std::cerr << "Prepare protected MaxMind fixture directory\n";
         const TestDirectory directory;
+        std::cerr << "Recover publication after a failed or missing generation\n";
         publication_recovery(directory.path / "recovery");
+        std::cerr << "Recover automatic update schedule\n";
         update_schedule(directory.path / "schedule");
+        std::cerr << "Repair automatic updates with incomplete data\n";
         automatic_recovery(directory.path / "automatic");
+        std::cerr << "Load and complete a partial lookup generation\n";
         partial_location_startup(directory.path / "partial");
+        std::cerr << "Replace and reload the active lookup generation\n";
         const auto root = directory.path / "maxminddb";
         maxmind::Databases databases(root);
         require(databases.status().at("databases").empty(), "Expected an empty GeoLite2 catalog");
@@ -263,6 +269,7 @@ int main() {
                 require(fs::remove(root / "current"), "Cannot remove GeoLite2 generation pointer");
                 std::this_thread::sleep_for(1100ms);
                 require(lookup.lookup("127.0.0.1").city.empty(), "Removed GeoLite2 selector stayed active");
+                std::cerr << "Remove protected MaxMind fixture directory\n";
                 return 0;
             }
             std::this_thread::sleep_for(40ms);

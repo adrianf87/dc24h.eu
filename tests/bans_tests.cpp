@@ -5,6 +5,8 @@
 #include "dc24h/accounts/identity_mapping.hpp"
 #include "dc24h/admin/core.hpp"
 #include <openssl/evp.h>
+#include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <functional>
 #include <iostream>
@@ -208,10 +210,20 @@ void integration(const database::Options& options){
     require(pending.requires_approval && pending.state=="pending" &&
         plans.submit(op,approval_key,permanent,{},{},61).id==pending.id);
     rejects(ErrorKind::forbidden,[&] { (void)plans.decide(op,pending.id,pending.revision,"approve",61); });
-    const auto approved = plans.decide(owner,pending.id,pending.revision,"approve",61);
+    const auto current_owner = accounts.update(owner, std::get<accounts::Account>(owner.account.with_last_login(61)));
+    rejects(ErrorKind::stale, [&] {
+        (void)plans.submit(owner,"86c5f8ee-58bb-4676-b038-ceecd81ba96c",permanent,{},{},61);
+    });
+    for (const auto decision : {"cancel", "return", "approve"}) {
+        rejects(ErrorKind::stale, [&] { (void)plans.decide(owner,pending.id,pending.revision,decision,61); });
+    }
+    const auto unchanged = plans.list(0);
+    require(unchanged.size() == 1 && unchanged.front().id == pending.id && unchanged.front().state == "pending" &&
+        unchanged.front().revision == pending.revision && !unchanged.front().reviewer);
+    const auto approved = plans.decide(current_owner,pending.id,pending.revision,"approve",61);
     require(approved.state=="active" && approved.result && repository.find(*approved.result)->subject==permanent.subject);
     (void)service.revoke_authenticated(op,*repository.find(*approved.result),62,Service::Session::webadmin);
-    plans.set_approval(owner,false);
+    plans.set_approval(current_owner,false);
 
     require(db.execute_prepared("INSERT INTO dc24h_moderation_duties "
         "(account_id,starts_at,ends_at,max_seconds,channels,scope) VALUES (?,60,70,900,'webadmin','account')",
@@ -235,12 +247,47 @@ void integration(const database::Options& options){
     (void)service.revoke_authenticated(op,notice,72,Service::Session::webadmin);
     require(db.scalar("SELECT COUNT(*) FROM dc24h_moderation_mail WHERE ban_id=? AND state='pending'",
         {std::to_string(notice.id)})=="2");
+
+    // Simulate a restart with overdue work and four valid plans closing soon.
+    std::array<Plan, 4> overdue;
+    std::array<Plan, 4> ready;
+    for (std::size_t i = 0; i < overdue.size(); ++i) {
+        const auto key = "54c1e738-8b52-43b4-9f48-07f84a2aab5" + std::to_string(i);
+        overdue[i] = plans.submit(op, key, {Kind::account, user_id, "Overdue plan fixture", 105}, 100, {}, 90);
+    }
+    for (std::size_t i = 0; i < ready.size(); ++i) {
+        const auto key = "b9e8a4c3-b39b-4709-91fd-2527f7127b0" + std::to_string(i);
+        ready[i] = plans.submit(op, key,
+            {Kind::account, user_id, "Ready plan fixture", 114 - static_cast<Timestamp>(i)}, 110, {}, 90);
+    }
+    require(plans.activate_due(110));
+    const auto selected = plans.list(0);
+    const auto has_state = [&](const Plan& expected, std::string_view state) {
+        const auto entry = std::ranges::find(selected, expected.id, &Plan::id);
+        return entry != selected.end() && entry->state == state;
+    };
+    require(has_state(ready[0], "pending") && has_state(ready[1], "active") &&
+        has_state(ready[2], "active") && has_state(ready[3], "active"));
+    require(has_state(overdue[0], "missed") && has_state(overdue[1], "pending") &&
+        has_state(overdue[2], "pending") && has_state(overdue[3], "pending"));
+    require(plans.activate_due(115));
     require(!db.in_transaction());
 }
-void lost_commit(const database::Options& options,std::uint64_t actor){
-    admin::Engine engine(options,admin::Origin::maintenance_api);admin::Command c;c.action=admin::Action::ban_create;c.actor={actor,0};c.proof=password;c.ban_kind=Kind::ip;c.subject="192.0.2.99";c.reason="Unknown fixture";c.time=30;
-    bool unknown=false;try{(void)engine.execute(c);}catch(const admin::Error& e){unknown=e.kind()==admin::ErrorKind::outcome_unknown;}
-    require(unknown&&engine.statistics().outcome_unknown==1&&engine.statistics().succeeded==0);
+void lost_commit(const database::Options& options, std::uint64_t actor) {
+    admin::Engine engine(options, admin::Origin::maintenance_api);
+    admin::Command command;
+    command.action = admin::Action::ban_create;
+    command.actor = {actor, 0};
+    command.proof = password;
+    command.ban_kind = Kind::ip;
+    command.subject = "192.0.2.99";
+    command.reason = "Unknown fixture";
+    // This probe runs after integration(), including the account revision and scheduled plans.
+    command.time = 120;
+    bool unknown = false;
+    try { (void)engine.execute(command); }
+    catch (const admin::Error& error) { unknown = error.kind() == admin::ErrorKind::outcome_unknown; }
+    require(unknown && engine.statistics().outcome_unknown == 1 && engine.statistics().succeeded == 0);
 }
 
 }

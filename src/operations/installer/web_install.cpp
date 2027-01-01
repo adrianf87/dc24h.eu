@@ -84,11 +84,12 @@ ServiceState previous_services() {
     return result;
 }
 
-void disable_site() {
-    if (exists_entry(apache_enabled)) {
-        run({"a2dissite", apache_site.stem()});
-        configure_apache();
+bool unlink_site() {
+    if (!exists_entry(apache_enabled)) {
+        return false;
     }
+    run({"a2dissite", apache_site.stem()});
+    return true;
 }
 
 void stop_services(const ServiceState& state) {
@@ -103,9 +104,11 @@ void stop_services(const ServiceState& state) {
     }
 }
 
-void restart_services(const ServiceState& state) {
+void restart_services(const ServiceState& state, bool reload_site) {
     if (state.apache) {
         run({"a2ensite", apache_site.stem()});
+    }
+    if (state.apache || reload_site) {
         configure_apache();
     }
     Strings active{"systemctl", "start"};
@@ -127,7 +130,7 @@ void restart_services(const ServiceState& state) {
 }
 
 Strings service_command(const char* operation, const Strings& units) {
-    Strings args{"systemctl", operation};
+    Strings args{"systemctl", operation, "--"};
     args.insert(args.end(), units.begin(), units.end());
     return args;
 }
@@ -273,11 +276,14 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
     bool files_changed = false;
     bool db_changed = false;
     bool services_changed = false;
+    bool activation_attempted = false;
     try {
         if (previous_database) {
             indexed = checked_browser_files(source, web.node / "bin/node", inventory, units);
             services_changed = true;
-            disable_site();
+            if (unlink_site()) {
+                configure_apache();
+            }
             stop_services(previous);
             check_stopped();
             check_bindings(settings.web, settings.hub, settings.web_scheme);
@@ -367,6 +373,7 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
         record_inventory(source, record, settings, std::move(manifest));
         portal.update("Uruchamianie usług");
         services_changed = true;
+        activation_attempted = true;
         activate(units);
         auto result = browser_result(settings, endpoints.certificate.public_trust);
         if (preserve_backup) {
@@ -379,9 +386,13 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
             recovery_journal(backup, "rollback-required");
         }
         try {
+            bool reload_site = false;
             if (services_changed && (files_changed || db_changed)) {
-                disable_site();
-                stop_services(previous_services());
+                // Reload Apache after restoring the old site configuration.
+                reload_site = unlink_site();
+                if (activation_attempted) {
+                    quiesce_activation(units, capture);
+                }
                 check_stopped();
                 for (const auto& [unit, properties] : previous.units) {
                     if (!properties.enabled && fs::is_regular_file(systemd_directory / unit)) {
@@ -400,9 +411,10 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
             if (files_changed && files) {
                 upgrade::restore_files(backup, files->archive, files->hash, tracked_paths);
                 run({"systemctl", "daemon-reload"});
+                reload_msmtp_profile();
             }
             if (services_changed) {
-                restart_services(previous);
+                restart_services(previous, reload_site);
             }
             if (preserve_backup && backup != temporary) {
                 recovery_journal(backup, "rolled-back");
@@ -419,6 +431,18 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
 }
 
 } // namespace
+
+void quiesce_activation(const Strings& units, const std::function<std::string(Strings)>& invoke) {
+    // A failed start can leave queued jobs even if the command was interrupted.
+    invoke(service_command("stop", units));
+    for (const auto& unit : units) {
+        const auto state = invoke({"systemctl", "show", "--property=ActiveState", "--value", "--", unit});
+        if (trim(state) == "failed") {
+            // Stopping a failed systemd unit does not clear its failed state.
+            invoke({"systemctl", "reset-failed", "--", unit});
+        }
+    }
+}
 
 BrowserEndpoints browser_endpoints(const fs::path& source, const WebSetupSettings& web, const Json& form,
                                    const Json& installed) {

@@ -51,7 +51,7 @@ void LoginHub::receive_result(Id id, const Message& message, users::TimePoint no
                 (void)enqueue(peer,localized_status(*StatusCode::parse("100"),"Invalid search result",command)); break;
             default:
                 attempt.outcome(search::Outcome::error);
-                check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now())); break;
+                force_close_for_output(peer, users::CloseCause::internal_error); break;
             }
         };
         if (!admit_search(peer,message,search::Operation::result,now,attempt)) { return; }
@@ -86,7 +86,7 @@ void LoginHub::receive_result(Id id, const Message& message, users::TimePoint no
         }
     } catch (const std::bad_alloc&) {
         attempt.outcome(search::Outcome::error);
-        check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
+        force_close_for_output(peer, users::CloseCause::internal_error);
     }
 }
 void LoginHub::receive_search(Id id, const Message& message, users::TimePoint now, search::Attempt& attempt) {
@@ -99,7 +99,7 @@ void LoginHub::receive_search(Id id, const Message& message, users::TimePoint no
             if (found == peers_.end()) { return false; }
             try { return enqueue_shared(*found->second, frame); }
             catch (const std::bad_alloc&) {
-                check_model(sessions_.force_close(recipient, users::CloseCause::internal_error, users::Clock::now()));
+                force_close_for_output(*found->second, users::CloseCause::internal_error);
                 return false;
             }
         };
@@ -125,7 +125,7 @@ void LoginHub::receive_search(Id id, const Message& message, users::TimePoint no
         if (std::holds_alternative<SearchRoutingError>(report)) {
             attempt.outcome(search::Outcome::error);
             (void)search_router_.cancel(routed);
-            check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
+            force_close_for_output(peer, users::CloseCause::internal_error);
         } else {
             const auto& count=std::get<search::DispatchReport>(report);
             attempt.outcome(search::Outcome::routed);
@@ -133,7 +133,7 @@ void LoginHub::receive_search(Id id, const Message& message, users::TimePoint no
         }
     } catch (const std::bad_alloc&) {
         attempt.outcome(search::Outcome::error);
-        check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
+        force_close_for_output(peer, users::CloseCause::internal_error);
     }
 }
 

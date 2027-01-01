@@ -2,6 +2,7 @@
 #include "dc24h/admin/moderation_reason.hpp"
 #include "dc24h/security/moderation.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <limits>
 #include <utility>
@@ -69,6 +70,11 @@ void require_staff(const accounts::StoredAccount& actor) {
         !security::allows(actor.account.role(), security::Permission::ban_users) ||
         !security::allows(actor.account.role(), security::Permission::manage_blocks)) { fail(ErrorKind::forbidden); }
 }
+void require_current_actor(database::Connection& connection, const accounts::StoredAccount& actor) {
+    if (accounts::AccountRepository(connection).locked_in_transaction(actor.account.id()) != actor) {
+        fail(ErrorKind::stale);
+    }
+}
 void require_target(database::Connection& connection, const accounts::StoredAccount& actor, Kind kind, std::string_view subject) {
     require_staff(actor);
     std::uint64_t account_id{};
@@ -105,7 +111,7 @@ void Plans::set_approval(const accounts::StoredAccount& actor, bool enabled) {
         fail(ErrorKind::forbidden);
     }
     auto transaction = connection_.transaction();
-    if (accounts::AccountRepository(connection_).locked_in_transaction(actor.account.id()) != actor) { fail(ErrorKind::stale); }
+    require_current_actor(connection_, actor);
     (void)connection_.execute_prepared("INSERT INTO dc24h_moderation_settings(id,require_approval) VALUES (1,?) "
         "ON DUPLICATE KEY UPDATE require_approval=VALUES(require_approval)", {std::uint64_t(enabled)});
     transaction.commit();
@@ -136,14 +142,17 @@ Plan Plans::submit(const accounts::StoredAccount& actor, std::string_view key, c
     catch (const Error&) { fail(ErrorKind::invalid_input); }
     const bool approval = !start || (approval_enabled() && high_impact(proposal.kind, *subject, end, at));
     const auto until = start ? *end : std::min(expires_after(now, 86400), end.value_or(accounts::max_timestamp));
+    auto transaction = connection_.transaction();
+    require_current_actor(connection_, actor);
     const auto result = connection_.execute_prepared(
         "INSERT INTO dc24h_ban_plans(actor_id,operation_id,kind,subject,reason,issued_at,starts_at,ends_at,"
         "duration_seconds,proposal_until,requires_approval) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         {actor_id,std::string(key),std::string(kind_key(proposal.kind)),*subject,std::string(proposal.reason),now,
          parameter(start),parameter(proposal.expires_at),parameter(duration),until,std::uint64_t(approval)});
-    const auto plan = find(result.insert_id);
+    auto plan = find(result.insert_id);
     if (!plan) { fail(ErrorKind::invalid_record); }
-    return *plan;
+    transaction.commit();
+    return std::move(*plan);
 }
 Plan Plans::settle(Plan plan, std::string_view state, std::optional<std::uint64_t> result) {
     const auto update = connection_.execute_prepared(
@@ -211,31 +220,51 @@ Plan Plans::decide(const accounts::StoredAccount& actor, std::uint64_t id, std::
     const auto actor_id = actor.account.id().value();
     const auto key = "plan:" + std::to_string(plan->id);
     if (auto resolved = reconcile(*plan, {plan->operation_id,key})) { return std::move(*resolved); }
+    std::string_view terminal_state;
     if (decision == "cancel") {
         if (plan->actor != actor_id && actor.account.role() != accounts::Role::owner) { fail(ErrorKind::forbidden); }
-        return settle(std::move(*plan), "canceled");
+        terminal_state = "canceled";
+    } else {
+        if (plan->actor == actor_id || plan->reviewer || now >= plan->proposal_until) { fail(ErrorKind::forbidden); }
+        const auto original = load_actor(connection_, plan->actor);
+        if (!original) { fail(ErrorKind::forbidden); }
+        require_target(connection_, actor, plan->kind, plan->subject);
+        require_target(connection_, *original, plan->kind, plan->subject);
+        if (decision == "return") { terminal_state = "returned"; }
+        else if (decision != "approve") { fail(ErrorKind::invalid_input); }
     }
-    if (plan->actor == actor_id || plan->reviewer || now >= plan->proposal_until) { fail(ErrorKind::forbidden); }
-    const auto original = load_actor(connection_, plan->actor);
-    if (!original) { fail(ErrorKind::forbidden); }
-    require_target(connection_, actor, plan->kind, plan->subject);
-    require_target(connection_, *original, plan->kind, plan->subject);
-    if (decision == "return") { return settle(std::move(*plan), "returned"); }
-    if (decision != "approve") { fail(ErrorKind::invalid_input); }
+    auto transaction = connection_.transaction();
+    require_current_actor(connection_, actor);
+    if (!terminal_state.empty()) {
+        auto result = settle(std::move(*plan), terminal_state);
+        transaction.commit();
+        return result;
+    }
     const auto updated = connection_.execute_prepared(
         "UPDATE dc24h_ban_plans SET reviewer_id=?,revision=revision+1 WHERE id=? AND revision=? AND reviewer_id IS NULL",
         {actor_id,id,revision});
     if (updated.affected_rows != 1) { fail(ErrorKind::stale); }
+    // Activation owns its own transaction and revalidates both accounts.
+    transaction.commit();
     ++plan->revision;
     plan->reviewer = actor_id;
     return activate(std::move(*plan), now);
 }
 bool Plans::activate_due(Timestamp now) {
-    const auto due = connection_.query("SELECT id FROM dc24h_ban_plans WHERE state='pending' AND "
-        "(proposal_until<=? OR ((NOT requires_approval OR reviewer_id IS NOT NULL) AND "
-        "(starts_at<=? OR (starts_at IS NULL AND reviewer_id IS NOT NULL)))) ORDER BY id LIMIT 4",
-        {now,now}, {4,1,32,128});
-    if (due.rows.empty()) { return true; }
+    constexpr std::size_t batch_size = 4;
+    auto due = connection_.query("SELECT id FROM dc24h_ban_plans WHERE state='pending' AND proposal_until>? "
+        "AND (NOT requires_approval OR reviewer_id IS NOT NULL) "
+        "AND (starts_at<=? OR (starts_at IS NULL AND reviewer_id IS NOT NULL)) "
+        "ORDER BY proposal_until,id LIMIT ?",
+        {now, now, std::uint64_t(batch_size)}, {batch_size, 1, 32, batch_size * 32});
+    // Reserve room to close overdue plans even when all activation slots are busy.
+    const auto expiry_slots = std::max(std::size_t{1}, batch_size - due.rows.size());
+    auto overdue = connection_.query("SELECT id FROM dc24h_ban_plans WHERE state='pending' AND proposal_until<=? "
+        "ORDER BY proposal_until,id LIMIT ?",
+        {now, std::uint64_t(expiry_slots)}, {expiry_slots, 1, 32, expiry_slots * 32});
+    if (due.rows.empty() && overdue.rows.empty()) { return true; }
+    if (due.rows.size() + overdue.rows.size() > batch_size) { due.rows.pop_back(); }
+    for (auto& row : overdue.rows) { due.rows.push_back(std::move(row)); }
     WorkflowLock lock(connection_, /* allow_busy */ true);
     if (!lock.owns_lock()) { return false; }
     for (const auto& row : due.rows) {

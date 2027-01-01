@@ -1732,7 +1732,10 @@ void stage4_kick_after_stale_instance(const Suite& suite) {
 }
 
 void stage4_delayed_kick(const Suite& suite) {
-    Config config(suite.options, suite.database.config(), suite.key, false);
+    // The audit trigger deliberately delays a write. Allow time for the rest
+    // of that transaction under instrumented builds.
+    const auto database = replaced(suite.database.config(), "\ntimeout=2\n", "\ntimeout=5\n");
+    Config config(suite.options, database, suite.key, false);
     config.enable_api();
     Hub hub(suite.options, config);
     Peer target(hub, config);
@@ -1794,6 +1797,23 @@ void stage4_delayed_kick(const Suite& suite) {
             retry_cancel.at("id")) == "canceled";
     });
     expect_equal(config.api(path, retry_cancel).at("changed"), true);
+
+    // Make the session check temporarily unavailable while keeping audit tables writable.
+    draft["operation_id"] = "94d651ac-2cb1-41c5-9851-dd06308bc0b2";
+    const auto audit_failure_started = std::chrono::steady_clock::now();
+    const auto failed = config.api(path, draft);
+    suite.database.sql("RENAME TABLE dc24h.dc24h_sessions TO dc24h.unavailable_kick_sessions;");
+    const auto failed_id = failed.at("id").get<std::string>();
+    std::this_thread::sleep_until(audit_failure_started + 20s);
+    hub.wait_for([&] {
+        return suite.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_live_kick_audit a "
+            "JOIN dc24h.dc24h_live_kick_details d ON d.kick_id=a.id "
+            "WHERE a.outcome='failed' AND d.result='unavailable' AND a.id=" + failed_id) == "1";
+    });
+    suite.database.sql("RENAME TABLE dc24h.unavailable_kick_sessions TO dc24h.dc24h_sessions;");
+    expect_equal(config.api(path, draft, 503).at("error"), "unavailable");
+    expect_equal(config.api("/api/v1/users").at("users").at(0).at("session"),
+        directory.at("users").at(0).at("session"));
 
     draft["operation_id"] = executed;
     const auto submitted_at = std::chrono::steady_clock::now();
@@ -2253,10 +2273,10 @@ void live_accounts(const Suite& suite) {
     AccountManagementService management(database);
     const auto owner = AccountRepository(database).find_by_name(*AccountName::create("RoleOwnerAccount"));
     require(owner.has_value());
-    const auto now = [] {
-        return std::chrono::duration_cast<std::chrono::seconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count();
-    };
+    // Account mutations use fixture timestamps after the seeded accounts (42).
+    // Real time still drives enrollment, polling and the session deadlines.
+    Timestamp mutation_time = 100;
+    const auto next_mutation_time = [&] { return mutation_time++; };
     const auto enrollment_ini = config.directory.path / "enrollment.ini";
     write_private_file(enrollment_ini, suite.database.config());
     const auto enroll = [&](std::string_view proof, std::string_view adc_password) {
@@ -2275,13 +2295,13 @@ void live_accounts(const Suite& suite) {
     Peer former_guest(hub, config, false);
     former_guest.login(nickname, seed);
     joined(witness, former_guest);
-    auto account = management.create_account(*owner, owner_password, nickname, owner_password, now());
+    auto account = management.create_account(*owner, owner_password, nickname, owner_password, next_mutation_time());
     former_guest.terminal();
     expect_equal(witness.line(), "IQUI " + former_guest.sid);
     Peer disabled(hub, config);
     disabled.refused(disabled.identify(nickname, seed));
 
-    account = management.activate_account(*owner, owner_password, account, now());
+    account = management.activate_account(*owner, owner_password, account, next_mutation_time());
     enroll(owner_password, password);
     const auto login_with_current_policy = [&](const std::string& login, unsigned identity,
                                                 std::string_view proof, std::string_view public_role) {
@@ -2319,13 +2339,13 @@ void live_accounts(const Suite& suite) {
         return session;
     };
     const auto session = published(*target, "registered");
-    account = management.change_role(*owner, owner_password, account, Role::operator_, now());
+    account = management.change_role(*owner, owner_password, account, Role::operator_, next_mutation_time());
     const auto promoted = "BINF " + target->sid + R"( CT6 DEHello\sworld)";
     expect_equal(witness.line(), promoted);
     expect_equal(target->line(), promoted);
     expect_equal(published(*target, "operator"), session);
 
-    account = management.change_role(*owner, owner_password, account, Role::registered, now());
+    account = management.change_role(*owner, owner_password, account, Role::registered, next_mutation_time());
     const auto demoted = "BINF " + target->sid + R"( CT2 DE🔒\sHello\sworld)";
     expect_equal(witness.line(), demoted);
     expect_equal(target->line(), demoted);
@@ -2338,7 +2358,7 @@ void live_accounts(const Suite& suite) {
     (void)pending.challenge(nickname, seed);
     target = login_with_current_policy(nickname, seed, password, "CT2");
     joined(witness, *target);
-    account = management.change_password(account, owner_password, new_account_password, now());
+    account = management.change_password(account, owner_password, new_account_password, next_mutation_time());
     target->terminal();
     pending.terminal();
     expect_equal(witness.line(), "IQUI " + target->sid);
@@ -2349,7 +2369,7 @@ void live_accounts(const Suite& suite) {
     (void)login_with_current_policy(nickname, seed, password, {});
     auto updated = login_with_current_policy(nickname, seed, new_adc_password, "CT2");
     joined(witness, *updated);
-    (void)management.disable_account(*owner, owner_password, account, now());
+    (void)management.disable_account(*owner, owner_password, account, next_mutation_time());
     updated->terminal();
     expect_equal(witness.line(), "IQUI " + updated->sid);
 
@@ -2366,7 +2386,7 @@ void live_accounts(const Suite& suite) {
     // Both rows become visible in one database snapshot.
     const auto swapped = database.execute_prepared(
         "UPDATE dc24h_accounts SET role=CASE name WHEN 'RoleOperatorAccount' THEN 'registered' ELSE 'operator' END,"
-        "updated_at=?,revision=revision+1 WHERE name IN ('RoleOperatorAccount','AuthAccountOne')", {now()});
+        "updated_at=?,revision=revision+1 WHERE name IN ('RoleOperatorAccount','AuthAccountOne')", {next_mutation_time()});
     expect_equal(swapped.affected_rows, 2U);
     const std::set exchanged{"BINF " + operator_peer.sid + R"( CT2 DE🔒\sHello\sworld)",
         "BINF " + moving.sid + R"( CT6 DEHello\sworld)"};
@@ -2400,7 +2420,7 @@ void live_accounts(const Suite& suite) {
 
     const auto former_operator = AccountRepository(database).find_by_name(*AccountName::create("RoleOperatorAccount"));
     require(former_operator.has_value());
-    (void)management.change_role(*owner, owner_password, *former_operator, Role::operator_, now());
+    (void)management.change_role(*owner, owner_password, *former_operator, Role::operator_, next_mutation_time());
     operator_peer.terminal();
     expect_equal(witness.line(), "IQUI " + operator_peer.sid);
     expect_equal(moving.line(), "IQUI " + operator_peer.sid);

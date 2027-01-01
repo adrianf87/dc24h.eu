@@ -125,6 +125,8 @@ test("the directory hides old commands while reloading and expires when paused",
   await page.clock.setSystemTime(resumedEarly);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(panel).toContainText("+kick QuotedNick");
+  await page.clock.setSystemTime(resumedEarly - 10_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await page.clock.runFor(5_001);
   await expect(panel).toContainText("The user directory has expired");
   await refresh.click();

@@ -106,6 +106,11 @@ async function call(path: string, init?: RequestInit): Promise<{ status: number;
     credentials: "same-origin", cache: "no-store",
     ...init,
   });
+  // Preserve authorization failures from a proxy even if it supplies no JSON.
+  if (!answer.ok) {
+    void answer.body?.cancel().catch(() => {});
+    return { status: answer.status, data: null };
+  }
   const data: unknown = await answer.json();
   return { status: answer.status, data };
 }

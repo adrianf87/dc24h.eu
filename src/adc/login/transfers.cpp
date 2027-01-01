@@ -28,7 +28,7 @@ void LoginHub::receive_connection(Id id, const Message& message, users::TimePoin
                 reject(peer, failure.code, command, failure.description);
             } else {
                 attempt.outcome(transfers::Outcome::error);
-                check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
+                force_close_for_output(peer, users::CloseCause::internal_error);
             }
         };
         auto prepared = connection_router_.prepare(peer.lifecycle.id(), message);
@@ -48,7 +48,8 @@ void LoginHub::receive_connection(Id id, const Message& message, users::TimePoin
             try { return enqueue_shared(*found->second, frame); }
             catch (const std::bad_alloc&) {
                 attempt.queue_error();
-                check_model(sessions_.force_close(recipient,users::CloseCause::internal_error,users::Clock::now())); return false;
+                force_close_for_output(*found->second, users::CloseCause::internal_error);
+                return false;
             }
         });
         if (const auto* error = std::get_if<ConnectionRoutingError>(&result)) { refuse(*error); }
@@ -59,7 +60,7 @@ void LoginHub::receive_connection(Id id, const Message& message, users::TimePoin
         }
     } catch (const std::bad_alloc&) {
         attempt.outcome(transfers::Outcome::error);
-        check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
+        force_close_for_output(peer, users::CloseCause::internal_error);
     }
 }
 std::optional<transfers::Permissions> LoginHub::connection_permissions(users::SessionId id) const noexcept {

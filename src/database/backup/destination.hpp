@@ -4,6 +4,10 @@
 
 #include <memory>
 
+#ifndef _WIN32
+#include "dc24h/storage/file.hpp"
+#endif
+
 namespace dc24h::database::backup_detail {
 
 struct Destination {
@@ -11,11 +15,12 @@ struct Destination {
     struct Native;
     std::unique_ptr<Native> native;
 #else
-    int dir{-1};
-    int file{-1};
+    storage::FileDescriptor dir;
+    storage::FileDescriptor file;
     std::string leaf;
-    bool created{false};
-    bool commit{false};
+    std::string staged_name;
+    bool staged{false};
+    bool published{false};
 #endif
     bool hashing{true};
     EVP_MD_CTX* digest{nullptr};

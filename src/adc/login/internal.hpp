@@ -45,6 +45,7 @@ struct LoginHub::OutputFrame {
     std::variant<Owned,Shared,SharedPublicChatFrame,SharedPrivateChatFrame,SharedHubMessageFrame,SharedSearchFrame,SharedResultFrame,SharedConnectionFrame,SharedStatusFrame> content;
     Completion completion;
     bool checked{false};
+    bool pinned{false};
     [[nodiscard]] bool is_shared_chat() const noexcept {
         return std::holds_alternative<SharedPublicChatFrame>(content) ||
             std::holds_alternative<SharedPrivateChatFrame>(content) ||

@@ -31,7 +31,7 @@ std::uint64_t count_rows(Connection& connection, const Table& table) {
 }
 
 namespace {
-std::string select_sql(const Table& table) {
+std::string select_columns(const Table& table) {
     std::string sql = "SELECT ";
     for (std::size_t i = 0; i < table.count; ++i) {
         if (i != 0) { sql += ','; }
@@ -39,32 +39,45 @@ std::string select_sql(const Table& table) {
     }
     sql += " FROM ";
     sql += table.name;
-    sql += " ORDER BY ";
-    sql += table.order_by;
-    sql += " LIMIT 256 OFFSET ?";
     return sql;
+}
+
+void check_columns(const Result& page, const Table& table) {
+    if (page.columns.size() != table.count) { throw Error(ErrorKind::result_shape, Operation::fetch); }
+    for (std::size_t column = 0; column < table.count; ++column) {
+        if (page.columns[column] != table.columns[column].name) { throw Error(ErrorKind::result_shape, Operation::fetch); }
+    }
 }
 } // namespace
 
 std::vector<Row> read_rows(Connection& connection, const Table& table, std::uint64_t expected) {
-    const auto sql = select_sql(table);
+    auto sql = select_columns(table);
+    sql += " ORDER BY ";
+    sql += table.order_by;
+    sql += " LIMIT 256 OFFSET ?";
     std::vector<Row> rows;
     rows.reserve(static_cast<std::size_t>(expected));
     const QueryLimits limits{256, table.count, max_cell_bytes, 4u * 1024u * 1024u};
-    for (std::uint64_t offset = 0; offset < expected; offset += 256) {
-        const auto page = connection.query(sql, Parameters{static_cast<std::int64_t>(offset)}, limits);
-        if (page.columns.size() != table.count || page.rows.size() > 256) { throw Error(ErrorKind::result_shape, Operation::fetch); }
-        for (std::size_t column = 0; column < table.count; ++column) {
-            if (page.columns[column] != table.columns[column].name) { throw Error(ErrorKind::result_shape, Operation::fetch); }
-        }
-        for (const auto& row : page.rows) {
+    // Validate the catalog columns even when the table has no rows.
+    for (std::uint64_t offset = 0;; offset += 256) {
+        auto page = connection.query(sql, Parameters{static_cast<std::int64_t>(offset)}, limits);
+        check_columns(page, table);
+        for (auto& row : page.rows) {
             if (row.size() != table.count) { throw Error(ErrorKind::result_shape, Operation::fetch); }
-            rows.push_back(row);
+            rows.push_back(std::move(row));
         }
-        if (page.rows.size() < 256) { break; }
+        if (page.rows.size() < 256 || rows.size() >= expected) { break; }
     }
     if (rows.size() != expected) { throw Error(ErrorKind::result_shape, Operation::fetch); }
     return rows;
+}
+
+void lock_empty_table(Connection& connection, const Table& table) {
+    // InnoDB holds the insertion gap until commit. Selecting the catalog columns
+    // also checks the destination shape when no archive row needs to be inserted.
+    const auto existing = connection.query(select_columns(table) + " LIMIT 1 FOR UPDATE");
+    check_columns(existing, table);
+    if (!existing.rows.empty()) { refuse(); }
 }
 
 } // namespace dc24h::database::backup_detail

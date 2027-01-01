@@ -42,7 +42,7 @@ bazie. Pominięcie wartości oznacza dziedziczenie `timeout`. Tylko w strukturze
 C++ `Options` zero oznacza dziedziczenie. Walidacja konfiguracji nie otwiera
 pliku hasła i nie łączy się z MariaDB.
 
-`timeout` to limit czasu monotonicznego wspólny dla etapów zestawiania połączenia, zapytania, pingu, polecenia transakcyjnego, kopii lub całego przebiegu migracji. Polecenie CLI bazy używa wspólnego budżetu od zestawienia połączenia do wykonania operacji. Przygotowanie, wykonanie, odbiór wierszy i sprzątanie instrukcji mają wspólny termin. Ustawienia connect, read i write mogą skrócić poszczególne oczekiwania. Po przekroczeniu terminu klient zamyka sesję i zgłasza utracone potwierdzenie, jeśli wynik operacji może być nieznany. Polecenie CLI bazy, które traci potwierdzenie zapisu, kończy się kodem 3 i prosi operatora o sprawdzenie bazy przed ponowieniem. Limit połączenia TCP obejmuje oczekiwanie na rozwiązanie nazwy. [Nieblokujące API Connector/C](https://mariadb.com/docs/server/reference/product-development/mariadb-internals/using-mariadb-with-your-programs-api/non-blocking-client-library/using-the-non-blocking-library)
+`timeout` to limit czasu monotonicznego wspólny dla etapów zestawiania połączenia, zapytania, pingu, polecenia transakcyjnego, kopii lub całego przebiegu migracji. Polecenie CLI bazy używa wspólnego budżetu od zestawienia połączenia do wykonania operacji. Przygotowanie, wykonanie, odbiór wierszy i sprzątanie instrukcji mają wspólny termin. Ustawienie `connect_timeout` może skrócić czas na przygotowanie gotowej sesji, w tym uwierzytelnienie i początkowe polecenia ustawienia kodowania oraz autocommit. Limity odczytu i zapisu mogą skrócić pojedyncze operacje wejścia i wyjścia. Po przekroczeniu terminu klient zamyka sesję i zgłasza utracone potwierdzenie, jeśli wynik operacji może być nieznany. Polecenie CLI bazy, które traci potwierdzenie zapisu, kończy się kodem 3 i prosi operatora o sprawdzenie bazy przed ponowieniem. Limit połączenia TCP obejmuje oczekiwanie na rozwiązanie nazwy. [Nieblokujące API Connector/C](https://mariadb.com/docs/server/reference/product-development/mariadb-internals/using-mariadb-with-your-programs-api/non-blocking-client-library/using-the-non-blocking-library)
 
 ## Jawne odnowienie połączenia
 
@@ -116,8 +116,9 @@ bezczynnej i transakcyjnej, niepewny COMMIT, odmowę przy otwartym zakresie,
 izolację starych transakcji, reset sesji, zwolnienie blokad, obcy wątek, zmieniony
 lub niezabezpieczony plik hasła, błędy alokacji, domyślny i osobny timeout odczytu,
 zablokowany zapis dużego pakietu, utratę potwierdzenia faktycznie zatwierdzonej
-transakcji, gniazdo bez odpowiedzi powitalnej, odmowę reconnect przy wyłączonej bazie oraz
-odzyskanie po rzeczywistym zatrzymaniu i uruchomieniu MariaDB. Hub pozostaje
+transakcji, gniazdo bez odpowiedzi powitalnej, brak potwierdzenia początkowego
+ustawienia autocommit, odmowę reconnect przy wyłączonej bazie oraz odzyskanie po
+rzeczywistym zatrzymaniu i uruchomieniu MariaDB. Hub pozostaje
 dostępny przez API i ADC podczas awarii. Istniejące testy bazy i ncdc sprawdzają
 logowanie gości i kont, ponowne połączenie i czat przez ADC/ADCS.
 Testy nie zmieniają bazy systemowej i nie uruchamiają migracji produkcyjnych.

@@ -41,11 +41,14 @@ export function HubUsers({ snapshot, t, enabled, completedChecks, canOpenBans }:
         if (!alive) return;
         controller.signal.throwIfAborted();
         const received = Date.now();
-        const monotonic = performance.now();
+        let monotonicStart = performance.now();
         let expiry: ReturnType<typeof setTimeout> | undefined;
         const checkExpiry = () => {
           clearTimeout(expiry);
-          const age = Math.max(Date.now() - received, performance.now() - monotonic);
+          const monotonicNow = performance.now();
+          const age = Math.max(Date.now() - received, monotonicNow - monotonicStart);
+          // Keep the age observed after suspension if the wall clock is adjusted later.
+          monotonicStart = monotonicNow - age;
           const remaining = MAX_SAMPLE_AGE - age;
           if (remaining > 0) {
             expiry = setTimeout(checkExpiry, remaining);

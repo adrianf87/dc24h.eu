@@ -87,10 +87,12 @@ $vs = Start-Process -FilePath $vsInstaller -Wait -PassThru -ArgumentList @(
 if ($vs.ExitCode -notin 0, 3010) { throw "Visual Studio Build Tools installation exited with $($vs.ExitCode)" }
 $vsCmake = Join-Path $vsDirectory 'Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe'
 $vsCtest = Join-Path (Split-Path -Parent $vsCmake) 'ctest.exe'
-Write-QualificationPhase 'portable-msvc' 'Compile and test the portable MSVC build'
+Write-QualificationPhase 'portable-msvc-configure' 'Configure the portable MSVC build'
 Invoke-Checked $vsCmake @('--version')
 Invoke-Checked $vsCmake @('-S', 'cmake/portable', '-B', 'build-msvc', '-G', 'Visual Studio 17 2022', '-A', 'x64', "-DCMAKE_GENERATOR_INSTANCE=$vsDirectory")
+Write-QualificationPhase 'portable-msvc-build' 'Compile the portable MSVC build'
 Invoke-Checked $vsCmake @('--build', 'build-msvc', '--config', 'Release', '--parallel', $jobs)
+Write-QualificationPhase 'portable-msvc-test' 'Test the portable MSVC build'
 $msvcReport = Join-Path $evidence 'msvc.xml'
 Invoke-Checked $vsCtest @('--test-dir', 'build-msvc', '-C', 'Release', '--output-on-failure', '--no-tests=error', '--output-junit', $msvcReport)
 & "$PSScriptRoot/windows-ctest-report.ps1" -Path $msvcReport -Suite Portable
@@ -128,7 +130,7 @@ try {
     Pop-Location
 }
 
-Write-QualificationPhase 'ucrt64' 'Install the UCRT64 toolchain and qualify native Windows targets'
+Write-QualificationPhase 'ucrt64-toolchain' 'Install the UCRT64 toolchain'
 $msys = Join-Path $downloads 'msys2-base-x86_64-20261216.sfx.exe'
 Get-VerifiedDownload 'https://github.com/msys2/msys2-installer/releases/download/2026-12-16/msys2-base-x86_64-20261216.sfx.exe' `
     $msys 'a05733f07e50a41649316ed7d850f50ecaf1750b2a1bfba3fd31f9d9dfe41024'
@@ -151,14 +153,18 @@ Invoke-Checked $bash @('-lc', 'pacman --noconfirm -Scc')
 
 $runtime = Join-Path $env:MSYS_ROOT 'ucrt64/bin'
 $env:PATH = "$runtime;$env:PATH"
+Write-QualificationPhase 'ucrt64-configure' 'Configure the native Windows build'
 Invoke-Checked cmake.exe @('--version')
 Invoke-Checked g++.exe @('--version')
 Invoke-Checked cmake.exe @('-S', '.', '-B', 'build-win', '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DDC24H_ENABLE_DATABASE=ON')
+Write-QualificationPhase 'ucrt64-build' 'Compile the native Windows build'
 Invoke-Checked cmake.exe @('--build', 'build-win', '--parallel', $jobs)
+Write-QualificationPhase 'ucrt64-test' 'Test the native Windows build'
 $nativeReport = Join-Path $evidence 'native.xml'
 Invoke-Checked ctest.exe @('--test-dir', 'build-win', '--output-on-failure', '--no-tests=error', '--output-junit', $nativeReport)
 & "$PSScriptRoot/windows-ctest-report.ps1" -Path $nativeReport -Suite Native
 $checks.native_db = 'success'
+Write-QualificationPhase 'ucrt64-no-db' 'Compile the Windows build without database support'
 Invoke-Checked cmake.exe @('-S', '.', '-B', 'build-no-db', '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DDC24H_ENABLE_DATABASE=OFF')
 Invoke-Checked cmake.exe @('--build', 'build-no-db', '--parallel', $jobs, '--target', 'dc24h', 'dc24h-service-controller', 'dc24h-maxmind')
 $checks.native_no_db = 'success'

@@ -30,6 +30,7 @@ Fd unix_socket() {
 std::string_view mode(DatabaseFault fault) {
     switch (fault) {
         case DatabaseFault::handshake: return "handshake";
+        case DatabaseFault::session_setup: return "session_setup";
         case DatabaseFault::write: return "write";
         case DatabaseFault::commit_ack: return "commit_ack";
     }
@@ -100,7 +101,10 @@ bool proxy(std::stop_token stop, const Fd& listener, const fs::path& upstream, D
                 if (drop_ack) {
                     acknowledgement.append(chunk);
                     if (acknowledgement.size() >= 5) {
-                        require(acknowledgement[4] == '\0', "Backend did not acknowledge COMMIT");
+                        require(acknowledgement[4] == '\0', "Backend did not acknowledge database command");
+                        if (fault == DatabaseFault::session_setup) {
+                            while (!stop.stop_requested()) { std::this_thread::sleep_for(20ms); }
+                        }
                         return true;
                     }
                 } else {
@@ -126,6 +130,9 @@ bool proxy(std::stop_token stop, const Fd& listener, const fs::path& upstream, D
                 const auto packet = std::string_view(pending).substr(0, length);
                 send_all(backend.get(), packet);
                 if (fault == DatabaseFault::commit_ack && packet.substr(3) == std::string_view("\x00\x03" "COMMIT", 8)) {
+                    drop_ack = true;
+                } else if (fault == DatabaseFault::session_setup &&
+                           packet.substr(3) == std::string_view("\x00\x03" "SET autocommit=1", 18)) {
                     drop_ack = true;
                 }
                 pending.erase(0, length);

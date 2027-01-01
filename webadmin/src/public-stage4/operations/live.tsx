@@ -64,14 +64,26 @@ function updateSessionView(current: SessionView, presence: Presence): SessionVie
     : { ...current, presence };
 }
 
+function removeSessions(current: SessionView, instance: string, sessions: readonly string[]): SessionView {
+  if (!sessions.length || current.presence?.moderation_instance !== instance) return current;
+  return {
+    ...current,
+    selected: current.selected?.session && sessions.includes(current.selected.session) ? null : current.selected,
+    picked: current.picked.filter(id => !sessions.includes(id)),
+    presence: { ...current.presence, users: current.presence.users.filter(user => !user.session || !sessions.includes(user.session)) },
+  };
+}
+
+const inactiveResults = new Set(["closing", "already_closing", "session_ended"]);
+
 function moderationRequestRefused(error: unknown): error is ApiError {
   if (!(error instanceof ApiError) || error.outcomeUnknown) return false;
   const { status, code } = error;
-  return (status === 409 && (code === "stale_session" || code === "operation_conflict")) ||
+  return (status === 409 && ["already_closing", "stale_session", "operation_conflict"].includes(code)) ||
     (status === 404 && code === "stale_session") ||
     (status === 400 && code === "bad_request") ||
     (status === 403 && (code === "forbidden" || code === "csrf_required")) ||
-    ([400, 403, 404].includes(status) && code === "operation_refused");
+    ([400, 403, 404, 409].includes(status) && code === "operation_refused");
 }
 
 const finalBatchLabels = new Map([
@@ -185,7 +197,8 @@ export function OnlineUsersPanel({ csrf, role, canKick, prepareBan }: {
   const [kickEvent, setKickEvent] = useState<KickEvent | null>(null);
   const [receipt, setReceipt] = useState<{ audit_id?: string; audit_saved?: boolean } | null>(null);
   const last = useModerationRequest("kick");
-  const bytes = new TextEncoder().encode(reason).length;
+  const message = reason.normalize("NFC");
+  const bytes = new TextEncoder().encode(message).length;
 
   function load() {
     backgroundRead.current?.abort();
@@ -246,20 +259,9 @@ export function OnlineUsersPanel({ csrf, role, canKick, prepareBan }: {
       if (result.results.some(row => !finalBatchLabels.has(row.result) &&
           !(row.id !== null && transientBatchLabels.has(row.result)))) return;
       setBatchRequest(null);
-      setView(current => ({ ...current, batch: false, picked: [] }));
+      const inactive = result.results.filter(row => inactiveResults.has(row.result)).map(row => row.session);
+      setView(current => ({ ...removeSessions(current, input.instance, inactive), batch: false, picked: [] }));
     }, true, "");
-  }
-
-  function removeClosingSession(instance: string, session: string) {
-    setView(current => {
-      if (current.presence?.moderation_instance !== instance) return current;
-      return {
-        ...current,
-        selected: current.selected?.session === session ? null : current.selected,
-        picked: current.picked.filter(id => id !== session),
-        presence: { ...current.presence, users: current.presence.users.filter(user => user.session !== session) },
-      };
-    });
   }
 
   function applyKickHistory(event: KickEvent) {
@@ -268,13 +270,13 @@ export function OnlineUsersPanel({ csrf, role, canKick, prepareBan }: {
     setPendingKick(null);
     last.remember(null);
     setScheduled(current => current?.id === event.id ? null : current);
-    if (event.outcome === "succeeded") {
-      removeClosingSession(event.instance, event.target_session);
-      if (event.operation_kind === "technical") setReconnectId(event.id);
+    if (inactiveResults.has(event.result)) {
+      setView(current => removeSessions(current, event.instance, [event.target_session]));
     }
+    if (event.outcome === "succeeded" && event.operation_kind === "technical") setReconnectId(event.id);
   }
 
-  function runKick(submission: KickSubmission) {
+  function runKick(submission: KickSubmission, retry = false) {
     const { operation, input } = submission;
     void activity.run(async signal => {
       last.remember(input.operation_id);
@@ -288,12 +290,17 @@ export function OnlineUsersPanel({ csrf, role, canKick, prepareBan }: {
         if (signal.aborted) throw error;
         if (moderationRequestRefused(error)) {
           setPendingKick(null);
-          last.remember(null);
           if (error.code === "stale_session") {
             setView(current => current.presence?.moderation_instance === input.instance
               ? { ...emptySessionView, selectionChanged: true } : current);
+          } else if (error.code === "already_closing") {
+            setView(current => removeSessions(current, input.instance, [input.target_session]));
           }
-          throw error;
+          // A refused replay can still have an earlier outcome recorded under this ID.
+          if (!retry || (error.code !== "stale_session" && error.code !== "already_closing")) {
+            last.remember(null);
+            throw error;
+          }
         }
         const event = await request("kicks.operation", { operation_id: input.operation_id }, signal).catch(() => null);
         if (!signal.aborted && event?.instance === input.instance && event.target_session === input.target_session) {
@@ -314,7 +321,7 @@ export function OnlineUsersPanel({ csrf, role, canKick, prepareBan }: {
       }
       setReceipt(result.receipt);
       last.remember(null);
-      removeClosingSession(input.instance, input.target_session);
+      setView(current => removeSessions(current, input.instance, [input.target_session]));
       if (operation === "kicks.technical" && result.receipt.audit_id) setReconnectId(result.receipt.audit_id);
     }, true, "");
   }
@@ -329,7 +336,6 @@ export function OnlineUsersPanel({ csrf, role, canKick, prepareBan }: {
     const instance = presence.moderation_instance;
     const operation_id = newModerationOperationId();
     const staff_note = String(data.get("staff_note"));
-    const message = reason.normalize("NFC");
     const metadata = { instance, reason: message, confirm: "KICK", operation_id, category, staff_note: staff_note.normalize("NFC") };
     if (batch) {
       runBatch({ ...metadata, targets: picked.join(",") });
@@ -389,7 +395,7 @@ export function OnlineUsersPanel({ csrf, role, canKick, prepareBan }: {
     {reconnectId && <button type="button" disabled={activity.busy} onClick={() =>
       void activity.run(signal => request("kicks.reconnect", { id: reconnectId }, signal), setReconnect)}>
       {local("Check reconnect", "Sprawdź powrót")} #{reconnectId}</button>}
-    {reconnect && <p role="status">{({ returned: local("Account reconnected", "Konto zalogowało się ponownie"),
+    {reconnect && reconnect.id === reconnectId && <p role="status">{({ returned: local("Account reconnected", "Konto zalogowało się ponownie"),
       unconfirmed: local("Return unconfirmed", "Powrót niepotwierdzony"), waiting: local("Waiting for return", "Oczekuje na powrót"),
       unobserved: local("Return unavailable", "Powrót niedostępny"), interrupted: local("Observation interrupted", "Obserwacja przerwana")
     } as Record<string,string>)[reconnect.state] ?? reconnect.state}</p>}
@@ -403,12 +409,16 @@ export function OnlineUsersPanel({ csrf, role, canKick, prepareBan }: {
       {receipt.audit_id && <> · {local("History", "Historia")} #{receipt.audit_id}</>}
       {receipt.audit_saved === false && <> · {local("Audit update unconfirmed", "Aktualizacja audytu niepotwierdzona")}</>}</p>}
     {kickEvent && <p role="status">#{kickEvent.id} · {kickOutcome(kickEvent)}</p>}
-    {canKick && pendingKick && <button type="button" disabled={activity.busy} onClick={() => runKick(pendingKick)}>
+    {canKick && pendingKick && <button type="button" disabled={activity.busy} onClick={() => runKick(pendingKick, true)}>
       {local("Retry the same kick request", "Ponów to samo zlecenie kicka")}</button>}
     {last.current && <button type="button" disabled={activity.busy} onClick={() => {
       const operation_id = last.current!;
       void activity.run(signal => request("kicks.operation", { operation_id }, signal), applyKickHistory);
     }}>{local("Check the last request", "Sprawdź ostatnie zlecenie")}</button>}
+    {last.current && !pendingKick && <button type="button" disabled={activity.busy} onClick={() => {
+      last.remember(null);
+      load();
+    }}>{local("Return to the session list", "Wróć do listy sesji")}</button>}
     <SessionFilters t={t} filter={filter} onChange={setFilter}
       counts={presence ? { visible: visibleUsers.length, total: presence.users.length } : undefined}/>
     {view.selectionChanged && <p role="status">{local("The session selection was cleared. Select current sessions to continue.",
@@ -437,7 +447,7 @@ export function OnlineUsersPanel({ csrf, role, canKick, prepareBan }: {
             <button type="button" disabled={activity.busy} onClick={() => prepare(user)}>{local("Prepare ban", "Przygotuj ban")}</button>
           </div>}
       </li>)}</ul>}
-    {presence?.users.length === 0 && <p className="empty-panel">{local("No users online.", "Brak użytkowników online.")}</p>}
+    {presence?.users.length === 0 && !presence.truncated && <p className="empty-panel">{local("No users online.", "Brak użytkowników online.")}</p>}
     {picked.length > 0 && !batch && <button type="button" disabled={activity.busy || !!batchRequest} onClick={() => {
       setView(current => ({ ...current, batch: true, selected: null }));
     }}>{local("Prepare selected kicks", "Przygotuj wybrane kicki")} ({picked.length}/5)</button>}
@@ -494,10 +504,6 @@ export function OnlineUsersPanel({ csrf, role, canKick, prepareBan }: {
       </button>
       <button type="button" onClick={() =>
         setView(current => ({ ...current, selected: null, batch: false }))}>{local("Cancel", "Anuluj")}</button>
-      {last.current && !pendingKick && <button type="button" disabled={activity.busy} onClick={() => {
-        last.remember(null);
-        load();
-      }}>{local("Return to the session list", "Wróć do listy sesji")}</button>}
     </form>}
   </section>;
 }

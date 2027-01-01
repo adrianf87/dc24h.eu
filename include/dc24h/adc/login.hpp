@@ -108,6 +108,9 @@ public:
     // before its first write. A live TLS WANT retry keeps the original range.
     // A rejected frame closes the connection.
     [[nodiscard]] std::string_view output_for_write(Id id);
+    // A synchronous TCP write that transferred no bytes retains no buffer.
+    // Do not call this for an outstanding asynchronous write or TLS retry.
+    void release_unwritten_output(Id id);
     // Bytes actually accepted by transport. Commits state only at the final LF.
     // True only on the first completed welcome: caller releases pending admission
     // and emits readiness once. Partial/terminal/ordinary sends return false.

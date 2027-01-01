@@ -3,7 +3,12 @@
 set -Eeuo pipefail
 umask 077
 
-fail() { printf 'Windows VM: %s\n' "$*" >&2; exit 1; }
+failure_reason=
+fail() {
+  failure_reason=$*
+  printf 'Windows VM: %s\n' "$failure_reason" >&2
+  exit 1
+}
 [[ $# == 2 ]] || fail 'Usage: windows-vm.sh BUILD95_CHECKOUT EVIDENCE_DIRECTORY'
 [[ ${SOURCE_SHA:-} =~ ^[0-9a-f]{40}$ ]] || fail 'Invalid source SHA'
 run_id=${GITHUB_RUN_ID:-1}
@@ -40,6 +45,9 @@ cleanup() {
     fi
     {
       printf 'Windows VM failed while attempting to %s (exit %s).\n' "$phase" "$status"
+      if [[ -n $failure_reason ]]; then
+        printf 'Reason: %s\n' "$failure_reason"
+      fi
       for log in "$evidence/vm.log" "$work/bootstrap.log" "$work/ssh-ready.log" \
         "$work/qualification-ssh.log" "$work/qemu-status.log"; do
         if [[ -s $log ]]; then
@@ -144,7 +152,8 @@ last_write=$(stat -c %y "$work/guest.qcow2")
 last_progress=$SECONDS
 while (( SECONDS < boot_deadline )); do
   kill -0 "$pid" 2>/dev/null || fail 'QEMU terminated before the guest was ready'
-  if ssh -p "$port" "${ssh_opts[@]}" "$remote" 'cmd.exe /c exit 0' >"$work/ssh-ready.log" 2>&1; then
+  if timeout --signal=TERM --kill-after=5s 20s ssh -p "$port" "${ssh_opts[@]}" "$remote" \
+      'cmd.exe /c exit 0' >"$work/ssh-ready.log" 2>&1; then
     ready=1
     break
   fi
@@ -183,7 +192,7 @@ qualification_deadline=$((SECONDS + 120 * 60))
 reconnect_started=
 last_status=
 completed=0
-guest_phase='(dispatch|visual-studio|portable-msvc|webadmin|ucrt64|packages|native|evidence)'
+guest_phase='(dispatch|visual-studio|portable-msvc-(configure|build|test)|webadmin|ucrt64-(toolchain|configure|build|test|no-db)|packages|native|evidence)'
 while (( SECONDS < qualification_deadline )); do
   kill -0 "$pid" 2>/dev/null || fail 'QEMU terminated during qualification'
   if status=$(timeout --signal=TERM --kill-after=5s 20s ssh -p "$port" "${ssh_opts[@]}" "$remote" \

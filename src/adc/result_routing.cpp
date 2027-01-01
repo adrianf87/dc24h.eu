@@ -15,20 +15,21 @@ std::variant<RoutedResult, ResultRoutingError> ResultRouter::prepare(
         return convert(*error);
     }
     const auto checked = detail::checked_res_token(message);
-    const auto* token = std::get_if<std::string_view>(&checked);
+    const auto* token = std::get_if<detail::ResToken>(&checked);
     if (!token) { return ResultRoutingError::invalid_message; }
     const auto recipient = core_.resolve_target(*message.target);
     if (!recipient) { return ResultRoutingError::recipient_unavailable; }
     std::optional<search::ActiveSearch> active;
-    if (!token->empty()) {
-        active = core_.find_search(*recipient, *token, now);
+    if (!token->value.empty()) {
+        active = core_.find_search(*recipient, token->value, now);
         if (!active) { return ResultRoutingError::inactive_search; }
     }
     auto encoded = serialize(message);
     auto* wire = std::get_if<std::string>(&encoded);
     if (!wire) { return ResultRoutingError::invalid_message; }
     auto frame = share_frame<ResultFrame>(ResultFrame::Passkey{}, message, std::move(*wire));
-    return RoutedResult(domain_, sender, *recipient, std::move(frame), std::string(*token), active,
+    const auto retained_token = active ? detail::res_token_at(frame->message(), token->parameter) : std::string_view{};
+    return RoutedResult(domain_, sender, *recipient, std::move(frame), retained_token, active,
                         std::make_shared<RoutedResult::Attempt>());
 }
 ResultDispatch ResultRouter::dispatch(const RoutedResult& result, const Sink& sink, users::TimePoint now) {
@@ -40,7 +41,8 @@ ResultDispatch ResultRouter::dispatch(const RoutedResult& result, const Sink& si
     const auto& message = result.frame_->message();
     if (const auto error = core_.validate_sender(result.sender_, *message.source)) { return convert(*error); }
     if (core_.resolve_target(*message.target) != result.recipient_) { return ResultRoutingError::recipient_unavailable; }
-    if (result.search_ && core_.find_search(result.recipient_, result.token_, now) != result.search_) {
+    if (result.search_ &&
+        core_.find_search(result.recipient_, result.token_, now) != result.search_) {
         return ResultRoutingError::inactive_search;
     }
     // Result receipt never renews/completes a search: other responses may follow.

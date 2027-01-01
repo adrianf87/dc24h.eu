@@ -414,6 +414,38 @@ test("device inventory outages on refresh and after rotation clear stale device 
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
 });
 
+
+for (const { status, body, contentType, message } of [
+  { status: 401, body: "", contentType: "text/plain", message: "Your session expired or was revoked. Sign in again." },
+  { status: 403, body: "<p>Forbidden</p>", contentType: "text/html", message: "This account is not authorized for remote read-only access." },
+]) {
+  test(`remote device authorization failure ${status} without JSON clears cached metrics and controls`, async ({ page }) => {
+    let rejected = false;
+    await page.route("**/remote/v1/session", route => route.fulfill({ json: {
+      schema: 1, authenticated: true, mfa: true, mode: "read-only", csrf: sessionCsrf, expires_in: 600,
+    } }));
+    await page.route("**/remote/v1/summary", route => route.fulfill({ json: snapshot }));
+    await page.route("**/remote/v1/passkey/devices", route => rejected
+      ? route.fulfill({ status, body, contentType })
+      : route.fulfill({ json: { schema: 1, devices: [{
+        id: "p".repeat(32), name: "Current key", device_type: "singleDevice", backed_up: false,
+        created_at: 1000, last_used_at: null,
+      }] } }));
+    await page.goto("/remote.html");
+    await expect(page.getByText("Active connections")).toBeVisible();
+    await page.getByRole("button", { name: "Refresh devices" }).click();
+    await expect(page.getByText("Current key")).toBeVisible();
+
+    rejected = true;
+    await page.getByRole("button", { name: "Refresh devices" }).click();
+    await expect(page.getByText(message)).toBeVisible();
+    await expect(page.getByText("Active connections")).toHaveCount(0);
+    await expect(page.getByText("Current key")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Add passkey" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
+  });
+}
+
 test("session countdown starts at the server lifetime even after delayed inspection", async ({ page }) => {
   await page.route("**/remote/v1/session", async route => {
     // The old wall-clock deadline was calculated later than the initial clock

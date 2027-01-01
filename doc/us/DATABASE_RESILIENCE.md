@@ -42,7 +42,7 @@ Omitting an override inherits `timeout`. In the C++ `Options` structure only,
 an override of zero means inheritance. Configuration validation never opens the
 password file or contacts MariaDB.
 
-`timeout` is a monotonic wall-clock budget shared by the phases of each connection attempt, query, ping, transaction command, backup or migration run. Each database CLI command shares its budget across connection setup and the requested action. Prepare, execute, row reads and statement cleanup use the same deadline. The connect, read and write settings can shorten individual waits. The client retires the session on deadline expiry and reports a lost acknowledgement where the outcome may be unknown. A database CLI command that loses a write acknowledgement exits 3 and asks the operator to inspect storage before retrying. A connection budget includes TCP name resolution. The caller waits only until the connection deadline if the system lookup runs longer. [Connector/C non-blocking API](https://mariadb.com/docs/server/reference/product-development/mariadb-internals/using-mariadb-with-your-programs-api/non-blocking-client-library/using-the-non-blocking-library)
+`timeout` is a monotonic wall-clock budget shared by the phases of each connection attempt, query, ping, transaction command, backup or migration run. Each database CLI command shares its budget across connection setup and the requested action. Prepare, execute, row reads and statement cleanup use the same deadline. The `connect_timeout` setting can shorten the budget for reaching a usable session, including authentication and the initial charset and autocommit commands. The read and write settings can shorten individual I/O waits. The client retires the session on deadline expiry and reports a lost acknowledgement where the outcome may be unknown. A database CLI command that loses a write acknowledgement exits 3 and asks the operator to inspect storage before retrying. A connection budget includes TCP name resolution. The caller waits only until the connection deadline if the system lookup runs longer. [Connector/C non-blocking API](https://mariadb.com/docs/server/reference/product-development/mariadb-internals/using-mariadb-with-your-programs-api/non-blocking-client-library/using-the-non-blocking-library)
 
 ## Explicit connection recovery
 
@@ -117,8 +117,9 @@ transactional sessions, uncertain COMMIT, refusal with open scopes, stale scope
 isolation, session reset, lock release, wrong-thread cleanup, changed/unsafe
 password files, allocation-failure recovery, legacy and overridden read timeouts,
 a stalled large write, a committed transaction with its acknowledgement deliberately dropped,
-an unanswered Unix-socket handshake, failed recovery while the database is down,
-and successful recovery after a real MariaDB stop/start. The serving hub remains
+an unanswered Unix-socket handshake, a stalled initial autocommit acknowledgement,
+failed recovery while the database is down, and successful recovery after a
+real MariaDB stop/start. The serving hub remains
 responsive to API and ADC during that outage. Existing database/ncdc suites verify
 real guest and password-authenticated login, reconnect and chat over ADC and ADCS.
 Tests never modify the host database or run production migrations.

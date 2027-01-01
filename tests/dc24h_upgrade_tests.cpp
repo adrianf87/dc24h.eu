@@ -331,14 +331,27 @@ void installation_snapshot() {
     const auto snapshot = upgrade::snapshot_files(backup, paths, false);
     const auto archive = snapshot.at(0).get<std::string>();
     const auto checksum = snapshot.at(1).get<std::string>();
+    const auto journal_path = backup / "upgrade.json";
     write_private_file(config, "replacement configuration\n");
     rejects([&] { upgrade::restore_files(backup, archive, std::string(64, '0'), paths); }, "checksum");
     require(read_file(config) == "replacement configuration\n");
+
+    upgrade::journal(backup, "rollback-required", {{"quarantine", "invalid"}});
+    rejects([&] { upgrade::restore_files(backup, archive, checksum, paths); }, "Invalid upgrade quarantine journal");
+    require(read_file(config) == "replacement configuration\n", "Refused journal must leave managed files in place");
+    upgrade::journal(backup, "rollback-required", {{"quarantine", Json::array()}});
+
     upgrade::restore_files(backup, archive, checksum, paths);
     require(read_file(config) == "original configuration\n");
-    const auto journal = Json::parse(read_file(backup / "upgrade.json"));
-    const fs::path quarantine(journal.at("quarantine").at(0).get<std::string>());
+    const auto journal = Json::parse(read_file(journal_path)).at("quarantine");
+    require(journal.size() == 1, "Missing quarantine record");
+    const fs::path quarantine(journal.at(0).get<std::string>());
     require(read_file(quarantine / config.filename()) == "replacement configuration\n");
+
+    upgrade::restore_files(backup, archive, checksum, paths);
+    const auto retried = Json::parse(read_file(journal_path)).at("quarantine");
+    require(retried.size() == 2 && retried.at(0) == journal.at(0), "Retry lost the previous quarantine record");
+    require(read_file(config) == "original configuration\n");
 }
 
 } // namespace

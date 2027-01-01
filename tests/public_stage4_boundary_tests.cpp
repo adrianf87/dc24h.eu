@@ -98,7 +98,8 @@ void private_authentication(SourceChecks& sources) {
 void hosted_job_boundaries(SourceChecks& sources) {
     const auto installer = sources.check("src/operations/installer/stage4.cpp",
         {R"code(env_equals("GITHUB_ACTIONS", "true") && env_equals("RUNNER_ENVIRONMENT", "github-hosted"))code",
-         R"code(run({parser, "-r", profile}))code", R"("/etc/apparmor.d/local")", "return error.status"});
+         R"code(run({apparmor_parser, "-r", msmtp_profile}))code",
+         "reload_msmtp_profile();", R"("/etc/apparmor.d/local")", "return error.status"});
     const auto configure = installer.find("void configure_msmtp_apparmor");
     sources.expect(configure != installer.npos &&
                    installer.find(R"("github-hosted")", configure) < installer.find(R"("/etc/apparmor.d/local")", configure),

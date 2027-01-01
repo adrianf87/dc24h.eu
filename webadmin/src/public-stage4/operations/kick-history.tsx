@@ -15,6 +15,7 @@ export function kickOutcome(event: KickEvent): string {
   if (event.result === "already_closing") return local("Session already closing", "Sesja jest już zamykana");
   if (event.result === "session_ended") return local("Session ended before execution", "Sesja zakończyła się przed wykonaniem");
   if (event.result === "forbidden") return local("Permission denied", "Odmowa uprawnienia");
+  if (event.result === "unavailable") return local("Could not start the disconnect", "Nie udało się rozpocząć rozłączania");
   if (event.result === "canceled") return local("Canceled", "Anulowano");
   if (event.result === "rate_limited") return local("The scheduled kick queue was busy", "Kolejka odroczonych kicków była zajęta");
   if (event.outcome === "started" && event.operation_kind === "delayed")

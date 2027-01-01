@@ -68,7 +68,8 @@ if(BUILD_TESTING)
     target_link_libraries(maxmind_platform_tests PRIVATE dc24h_maxmind dc24h_text
         nlohmann_json::nlohmann_json LibArchive::LibArchive advapi32)
     add_test(NAME maxmind.platform COMMAND maxmind_platform_tests)
-    set_tests_properties(maxmind.platform PROPERTIES TIMEOUT 20)
+    # This fixture publishes multiple generations with durable file and rename flushes.
+    set_tests_properties(maxmind.platform PROPERTIES TIMEOUT 60)
 endif()
 
 add_executable(dc24h-maxmind src/platform/windows/maxmind_main.cpp)

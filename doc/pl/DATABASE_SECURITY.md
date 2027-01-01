@@ -8,9 +8,11 @@ Hub już trzyma jedną sesję bazy na skonfigurowanym gnieździe Unix albo trans
 
 ## Migawka
 
-`--backup-database PLIK` łączy się dotychczasowymi ustawieniami, wykonuje ping i bierze blokadę doradczą migracji. Schemat musi już być czystą wersją 9. Polecenie uruchamia `START TRANSACTION WITH CONSISTENT SNAPSHOT`, odczytuje siedem tabel katalogu i wycofuje migawkę. Nie zatwierdza zmian i nie zmienia wierszy.
+`--backup-database PLIK` korzysta z istniejących ustawień, wykonuje ping i pobiera blokadę doradczą migracji. Baza musi mieć czysty schemat w wersji 15. Polecenie wykonuje `START TRANSACTION WITH CONSISTENT SNAPSHOT`, sprawdza i odczytuje kolumny katalogu, a następnie wycofuje migawkę.
 
-Plik powstaje z `O_EXCL` i `O_NOFOLLOW`, w trybie `0600`, należy do użytkownika huba i ma jedno dowiązanie. Dowiązanie symboliczne, istniejąca ścieżka albo tryb inny niż `0600` są odrzucane. Jeśli migawka się nie zakończy, także przy utraconym potwierdzeniu wycofania, niepełny plik jest usuwany. Awaria procesu może zostawić niepełny plik; przywracanie go odrzuca, bo końcówka SHA-256 już nie pasuje.
+W systemie Linux polecenie tworzy w katalogu docelowym plik tymczasowy z jednym dowiązaniem i uprawnieniami `0600`. Po zapisaniu archiwum na dysku i zamknięciu migawki polecenie atomowo publikuje plik pod wskazaną ścieżką i synchronizuje katalog. Istniejąca ścieżka, w tym dowiązanie symboliczne, blokuje publikację. Awaria procesu przed publikacją może pozostawić prywatny plik tymczasowy `.dc24h-backup-*`.
+
+Jeśli system plików nie obsługuje atomowej zmiany nazwy z ochroną przed zastąpieniem, polecenie próbuje opublikować plik przez dowiązanie twarde, a następnie usuwa nazwę tymczasową. Awaria lub błąd usunięcia tej nazwy może pozostawić dwie nazwy tego samego archiwum. Polecenie zgłasza błąd usunięcia, synchronizuje katalog i przed zakończeniem ponawia usunięcie nazwy tymczasowej. Weryfikacja wymaga jednego dowiązania. Jeśli synchronizacja katalogu po publikacji się nie powiedzie, polecenie zgłasza błąd i zachowuje kompletne archiwum pod wskazaną ścieżką.
 
 Plik zawiera wiersze tabel, w tym weryfikatory haseł i zapieczętowane sekrety ADC. Nie zawiera hasła MariaDB, ścieżki gniazda ani tekstu błędu serwera. Traktuj ten plik jak plik hasła. Standardowe wyjście podaje tylko `Zapisano kopię bazy danych, bajty=` i długość.
 
@@ -18,9 +20,9 @@ Każda tabela ma limit 4096 wierszy. Plik ma limit 32 MiB. Komórka ma limit 655
 
 ## Przywracanie
 
-`--restore-database PLIK` czyta ten prywatny plik i sprawdza końcówkę przed jakimkolwiek zapisem. Żywy schemat musi być tą samą czystą wersją 9, a wiersze migracji muszą zgadzać się z plikiem. Każda tabela aplikacji musi być pusta. Zgodna historia migracji nie jest przepisywana.
+`--restore-database PLIK` odczytuje prywatny plik i sprawdza końcówkę przed zapisem. Baza docelowa musi mieć czysty schemat w wersji 15, a historia migracji dla archiwizowanej wersji musi zgadzać się z plikiem. Przywracanie sprawdza wymagane kolumny i blokuje każdą pustą tabelę aplikacji przed wstawieniem wierszy.
 
-Wiersze są wstawiane w jednej zwykłej transakcji z wiązanymi parametrami. Plik nie jest wykonywany jako SQL. Utracone potwierdzenie zatwierdzenia pozostaje `outcome_unknown` i nie jest powtarzane; operator sprawdza tabele przed kolejną próbą. Polecenie CLI bazy kończy się wtedy kodem 3 i prosi o sprawdzenie bazy przed ponowieniem. Wyjście z zakresu wycofuje przywracanie, które nie doszło do zatwierdzenia.
+Przywracanie wstawia wiersze w jednej transakcji z izolacją repeatable read i wiązanymi parametrami. Utracone potwierdzenie zatwierdzenia pozostaje `outcome_unknown`. Polecenie kończy się wtedy kodem 3 i prosi operatora o sprawdzenie bazy przed ponowieniem. Wyjście z zakresu wycofuje przywracanie, które nie doszło do zatwierdzenia.
 
 ## Bez zmian
 

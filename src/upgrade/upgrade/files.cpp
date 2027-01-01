@@ -4,7 +4,6 @@
 
 #include <charconv>
 #include <cstdlib>
-#include <iostream>
 
 namespace dc24h::upgrade {
 namespace {
@@ -61,6 +60,11 @@ void require_private_directory(const fs::path& directory) {
             S_ISDIR(status.st_mode) && status.st_uid == ::geteuid() && (status.st_mode & 0077) == 0,
             "Expected a private upgrade recovery directory");
 }
+
+void sync_directory(const fs::path& directory) {
+    const FileDescriptor handle(::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    require(handle && sync_file(handle.get()), "Cannot sync installation quarantine directory");
+}
 } // namespace
 
 Json snapshot_files(const fs::path& folder, const Strings& paths, bool require_installation) {
@@ -83,7 +87,7 @@ Json snapshot_files(const fs::path& folder, const Strings& paths, bool require_i
         }
     }
     tar("-cf", archive, names);
-    require(::fsync(output.get()) == 0, "Cannot sync file snapshot");
+    require(sync_file(output.get()), "Cannot sync file snapshot");
     tar("-df", archive);
     return Json::array({archive.string(), digest(archive)});
 }
@@ -93,18 +97,21 @@ void restore_files(const fs::path& folder, const fs::path& archive, const std::s
     require_private_directory(folder);
     require(archive == folder / "files.tar" && digest(archive) == expected, "File backup checksum mismatch");
     const auto existing = existing_paths(paths);
-    Strings quarantine;
     for (const auto& path : existing) {
-        auto staging = (path.parent_path() / ".dc24h-failed-XXXXXX").string();
+        const auto parent = path.parent_path();
+        auto staging = (parent / ".dc24h-failed-XXXXXX").string();
         require(::mkdtemp(staging.data()) != nullptr, "Cannot create installation quarantine directory");
         const auto target = fs::path(staging) / path.filename();
-        fs::rename(path, target);
-        quarantine.push_back(target.string());
         try {
-            journal(folder, "rollback-files", {{"quarantine", quarantine}});
-        } catch (const std::exception&) {
-            std::cerr << "Cannot update recovery journal: rollback-files\n";
+            sync_directory(parent);
+            journal_quarantine(folder, target);
+        } catch (...) {
+            (void)::rmdir(staging.c_str());
+            throw;
         }
+        fs::rename(path, target);
+        sync_directory(staging);
+        sync_directory(parent);
     }
     tar("-xf", archive);
     tar("-df", archive);

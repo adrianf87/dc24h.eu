@@ -182,6 +182,28 @@ void installer_record_publication() {
             "Publishing the record left a temporary file");
 }
 
+void rollback_after_failed_activation() {
+    using dc24h::installer::Strings;
+    constexpr auto failed = "dc24h-stage3-adcs.service";
+    constexpr auto interrupted = "dc24h-stage4-webadmin.service";
+    const Strings units{failed, interrupted};
+    std::vector<Strings> commands;
+    dc24h::installer::quiesce_activation(units, [&](Strings command) -> std::string {
+        commands.push_back(command);
+        if (command.at(1) == "show") {
+            return command.back() == failed ? "failed\n" : "inactive\n";
+        }
+        return {};
+    });
+    const std::vector<Strings> expected{
+        {"systemctl", "stop", "--", failed, interrupted},
+        {"systemctl", "show", "--property=ActiveState", "--value", "--", failed},
+        {"systemctl", "reset-failed", "--", failed},
+        {"systemctl", "show", "--property=ActiveState", "--value", "--", interrupted},
+    };
+    require(commands == expected, "Rollback must stop all attempted units and clear failed state before restoring files");
+}
+
 void command_input() {
     dc24h::installer::CommandOptions options;
     const std::string contents = std::string(65536, 'x') + "\n";
@@ -646,6 +668,7 @@ int main(int argc, char** argv) {
         };
         listeners();
         installer_record_publication();
+        rollback_after_failed_activation();
         command_input();
         check("Certificate and endpoint settings", [&] { certificates(fixture); });
         check("Setup form and bootstrap configuration", [&] { form_and_bootstrap(fixture); });

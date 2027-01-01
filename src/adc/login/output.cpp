@@ -44,7 +44,7 @@ void LoginHub::discard_output(Peer& peer, bool keep_front) noexcept {
     if (keep_front && !peer.output.empty()) {
         const auto& front = peer.output.front();
         // TLS may pin an exposed buffer before sending any bytes.
-        const bool exposed = front.checked || peer.offset != 0;
+        const bool exposed = front.pinned || peer.offset != 0;
         // Cancel untouched chat, searches, connection requests and pending login confirmations.
         const auto command = front.message().kind;
         const bool cancel_unexposed = command == Command::msg || command == Command::sch || command == Command::res ||
@@ -220,7 +220,12 @@ std::string_view LoginHub::output_for_write(Id id) {
             return {};
         }
     }
+    frame.pinned = true;
     return frame.wire().substr(peer.offset);
+}
+void LoginHub::release_unwritten_output(Id id) {
+    auto& peer = *peers_.at(id);
+    if (!peer.output.empty()) { peer.output.front().pinned = false; }
 }
 bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) {
     auto& peer = *peers_.at(id);

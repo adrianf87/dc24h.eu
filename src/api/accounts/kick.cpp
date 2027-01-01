@@ -108,14 +108,13 @@ std::pair<audit::KickEvent,bool> prepare(database::Connection& connection, Stage
     return operation;
 }
 
-std::pair<audit::KickEvent,bool> execute(database::Connection& connection, Stage4Actor actor, const LiveModerator& live,
+std::pair<audit::KickEvent,bool> execute(database::Connection& connection, admin::VerifiedKickActor verifier, const LiveModerator& live,
     audit::KickEvent event) {
-    const auto verifier = authorized(connection,actor);
     const auto mode = event.details.operation_kind;
     std::string redirect;
     std::optional<database::Transaction> locked_redirect;
     if (mode == "redirect") {
-        if (actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
+        if (verifier.role != Role::owner) { throw HttpError{403,"forbidden"}; }
         const auto parts = std::string_view(event.details.operation_reference);
         const auto dot = parts.find('.');
         if (dot == parts.npos) { bad(); }
@@ -147,7 +146,7 @@ std::pair<audit::KickEvent,bool> execute(database::Connection& connection, Stage
     bool saved = false;
     try {
         if (locked_redirect) { locked_redirect->commit(); }
-        audit::Repository(connection).finish_kick(event.id,actor.account.id,event.result,bans::Directory::now());
+        audit::Repository(connection).finish_kick(event.id,verifier.account.value(),event.result,bans::Directory::now());
         saved = true;
     } catch (...) {}
     return {std::move(event),saved};
@@ -186,17 +185,24 @@ public:
                     continue;
                 }
                 try {
-                    database::Connection connection(options);
-                    Stage4Actor actor;
+                    std::optional<database::Connection> connection;
+                    std::optional<admin::VerifiedKickActor> verifier;
+                    std::string_view refusal = "unavailable";
                     try {
-                        actor = stage4_actor(connection,job->session,stage4_now());
+                        connection.emplace(options);
+                        const auto actor = stage4_actor(*connection,job->session,stage4_now());
                         if (actor.account.id != job->event.actor) { throw HttpError{403,"forbidden"}; }
-                        (void)authorized(connection,actor);
-                    } catch (const HttpError&) {
-                        record_result(connection, job->event.id, job->event.actor, "stale");
+                        verifier = authorized(*connection,actor);
+                    } catch (const HttpError& error) {
+                        if (error.status == 401 || error.status == 403) { refusal = "stale"; }
+                    } catch (const database::Error&) {}
+                    if (!verifier) {
+                        // Preflight failed before the reactor could change the session.
+                        if (connection) { record_result(*connection, job->event.id, job->event.actor, refusal); }
+                        else { remember(job->event.id, job->event.actor, refusal, bans::Directory::now()); }
                         continue;
                     }
-                    const auto [event,saved] = execute(connection,actor,live,std::move(job->event));
+                    const auto [event,saved] = execute(*connection,*verifier,live,std::move(job->event));
                     if (!saved) { remember(event); }
                 } catch (...) {}
             }
@@ -370,7 +376,7 @@ std::string do_moderation(const Fields& fields, database::Connection& connection
                 auto spec = specification(fields,session,batch_id(group,session),true,"batch",binding);
                 auto [event,created] = prepare(connection,fresh,std::move(spec),instance,live);
                 bool saved = !created;
-                if (created) { std::tie(event,saved) = execute(connection,fresh,live,std::move(event)); }
+                if (created) { std::tie(event,saved) = execute(connection,authorized(connection,fresh),live,std::move(event)); }
                 if (!saved) { delays.remember(event); }
                 rows.push_back({{"session",std::to_string(session)},{"id",std::to_string(event.id)},
                     {"result",event.result.empty() ? "unconfirmed" : event.result},{"audit_saved",saved}});
@@ -427,7 +433,7 @@ std::string do_moderation(const Fields& fields, database::Connection& connection
         return response(200, Json{{"id", std::to_string(event.id)}, {"due_at", *due_at}}.dump());
     }
     if (!created) { return kick_result(event,true); }
-    auto [result,saved] = execute(connection,actor,live,std::move(event));
+    auto [result,saved] = execute(connection,authorized(connection,actor),live,std::move(event));
     if (!saved) { delays.remember(result); }
     return kick_result(result,saved);
 }
@@ -463,7 +469,7 @@ AccountHandler stage4_kick_handler(database::Options options, std::string instan
             }
             auto [event,created] = prepare(connection,actor,spec,instance,live,&last);
             if (!created) { return kick_result(event,true); }
-            auto [result,saved] = execute(connection,actor,live,std::move(event));
+            auto [result,saved] = execute(connection,authorized(connection,actor),live,std::move(event));
             if (!saved) { delays->remember(result); }
             return kick_result(result,saved);
         } catch (const HttpError& error) {

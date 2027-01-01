@@ -59,7 +59,7 @@ void LoginHub::route_chat(Id id, const Message& message, chat::Attempt& attempt)
             if (found==peers_.end()) { return false; }
             try { return std::visit([&](const auto& packet) { return enqueue_shared(*found->second,packet); },frame); }
             catch (const std::bad_alloc&) {
-                check_model(sessions_.force_close(recipient,users::CloseCause::internal_error,users::Clock::now()));
+                force_close_for_output(*found->second, users::CloseCause::internal_error);
                 return false;
             }
         });
@@ -74,7 +74,7 @@ void LoginHub::route_chat(Id id, const Message& message, chat::Attempt& attempt)
                 refuse("125", "Chat is muted");
             }else {
                 attempt.outcome(chat::Event::internal_error);
-                check_model(sessions_.force_close(sender.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
+                force_close_for_output(sender, users::CloseCause::internal_error);
             }
         } else {
             const auto& report = std::get<chat::DispatchReport>(result);
@@ -84,7 +84,7 @@ void LoginHub::route_chat(Id id, const Message& message, chat::Attempt& attempt)
         attempt.outcome(chat::Event::internal_error);
         // Preparation/diagnostic failure cannot publish content. Queue failures
         // are caught per recipient above; never retry a partially routed plan.
-        check_model(sessions_.force_close(sender.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
+        force_close_for_output(sender, users::CloseCause::internal_error);
     }
 }
 std::variant<chat::DispatchReport, HubMessageError> LoginHub::send_hub_message(
@@ -122,15 +122,15 @@ void LoginHub::route_status(Id id, const Message& message, std::string_view comm
             if (found == peers_.end()) { return false; }
             try { return enqueue_shared(*found->second, frame); }
             catch (const std::bad_alloc&) {
-                check_model(sessions_.force_close(recipient,users::CloseCause::internal_error,users::Clock::now()));
+                force_close_for_output(*found->second, users::CloseCause::internal_error);
                 return false;
             }
         });
         if (std::holds_alternative<StatusRoutingError>(result)) {
-            check_model(sessions_.force_close(sender.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
+            force_close_for_output(sender, users::CloseCause::internal_error);
         }
     } catch (const std::bad_alloc&) {
-        check_model(sessions_.force_close(sender.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
+        force_close_for_output(sender, users::CloseCause::internal_error);
     }
 }
 

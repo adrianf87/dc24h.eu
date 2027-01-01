@@ -61,10 +61,19 @@ elseif(DC24H_SANITIZER STREQUAL "thread")
     if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
         # Allocation-failure tests replace new/delete. The shared runtime
         # can coexist with these definitions and still intercept malloc/free.
-        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" --print-resource-dir
-            OUTPUT_VARIABLE clang_resource_dir OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-        # Debian's Clang packages also use the non-multiarch runtime directory.
-        add_link_options(-shared-libsan -frtlib-add-rpath "LINKER:-rpath,${clang_resource_dir}/lib/linux")
+        # Ask Clang for the actual library. The default runtime directory can
+        # differ from the directory used by a distribution's compiler packages.
+        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" --print-file-name=libclang_rt.tsan.so
+            OUTPUT_VARIABLE clang_tsan_runtime OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+        if(NOT IS_ABSOLUTE "${clang_tsan_runtime}")
+            execute_process(COMMAND "${CMAKE_CXX_COMPILER}" "--print-file-name=libclang_rt.tsan-${CMAKE_SYSTEM_PROCESSOR}.so"
+                OUTPUT_VARIABLE clang_tsan_runtime OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+        endif()
+        if(NOT IS_ABSOLUTE "${clang_tsan_runtime}" OR NOT EXISTS "${clang_tsan_runtime}")
+            message(FATAL_ERROR "Clang ThreadSanitizer shared runtime not found")
+        endif()
+        get_filename_component(clang_tsan_directory "${clang_tsan_runtime}" DIRECTORY)
+        add_link_options(-shared-libsan "LINKER:-rpath,${clang_tsan_directory}")
     endif()
     add_compile_definitions(DC24H_SANITIZE_THREAD=1)
 else()
@@ -704,7 +713,8 @@ if(BUILD_TESTING)
 
     add_executable(dependency_audit_tests tests/dependency_audit_tests.cpp)
     target_link_libraries(dependency_audit_tests PRIVATE beta_test_support)
-    target_compile_definitions(dependency_audit_tests PRIVATE DC24H_ENABLE_DATABASE=$<BOOL:${DC24H_ENABLE_DATABASE}>)
+    target_compile_definitions(dependency_audit_tests PRIVATE DC24H_ENABLE_DATABASE=$<BOOL:${DC24H_ENABLE_DATABASE}>
+        DC24H_CLANG_TSAN_RUNTIME="${clang_tsan_runtime}")
     dc24h_beta_fixture(dependency_audit_tests)
     add_dependencies(dependency_audit_tests dc24h dc24h-owner dc24h-account-admin)
     add_test(NAME dependencies.audit COMMAND dependency_audit_tests
@@ -1582,7 +1592,8 @@ if(BUILD_TESTING)
     target_compile_options(account_webadmin_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     add_executable(database_tests tests/database_tests.cpp)
     target_link_libraries(database_tests PRIVATE dc24h_database)
-    target_link_options(database_tests PRIVATE -Wl,--wrap=read -Wl,--wrap=__read_chk)
+    target_link_options(database_tests PRIVATE -Wl,--wrap=read -Wl,--wrap=__read_chk
+        -Wl,--wrap=renameat2 -Wl,--wrap=fsync -Wl,--wrap=unlinkat)
     target_compile_options(database_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     add_test(NAME database.unit COMMAND database_tests)
     set_tests_properties(database.unit PROPERTIES TIMEOUT 15)

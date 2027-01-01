@@ -16,11 +16,12 @@ struct Decoded {
     std::optional<std::int64_t> bytes;
     std::optional<search::TthRoot> tth;
     std::optional<std::int64_t> slots;
-    std::string_view token;
+    detail::ResToken token;
 
     [[nodiscard]] search::ItemData owned_item() const { return {std::string(name), type, bytes, tth}; }
     [[nodiscard]] std::optional<std::string> owned_token() const {
-        return token.empty() ? std::nullopt : std::optional<std::string>{token};
+        if (token.value.empty()) { return std::nullopt; }
+        return std::string(token.value);
     }
 };
 std::optional<ResError> preflight(const Message& message) noexcept {
@@ -56,8 +57,8 @@ std::variant<Decoded, ResError> decode(const Message& message) {
     Decoded result;
     constexpr std::array<std::string_view, 5> names{"FN", "SI", "SL", "TO", "TR"};
     std::array<bool, names.size()> seen{};
-    for (const auto& parameter : message.parameters) {
-        const auto field = parse_named_parameter(parameter);
+    for (std::size_t parameter = 0; parameter < message.parameters.size(); ++parameter) {
+        const auto field = parse_named_parameter(message.parameters[parameter]);
         if (!field) { return ResError::invalid_message; }
         const auto found = std::find(names.begin(), names.end(), field->name);
         if (found == names.end()) { continue; } // Preserve unknown extensions unchanged.
@@ -81,7 +82,7 @@ std::variant<Decoded, ResError> decode(const Message& message) {
             if (value.empty() || value.size() > search::max_token_bytes || !text::valid_public_text(value)) {
                 return ResError::invalid_token;
             }
-            result.token = value;
+            result.token = {value, parameter};
             break;
         case 4:
             result.tth = parse_tiger_base32(value);
@@ -102,7 +103,7 @@ std::variant<Decoded, ResError> check(const Message& message) {
 }
 } // namespace
 
-std::variant<std::string_view, ResError> detail::checked_res_token(const Message& message) {
+std::variant<detail::ResToken, ResError> detail::checked_res_token(const Message& message) {
     const auto fields = check(message);
     if (const auto* error = std::get_if<ResError>(&fields)) { return *error; }
     return std::get<Decoded>(fields).token;
