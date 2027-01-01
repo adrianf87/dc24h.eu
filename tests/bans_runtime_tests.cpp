@@ -125,6 +125,27 @@ void transport_admission() {
     })) == 0);
     require(!hub.ip_banned("127.0.0.1", now) && hub.ip_banned("192.0.2.1", now));
 }
+void expire_cached_ip_exceptions() {
+    auto settings = limits();
+    const auto now = bans::Directory::now();
+    const auto first_expiry = now + 60;
+    const auto second_expiry = now + 90;
+    const std::vector<bans::Rule> rules{{bans::Kind::ip, "127.0.0.0/8", {}, 1, 1}};
+    const std::vector<bans::IpException> exceptions{{1, 1, first_expiry}, {1, 2, second_expiry}};
+    settings.bans = std::make_shared<const bans::Directory>(rules, 1, std::vector<bans::FeatureRule>{}, exceptions);
+    LoginHub hub(settings);
+    (void)login(hub, 1, 1);
+    (void)login(hub, 2, 2);
+    clear(hub, {1, 2});
+
+    require(hub.expire_ip_exceptions(first_expiry - 1) == 0);
+    require(hub.expire_ip_exceptions(first_expiry) == 1 && hub.closing(1) && hub.ready(2));
+    require(!hub.authenticated_session(1) && hub.session_model(1).terminal_cause() == users::CloseCause::banned);
+    require(drain(hub, 1).find("ISTA 231 Access\\sblocked") != std::string::npos);
+    require(hub.expire_ip_exceptions(first_expiry) == 0);
+    require(hub.expire_ip_exceptions(second_expiry - 1) == 0 && hub.ready(2));
+    require(hub.expire_ip_exceptions(second_expiry) == 1 && hub.closing(2));
+}
 void queue_cap_keeps_banned(){
     auto settings=limits();settings.output_per_client=512;settings.output_total=4096;
     LoginHub hub(settings);(void)login(hub,8,88);clear(hub,{8});
@@ -137,4 +158,4 @@ void queue_cap_keeps_banned(){
         hub.session_model(8).terminal_cause()==users::CloseCause::banned);
 }
 }
-int main(){try{admission();live_policy();transport_admission();queue_cap_keeps_banned();std::cout<<"Ban admission precedes account challenge and public presence\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{admission();live_policy();transport_admission();expire_cached_ip_exceptions();queue_cap_keeps_banned();std::cout<<"Ban admission precedes account challenge and public presence\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -420,8 +420,10 @@ void lifecycle() {
 void database_observations() {
     using namespace std::chrono_literals;
     const auto startup = std::chrono::system_clock::time_point{100s};
+    const auto elapsed = std::chrono::steady_clock::time_point{16s};
     DatabaseObservation database{true, startup};
     require(!database.ban_scheduler.checked_at && !database.ban_scheduler.last_success_at);
+    require(!database.ban_scheduler_wait);
 
     const auto success = startup + 1s;
     const auto first = database.record(true, true, success);
@@ -429,14 +431,20 @@ void database_observations() {
     require(database.ban_scheduler.checked_at == success && database.ban_scheduler.last_success_at == success);
 
     const auto busy = startup + 2s;
-    const auto deferred = database.record(true, std::nullopt, busy);
+    const auto deferred = database.record(true, std::nullopt, busy, elapsed);
     require(!deferred.reachability && !deferred.scheduler && database.checked_at == busy);
-    require(database.ban_scheduler.checked_at == success);
+    require(database.ban_scheduler.checked_at == success && database.ban_scheduler_wait);
+    require(database.ban_scheduler_wait->since == busy && database.ban_scheduler_wait->started == elapsed);
+    // A wall-clock correction must preserve the initial UTC and monotonic observations.
+    require(!database.record(true, std::nullopt, busy - 2s, elapsed + 1s).scheduler);
+    require(database.ban_scheduler_wait && database.ban_scheduler_wait->since == busy &&
+        database.ban_scheduler_wait->started == elapsed);
 
     // Polls use wall time, which can move backward between checks.
     const auto failure = startup - 2s;
     const auto down = database.record(true, false, failure);
     require(!down.reachability && down.scheduler && !database.ban_scheduler.healthy);
+    require(!database.ban_scheduler_wait);
     require(database.ban_scheduler.checked_at == failure && database.ban_scheduler.last_success_at == success);
     require(!database.record(true, false, failure + 1s).scheduler);
 

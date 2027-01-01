@@ -249,6 +249,14 @@ bool Directory::maybe_excepted(const security::AuthenticationAddress& address, T
         return exception.ends_at > now && rule != ip_records_.end() && rule->second.matches(address,now);
     });
 }
+bool Directory::ip_exception_expired_since(Timestamp previous, Timestamp now) const noexcept {
+    return std::ranges::any_of(exceptions_, [&](const IpException& exception) {
+        if (exception.ends_at <= previous || exception.ends_at > now) { return false; }
+        const auto rule = ip_records_.find(exception.ban_id);
+        return rule != ip_records_.end() && active(rule->second.expiry, now).has_value();
+    });
+}
+
 std::optional<Decision> Directory::ip_for_account(const security::AuthenticationAddress& address,
     std::optional<std::uint64_t> account_id, Timestamp now) const noexcept {
     if (!account_id || exceptions_.empty()) { return ip(address, now); }

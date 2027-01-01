@@ -135,23 +135,33 @@ function DatabaseTime({ timestamp, locale }: { timestamp: number; locale: string
   return <time dateTime={time.toISOString()}>{time.toLocaleString(locale)}</time>;
 }
 
-function DatabaseWorker({ title, observation, t, locale }: {
-  title: string; observation: DatabaseWorkerObservation; t: Copy; locale: string;
+function DatabaseWorker({ title, observation, blockedSince, blockedForMs, t, locale }: {
+  title: string; observation?: DatabaseWorkerObservation; blockedSince?: number; blockedForMs?: number;
+  t: Copy; locale: string;
 }) {
-  const lastSuccess = observation.last_success_unix_ms ?? (observation.healthy ? observation.checked_unix_ms : undefined);
+  const blocked = blockedSince !== undefined;
+  const lastSuccess = observation?.last_success_unix_ms ?? (observation?.healthy ? observation.checked_unix_ms : undefined);
   return <section className="database-worker" aria-label={title}>
     <h3>{title}</h3>
     <dl>
       <div>
         <dt>{t.dbWorkerOutcome}</dt>
-        <dd><Badge tone={observation.healthy ? "green" : "amber"}>
-          {observation.healthy ? t.dbWorkerSucceeded : t.dbWorkerFailed}
+        <dd><Badge tone={!blocked && observation?.healthy ? "green" : "amber"}>
+          {blocked ? t.dbSchedulerBlocked : observation?.healthy ? t.dbWorkerSucceeded : t.dbWorkerFailed}
         </Badge></dd>
       </div>
-      <div>
+      {blocked && <div>
+        <dt>{t.dbSchedulerBlockedSince}</dt>
+        <dd><DatabaseTime timestamp={blockedSince} locale={locale}/></dd>
+      </div>}
+      {blockedForMs !== undefined && <div>
+        <dt>{t.dbSchedulerBlockedFor}</dt>
+        <dd>{duration(Math.floor(blockedForMs / 1000), locale)}</dd>
+      </div>}
+      {observation && <div>
         <dt>{t.dbWorkerCheckedAt}</dt>
         <dd><DatabaseTime timestamp={observation.checked_unix_ms} locale={locale}/></dd>
-      </div>
+      </div>}
       <div>
         <dt>{t.dbWorkerLastSuccess}</dt>
         <dd>{lastSuccess === undefined ? t.dbWorkerNoSuccess : <DatabaseTime timestamp={lastSuccess} locale={locale}/>}</dd>
@@ -161,6 +171,8 @@ function DatabaseWorker({ title, observation, t, locale }: {
 }
 
 function DatabaseStatus({ database, t, locale }: { database?: HubSnapshot["database"]; t: Copy; locale: string }) {
+  const blockedSince = database?.ban_scheduler_blocked_since_unix_ms;
+  const showScheduler = database?.ban_scheduler !== undefined || blockedSince !== undefined;
   return <section className="card database-card">
     <div className="database-emblem"><Database size={31}/></div>
     <span className="eyebrow">MARIADB</span>
@@ -175,9 +187,10 @@ function DatabaseStatus({ database, t, locale }: { database?: HubSnapshot["datab
     {database?.checked_unix_ms !== undefined && <p>
       {t.dbCheckedAt}{" "}<DatabaseTime timestamp={database.checked_unix_ms} locale={locale}/>
     </p>}
-    {(database?.ban_scheduler || database?.account_refresh) && <div className="database-workers">
-      {database.ban_scheduler && <DatabaseWorker title={t.dbBanScheduler} observation={database.ban_scheduler} t={t} locale={locale}/>}
-      {database.account_refresh && <DatabaseWorker title={t.dbAccountRefresh} observation={database.account_refresh} t={t} locale={locale}/>}
+    {(showScheduler || database?.account_refresh) && <div className="database-workers">
+      {showScheduler && <DatabaseWorker title={t.dbBanScheduler} observation={database?.ban_scheduler}
+        blockedSince={blockedSince} blockedForMs={database?.ban_scheduler_blocked_for_ms} t={t} locale={locale}/>}
+      {database?.account_refresh && <DatabaseWorker title={t.dbAccountRefresh} observation={database.account_refresh} t={t} locale={locale}/>}
     </div>}
     <span className="database-footnote"><Clock3 size={14}/>{t.dbLabel}</span>
   </section>;

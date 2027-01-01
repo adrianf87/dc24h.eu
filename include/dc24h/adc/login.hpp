@@ -138,6 +138,8 @@ public:
     void poll_moderation();
     [[nodiscard]] std::optional<users::SessionId> poll_hub_commands();
     std::size_t replace_bans(std::shared_ptr<const bans::Directory> policy);
+    // Reapply cached IP bans when an exception expires, even without a fresh snapshot.
+    std::size_t expire_ip_exceptions(std::optional<bans::Timestamp> observed_at = {});
     [[nodiscard]] bool ip_banned(std::string_view numeric_peer, bans::Timestamp now = bans::Directory::now()) const noexcept;
     [[nodiscard]] bool admission_ip_banned(std::string_view numeric_peer, bool secure) const noexcept;
     struct BanImpact {
@@ -229,6 +231,7 @@ public:
 private:
     [[nodiscard]] std::optional<transfers::Permissions> connection_permissions(users::SessionId id) const noexcept override;
     struct Peer;
+    std::size_t enforce_bans(bans::Timestamp at);
     [[nodiscard]] static std::optional<bans::Decision> session_ban(const bans::Directory& policy,
         const Peer& peer, bans::Timestamp at) noexcept;
     [[nodiscard]] bool feature_restricted(const Peer& peer, bans::Feature feature) const noexcept;
@@ -358,6 +361,7 @@ private:
     std::unordered_map<std::string,AddressWatch> address_watches_;
     std::uint64_t ban_observations_{};
     bans::Timestamp ban_applied_at_{bans::Directory::now()};
+    bans::Timestamp ip_exceptions_checked_at_{ban_applied_at_};
     std::array<BanObservation,8> previous_bans_{};
     std::size_t next_previous_bans_{};
     admin::MuteStatistics mute_statistics_{};

@@ -101,6 +101,8 @@ public:
     [[nodiscard]] bool same_enforcement(const Directory& previous) const;
     [[nodiscard]] bool restricted(std::uint64_t account, Feature feature, Timestamp now) const noexcept;
     [[nodiscard]] bool maybe_excepted(const security::AuthenticationAddress& address, Timestamp now) const noexcept;
+    [[nodiscard]] bool has_ip_exceptions() const noexcept { return !ip_records_.empty(); }
+    [[nodiscard]] bool ip_exception_expired_since(Timestamp previous, Timestamp now) const noexcept;
     [[nodiscard]] std::optional<Decision> ip_for_account(const security::AuthenticationAddress& address,
         std::optional<std::uint64_t> account_id, Timestamp now) const noexcept;
     [[nodiscard]] bool duty_allows(std::uint64_t actor, std::string_view channel, std::optional<Kind> ban_kind,

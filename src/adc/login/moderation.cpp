@@ -198,6 +198,24 @@ std::size_t LoginHub::replace_bans(std::shared_ptr<const bans::Directory> policy
     limits_.bans=std::move(policy);
     const auto at = ban_applied_at_ = bans::Directory::now();
     if (!enforce) { return 0; }
+    ip_exceptions_checked_at_ = at;
+    return enforce_bans(at);
+}
+
+std::size_t LoginHub::expire_ip_exceptions(std::optional<bans::Timestamp> observed_at) {
+    if (!limits_.bans || !limits_.bans->has_ip_exceptions()) { return 0; }
+    const auto at = observed_at ? *observed_at : bans::Directory::now();
+    const auto previous = std::exchange(ip_exceptions_checked_at_, at);
+    if (at <= previous || !limits_.bans->ip_exception_expired_since(previous, at)) { return 0; }
+
+    const auto closed = enforce_bans(at);
+    if (logger_ && closed != 0) {
+        logger_->event_json(JsonCategory::admin, "ban_ip_exception_expired", {{"connections_closed", closed}});
+    }
+    return closed;
+}
+
+std::size_t LoginHub::enforce_bans(bans::Timestamp at) {
     std::size_t closed{};
     for(auto& [id,owned]:peers_){
         auto& peer=*owned;

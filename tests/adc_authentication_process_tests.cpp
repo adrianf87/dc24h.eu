@@ -24,6 +24,7 @@
 #include <cerrno>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -1903,6 +1904,13 @@ void live_ban(const Suite& suite) {
             has_field(replies, "IQUI " + target.sid);
             const auto ban_id = split(split(saved, R"(\s)").back(), " ").front();
             require(!ban_id.empty() && ban_id.find_first_not_of("0123456789") == ban_id.npos);
+            const auto created_at = std::stoll(suite.database.sql(
+                "SELECT created_at FROM dc24h.dc24h_bans WHERE id=" + ban_id));
+            // Let the successful revocation fixture tolerate a small backward step of the wall clock.
+            hub.wait_for([&] {
+                const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+                return now.time_since_epoch().count() >= created_at + 3;
+            });
             actor.chat("+unban " + ban_id);
             starts(actor.line(), R"(ISTA 000 Moderation\squeued)");
             starts(actor.line(), R"(ISTA 000 Ban\srevoked;\sID\s)" + ban_id);
@@ -2255,6 +2263,49 @@ void revocation(const Suite& suite) {
     excludes(recovered.log(), {password, "HPAS", "IGPA"});
 }
 
+void live_ip_exception_expiry(const Suite& suite) {
+    Config config(suite.options, suite.database.config(), suite.key, true, {}, 8);
+    config.enable_api();
+    Hub hub(suite.options, config, true);
+    const auto initial = config.api().at("ban_refresh").at("applied");
+
+    suite.database.sql(
+        "USE dc24h; START TRANSACTION; "
+        "INSERT INTO dc24h_bans(kind,subject,reason,created_at,created_by) "
+        "SELECT 'ip','127.0.0.1','Exception expiry fixture',UNIX_TIMESTAMP(),id FROM dc24h_accounts "
+        "WHERE name='RoleOwnerAccount'; "
+        "SET @ban=LAST_INSERT_ID(); "
+        "INSERT INTO dc24h_ban_ip_exceptions(ban_id,account_id,created_by,reason,ends_at) "
+        "SELECT @ban,i.account_id,a.id,'Exception expiry fixture',"
+        "UNIX_TIMESTAMP()+CASE i.nickname WHEN 'RegisteredADC' THEN 12 ELSE 60 END "
+        "FROM dc24h_account_identities i JOIN dc24h_accounts a ON a.name='RoleOwnerAccount' "
+        "WHERE i.nickname IN ('RegisteredADC','ModeratorADC'); COMMIT;");
+    hub.wait_for([&] { return config.api().at("ban_refresh").at("applied") != initial; });
+
+    Peer target(hub, config);
+    target.authenticate();
+    Peer witness(hub, config);
+    witness.authenticate("ModeratorADC", 12);
+    joined(target, witness);
+    suite.database.sql("RENAME TABLE dc24h.dc24h_ban_ip_exceptions TO dc24h.dc24h_ip_exceptions_fixture");
+    hub.wait_for([&] { return config.api().at("ban_refresh").at("degraded") == true; });
+
+    target.timeout(20s);
+    target.refused(target.line(), R"(ISTA 231 Access\sblocked)");
+    expect_equal(witness.line(), "IQUI " + target.sid);
+    const auto marker = "BMSG " + witness.sid + " OtherExceptionStillActive";
+    witness.send(marker);
+    expect_equal(witness.line(), marker);
+    const auto status = config.api();
+    require(status.at("ban_refresh").at("degraded") == true &&
+        status.at("database").at("account_refresh").at("healthy") == true,
+        "Expected cached ban enforcement while SQL account policy remained available");
+
+    hub.stop();
+    suite.database.sql("RENAME TABLE dc24h.dc24h_ip_exceptions_fixture TO dc24h.dc24h_ban_ip_exceptions; "
+        "DELETE FROM dc24h.dc24h_bans WHERE reason='Exception expiry fixture';");
+}
+
 void live_accounts(const Suite& suite) {
     using namespace dc24h::accounts;
     constexpr auto nickname = "LiveRegisteredADC";
@@ -2516,7 +2567,8 @@ void seed_web_sessions(const Suite& suite) {
     expect_equal(tables, 2U);
     suite.database.sql(sql + R"SQL(
         RENAME TABLE stage4_emails TO dc24h_emails, stage4_sessions TO dc24h_sessions;
-        SET @now_ms = UNIX_TIMESTAMP() * 1000;
+        -- Seed an existing session with room for wall-clock adjustments during setup.
+        SET @now_ms = UNIX_TIMESTAMP() * 1000 - 30000;
         INSERT INTO dc24h_emails(account_id,email,verified_at)
             SELECT id, CONCAT('fixture-', id, '@example.test'), @now_ms
             FROM dc24h_accounts WHERE name IN ('RoleOwnerAccount','RoleVipAccount');
@@ -2593,6 +2645,7 @@ void run_adc(const Suite& suite, const std::string& seeder, bool live_only) {
                 log, "ADC credential fixture seeding", 45s);
     excludes(read_file(log), {password, owner_password, db_password, "Access denied"});
     if (live_only) {
+        live_ip_exception_expiry(suite);
         live_accounts(suite);
         return;
     }

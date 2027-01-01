@@ -462,6 +462,48 @@ test("session countdown starts at the server lifetime even after delayed inspect
   await expect(page.getByText("Session time remaining (approximate): 10 min")).toBeVisible();
 });
 
+test("verified remote reads renew the countdown and expired observations disappear on time", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-11-24T12:00:00Z") });
+  const header = "X-DC24H-Remote-Expires-In-Ms";
+  await page.route("**/remote/v1/session", route => route.fulfill({
+    json: { schema: 1, authenticated: true, mfa: true, mode: "read-only", csrf: sessionCsrf, expires_in: 120 },
+    headers: { [header]: "120000" },
+  }));
+  let remaining = 120_000;
+  let holdSummary = false;
+  let delayed: Route | undefined;
+  await page.route("**/remote/v1/summary", route => {
+    if (holdSummary) { delayed = route; return; }
+    return route.fulfill({ json: snapshot, headers: { [header]: String(remaining) } });
+  });
+  const countdown = (minutes: number) => page.getByText("Session time remaining (approximate): " + minutes + " min");
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  const metrics = page.getByText("Active connections");
+
+  await page.goto("/remote.html");
+  await expect(metrics).toBeVisible();
+  await page.clock.fastForward(65_000);
+  await refresh.click();
+  await expect(countdown(2)).toBeVisible();
+
+  holdSummary = true;
+  await refresh.click();
+  await expect.poll(() => !!delayed).toBe(true);
+  await page.clock.runFor(3000);
+  await delayed!.fulfill({ json: snapshot, headers: { [header]: "5000" } });
+  await expect(countdown(1)).toBeVisible();
+  await expect(metrics).toBeVisible();
+  await page.clock.runFor(2300);
+  await expect(metrics).toHaveCount(0);
+  await expect(page.getByText("Session lifetime is being revalidated.")).toBeVisible();
+
+  holdSummary = false;
+  remaining = 119_000;
+  await refresh.click();
+  await expect(countdown(2)).toBeVisible();
+  await expect(metrics).toBeVisible();
+});
+
 test("refused passkey enrollment leaves no device, secret or pending privileged action in the browser", async ({ page }) => {
   let finishCalls = 0;
   await page.route("**/remote/v1/session", route => route.fulfill({

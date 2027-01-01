@@ -56,13 +56,24 @@ struct DatabaseObservation {
     bool reachable;
     std::chrono::system_clock::time_point checked_at;
     PolicyRefreshObservation ban_scheduler{};
+    struct SchedulerWait {
+        std::chrono::system_clock::time_point since;
+        std::chrono::steady_clock::time_point started;
+    };
+    std::optional<SchedulerWait> ban_scheduler_wait{};
 
     struct Change { bool reachability; bool scheduler; };
-    Change record(bool connected, std::optional<bool> scheduled, std::chrono::system_clock::time_point now) noexcept {
+    Change record(bool connected, std::optional<bool> scheduled, std::chrono::system_clock::time_point now,
+        std::chrono::steady_clock::time_point monotonic_now = std::chrono::steady_clock::now()) noexcept {
         const bool changed = reachable != connected;
         reachable = connected;
         checked_at = now;
-        return {changed, scheduled && ban_scheduler.record(*scheduled, now)};
+        if (!scheduled) {
+            if (!ban_scheduler_wait) { ban_scheduler_wait = SchedulerWait{now, monotonic_now}; }
+            return {changed, false};
+        }
+        ban_scheduler_wait.reset();
+        return {changed, ban_scheduler.record(*scheduled, now)};
     }
 };
 

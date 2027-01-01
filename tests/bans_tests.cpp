@@ -260,16 +260,25 @@ void integration(const database::Options& options){
         ready[i] = plans.submit(op, key,
             {Kind::account, user_id, "Ready plan fixture", 114 - static_cast<Timestamp>(i)}, 110, {}, 90);
     }
+    const auto has_state = [](const std::vector<Plan>& rows, const Plan& expected, std::string_view state) {
+        const auto entry = std::ranges::find(rows, expected.id, &Plan::id);
+        return entry != rows.end() && entry->state == state;
+    };
+    {
+        database::Connection competing(options);
+        const auto name = competing.scalar("SELECT CONCAT('dc24h:bans:',LEFT(SHA2(DATABASE(),256),48))");
+        require(name && competing.scalar("SELECT GET_LOCK(?,0)", {*name}) == "1");
+        rejects(ErrorKind::stale, [&] { (void)plans.activate_due(110); });
+        const auto deferred = plans.list(0);
+        require(has_state(deferred, overdue[0], "missed") && has_state(deferred, overdue[1], "pending"));
+        for (const auto& plan : ready) { require(has_state(deferred, plan, "pending")); }
+    }
     require(plans.activate_due(110));
     const auto selected = plans.list(0);
-    const auto has_state = [&](const Plan& expected, std::string_view state) {
-        const auto entry = std::ranges::find(selected, expected.id, &Plan::id);
-        return entry != selected.end() && entry->state == state;
-    };
-    require(has_state(ready[0], "pending") && has_state(ready[1], "active") &&
-        has_state(ready[2], "active") && has_state(ready[3], "active"));
-    require(has_state(overdue[0], "missed") && has_state(overdue[1], "pending") &&
-        has_state(overdue[2], "pending") && has_state(overdue[3], "pending"));
+    require(has_state(selected, ready[0], "pending") && has_state(selected, ready[1], "active") &&
+        has_state(selected, ready[2], "active") && has_state(selected, ready[3], "active"));
+    require(has_state(selected, overdue[0], "missed") && has_state(selected, overdue[1], "missed") &&
+        has_state(selected, overdue[2], "pending") && has_state(selected, overdue[3], "pending"));
     require(plans.activate_due(115));
     require(!db.in_transaction());
 }

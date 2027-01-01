@@ -91,7 +91,7 @@ int serve_hub(dc24h::configuration::Settings& current, std::optional<HubRestart>
             shutdown.phase("MariaDB startup");
             dc24h::database::Connection database(database_options);
             database.ping();
-            database_status.publish(true);
+            database_status.note_initial_connection();
             logger.info("Database connected");
             logger.event_json(JsonCategory::hub, "database_connected");
             settings.network.bans=dc24h::bans::Repository(database).load(dc24h::bans::Directory::now());

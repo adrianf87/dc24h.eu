@@ -102,11 +102,12 @@ function harness(mfaConfigured = true, strictAudit = false, rateLimits?: RemoteR
       url: path, method, headers, socket: { remoteAddress: "127.0.0.1" },
       async *[Symbol.asyncIterator]() { if (body) { if (bodyGate) await bodyGate; yield Buffer.from(body); } },
     } as unknown as IncomingMessage;
-    const response: { status: number; body: string; cookies: string[] } = { status: 0, body: "", cookies: [] };
+    const response = { status: 0, body: "", cookies: [] as string[], headers: {} as Record<string, unknown> };
     const res = {
       writableEnded: false, destroyed: false,
       writeHead(status: number, headers: Record<string, unknown>) {
         response.status = status;
+        response.headers = headers;
         if (Array.isArray(headers["Set-Cookie"])) response.cookies = headers["Set-Cookie"] as string[];
       },
       end(body: string) { response.body = body; },
@@ -859,6 +860,40 @@ test("an old cookie cannot be restored after a gateway process restart", async (
   assert.equal(after.calls.length, 0);
 });
 
+test("successful reads report the renewed idle lifetime capped by absolute expiration", async () => {
+  const h = harness();
+  const header = "X-DC24H-Remote-Expires-In-Ms";
+  const issued = await h.login();
+  assert.equal(issued.status, 200);
+  assert.equal(JSON.parse(issued.body).expires_in, 120);
+  assert.equal(Number(issued.headers[header]), 120_000);
+  const cookie = issued.cookies[0]!.split(";")[0]!;
+  const request = (name: string) => h.call("/remote/v1/" + name, "GET", "", { cookie });
+
+  for (let minute = 1; minute < 9; minute++) {
+    h.advance(60_000);
+    assert.equal(Number((await request("session")).headers[header]), 120_000);
+  }
+
+  h.advance(90_000);
+  h.state.statusResponse = async () => {
+    h.advance(1250);
+    return snapshot;
+  };
+  const lastSummary = await request("summary");
+  assert.equal(lastSummary.status, 200);
+  assert.equal(Number(lastSummary.headers[header]), 28_750);
+  h.advance(28_749);
+  const lastSession = await request("session");
+  assert.equal(lastSession.status, 200);
+  assert.equal(Number(lastSession.headers[header]), 1);
+  assert.equal(JSON.parse(lastSession.body).expires_in, 1);
+  h.advance(1);
+  const expired = await request("summary");
+  assert.equal(expired.status, 401);
+  assert.equal(expired.headers[header], undefined);
+});
+
 test("absolute session lifetime expires at ten minutes despite regular activity", async () => {
   const h = harness();
   const result = await h.login();
@@ -971,8 +1006,9 @@ test("private Unix HTTP rejects login and status transport faults and recovers",
   });
   const unavailableLogin = async () => {
     const priorEvents = h.events.length;
-    const login = await h.login();
-    assert.deepEqual(login, { status: 503, body: '{"error":"unavailable"}', cookies: [] });
+    const { status, body, cookies, headers } = await h.login();
+    assert.deepEqual({ status, body, cookies }, { status: 503, body: '{"error":"unavailable"}', cookies: [] });
+    assert.equal(headers["X-DC24H-Remote-Expires-In-Ms"], undefined);
     assert.deepEqual(h.events.slice(priorEvents), ["api_unavailable"]);
   };
   await unavailableLogin();

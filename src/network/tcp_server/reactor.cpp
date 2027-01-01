@@ -216,6 +216,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                 }
             } else {
                 apply_live_policies();
+                login.expire_ip_exceptions();
                 reactor.update_running_hub();
             }
         }

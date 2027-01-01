@@ -60,6 +60,24 @@ test("database worker observations are independent, optional and private to the 
   ]) assert.throws(() => parseSnapshot({ ...candidate, database: { ...database, account_refresh: invalid } }));
   assert.throws(() => parseSnapshot({ ...candidate, database: { enabled: false, account_refresh: accountRefresh } }));
 });
+test("ban scheduler contention can be reported before a completed poll", () => {
+  const checked = 1_780_000_000_000;
+  const database = { enabled: true, reachable: true, checked_unix_ms: checked,
+    ban_scheduler_blocked_since_unix_ms: checked - 1000 };
+  const candidate = { ...snapshot, database };
+  assert.deepEqual(parseSnapshot(candidate).database, database);
+  const measured = { ...database, ban_scheduler_blocked_for_ms: 3050 };
+  assert.deepEqual(parseSnapshot({ ...snapshot, database: measured }).database, measured);
+  for (const invalid of [-1, 0.1, "3050"]) {
+    assert.throws(() => parseSnapshot({ ...snapshot, database: { ...measured, ban_scheduler_blocked_for_ms: invalid } }));
+  }
+  assert.throws(() => parseSnapshot({ ...snapshot, database: { ...measured, ban_scheduler_blocked_since_unix_ms: undefined } }));
+  assert.deepEqual(parseRemoteSummary(candidate), parseRemoteSummary(snapshot));
+  assert.throws(() => parseSnapshot({ ...snapshot,
+    database: { ...database, ban_scheduler_blocked_since_unix_ms: -1 } }));
+  assert.throws(() => parseSnapshot({ ...snapshot,
+    database: { ...database, enabled: false, reachable: undefined, checked_unix_ms: undefined } }));
+});
 test("the status projection preserves effective chat limits and strips message content", () => {
   const candidate = { ...snapshot, chat_configuration: {
     ...chatConfiguration,

@@ -90,6 +90,8 @@ export interface HubSnapshot {
     reachable?: boolean;
     checked_unix_ms?: number;
     ban_scheduler?: DatabaseWorkerObservation;
+    ban_scheduler_blocked_since_unix_ms?: number;
+    ban_scheduler_blocked_for_ms?: number;
     account_refresh?: DatabaseWorkerObservation;
   };
   configuration?: StartupConfiguration;
@@ -164,9 +166,15 @@ function parseDatabaseWorker(value: unknown): DatabaseWorkerObservation {
 }
 
 function parseDatabase(value: unknown): HubSnapshot["database"] {
-  const { enabled, reachable, checked_unix_ms, ban_scheduler, account_refresh } = record(value);
+  const { enabled, reachable, checked_unix_ms, ban_scheduler, ban_scheduler_blocked_since_unix_ms,
+    ban_scheduler_blocked_for_ms, account_refresh } = record(value);
   if (typeof enabled !== "boolean" || (reachable !== undefined && typeof reachable !== "boolean") ||
       (checked_unix_ms !== undefined && (!enabled || typeof reachable !== "boolean" || !isDatabaseTimestamp(checked_unix_ms))) ||
+      (ban_scheduler_blocked_since_unix_ms !== undefined &&
+        (checked_unix_ms === undefined || !isDatabaseTimestamp(ban_scheduler_blocked_since_unix_ms))) ||
+      (ban_scheduler_blocked_for_ms !== undefined &&
+        (ban_scheduler_blocked_since_unix_ms === undefined || typeof ban_scheduler_blocked_for_ms !== "number" ||
+          !Number.isSafeInteger(ban_scheduler_blocked_for_ms) || ban_scheduler_blocked_for_ms < 0)) ||
       (!enabled && (ban_scheduler !== undefined || account_refresh !== undefined))) {
     throw new Error("Invalid database status");
   }
@@ -175,6 +183,8 @@ function parseDatabase(value: unknown): HubSnapshot["database"] {
     ...(enabled && reachable !== undefined ? { reachable } : {}),
     ...(checked_unix_ms === undefined ? {} : { checked_unix_ms }),
     ...(ban_scheduler === undefined ? {} : { ban_scheduler: parseDatabaseWorker(ban_scheduler) }),
+    ...(ban_scheduler_blocked_since_unix_ms === undefined ? {} : { ban_scheduler_blocked_since_unix_ms }),
+    ...(ban_scheduler_blocked_for_ms === undefined ? {} : { ban_scheduler_blocked_for_ms }),
     ...(account_refresh === undefined ? {} : { account_refresh: parseDatabaseWorker(account_refresh) }),
   };
 }

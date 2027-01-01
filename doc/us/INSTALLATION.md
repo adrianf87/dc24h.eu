@@ -59,7 +59,21 @@ Open the printed Apache URL and enter the setup code from the terminal. The temp
 - For a new installation, enter the name that ADC and ADCS clients should display. Leave the home field blank to derive the directory from that name or enter an absolute path.
 - For an upgrade, choose a target release and whether to upgrade the current database, copy data to a different empty database, or use an empty database without old data. Enter the old database details for the backup when using a different database. Data-preserving upgrades retain accounts and mail settings, including previously separate Owner accounts (no automatic merging). An empty deployment prompts for one new shared Owner account.
 
-Upgrades check the existing installation record and inventory, then save the old database and managed files under `/var/backups/dc24h/`. The browser upgrade supports the dedicated dc24h InnoDB schema with shipped procedures. To offer another trusted checkout with a release manifest, pass `--release-source DIRECTORY`.
+Upgrades check the existing installation record and inventory. Under
+`/var/backups/dc24h/`, the browser upgrade records the current service states
+and Apache site enablement in `upgrade.json` before stopping services. The
+journal records backup checksums once the database and managed file copies
+are ready. At phase boundaries the installer records the next operation
+and checks for an interrupt. On incomplete rollback the journal lists
+the failed recovery steps and whether the previous services restarted.
+The installer restores files and checks the previous database's release
+and inventory before restarting those services. Cleanup of a separate
+target database can remain pending after the previous installation is
+back online.
+
+The browser upgrade supports the dedicated dc24h InnoDB schema with shipped
+procedures. To offer another trusted checkout with a release manifest, pass
+`--release-source DIRECTORY`.
 
 Build `dc24h-install-support` before generating a manifest. For a version bump, add the schema changes under `database/migrations/` or `database/stage4/` and update the installed file inventory in `src/operations/installer/stage4.cpp` if needed. Run `./build-installer/dc24h-install-support upgrade-manifest --source . --from-version VERSION` to write the release manifest. Repeat `--from-version` for every supported source version.
 

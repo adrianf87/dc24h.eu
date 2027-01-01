@@ -2,6 +2,8 @@ import { isUint64Decimal } from "./dashboard.ts";
 
 // Defense in depth for the browser: validate the remote gateway response and
 // construct a fresh allowlisted snapshot before React can render any fields.
+export const remoteSessionLifetimeHeader = "X-DC24H-Remote-Expires-In-Ms";
+
 export type Summary = {
   schema: 1;
   mode: "read-only";

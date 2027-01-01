@@ -72,7 +72,11 @@ kontrolną jego inwentarza. Kontrola publikuje `qualification.json` i `SHA256SUM
 w `dc24h-windows-2019-x64-<attempt>`. Aby odtworzyć komplet wyników, ponów wszystkie zadania
 workflow razem.
 Po awarii plik `failure.log` w artefakcie `windows-2019-boot-diagnostics-<attempt>`
-podaje etap awarii i kod zakończenia.
+podaje etap awarii i kod zakończenia. Etapy WebAdminu rozróżniają instalację
+Node.js, zależności npm, kompilację, testy kontraktów oraz przygotowanie
+i uruchomienie Chromium. Host QEMU pobiera instalator Node.js i sprawdza jego
+sumę SHA-256 przed uruchomieniem gościa. Gość ponownie sprawdza tę sumę
+przed instalacją.
 
 ## Debian 11, 12 i 13 — kwalifikacja QEMU/KVM
 

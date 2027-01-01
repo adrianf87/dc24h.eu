@@ -248,9 +248,11 @@ test("MariaDB can be reachable while scheduled bans or account refresh fails", a
   const checked = Date.parse("2026-12-29T19:00:00.000Z");
   const previous = Date.parse("2026-12-29T18:59:30.000Z");
   let schedulerObserved = false;
+  let blockedSince: number | undefined;
   await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
     ...data, database: {
-      enabled: true, reachable: true, checked_unix_ms: checked,
+      enabled: true, reachable: true, checked_unix_ms: checked, ban_scheduler_blocked_since_unix_ms: blockedSince,
+      ban_scheduler_blocked_for_ms: blockedSince === undefined ? undefined : 31_000,
       account_refresh: { healthy: schedulerObserved, checked_unix_ms: checked },
       ...(schedulerObserved ? { ban_scheduler: {
         healthy: false, checked_unix_ms: checked, last_success_unix_ms: previous,
@@ -266,6 +268,14 @@ test("MariaDB can be reachable while scheduled bans or account refresh fails", a
   await expect(accounts.getByText("No success reported")).toBeVisible();
   await expect(scheduler).toHaveCount(0);
 
+  blockedSince = previous;
+  await page.getByRole("button", { name: "Refresh now", exact: true }).click();
+  await expect(scheduler.getByText("Waiting for the moderation lock")).toBeVisible();
+  await expect(scheduler.getByText("31s", { exact: true })).toBeVisible();
+  await expect(scheduler.locator("time")).toHaveAttribute("datetime", new Date(previous).toISOString());
+  await expect(scheduler.getByText("No success reported")).toBeVisible();
+
+  blockedSince = undefined;
   schedulerObserved = true;
   await page.getByRole("button", { name: "Refresh now", exact: true }).click();
   await expect(accounts.getByText("Succeeded", { exact: true })).toBeVisible();

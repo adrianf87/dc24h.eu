@@ -213,6 +213,13 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
         database_json += database.reachable ? ",\"reachable\":true" : ",\"reachable\":false";
         database_json += ",\"checked_unix_ms\":" + unix_ms(database.checked_at);
         append_refresh("ban_scheduler", database.ban_scheduler);
+        if (const auto& wait = database.ban_scheduler_wait) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - wait->started);
+            database_json += ",\"ban_scheduler_blocked_since_unix_ms\":" + unix_ms(wait->since);
+            database_json += ",\"ban_scheduler_blocked_for_ms\":" +
+                std::to_string(std::max(elapsed, std::chrono::milliseconds::zero()).count());
+        }
     }
     append_refresh("account_refresh", value.account_refresh);
     database_json += '}';

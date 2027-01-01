@@ -71,7 +71,10 @@ checksum. The check publishes `qualification.json` and `SHA256SUMS` in the
 `windows-2019-full-qualification-<run-id>-<attempt>` artifact. The tested ZIP is in
 `dc24h-windows-2019-x64-<attempt>`. To regenerate evidence, rerun all workflow jobs together.
 On failure, `failure.log` in the `windows-2019-boot-diagnostics-<attempt>` artifact
-records the failed phase and exit code.
+records the failed phase and exit code. The WebAdmin phases identify Node.js
+installation, npm dependency installation, bundle builds, contract tests,
+Chromium setup and browser tests. The QEMU host downloads and verifies the
+Node.js installer before boot. The guest verifies its SHA-256 before installation.
 
 ## Debian 11, 12 and 13 — QEMU/KVM qualification
 

@@ -1,7 +1,7 @@
 import { PRODUCT_NAME } from "../lib/branding.ts";
 import { useEffect, useRef, useState } from "react";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
-import { parseRemoteSummaryResponse } from "../lib/remote-status.ts";
+import { parseRemoteSummaryResponse, remoteSessionLifetimeHeader } from "../lib/remote-status.ts";
 import type { Summary } from "../lib/remote-status.ts";
 
 type Language = "us" | "pl";
@@ -10,6 +10,7 @@ type Status = "loading" | "unauthorized" | "authorized" | "forbidden" | "unavail
 type Device = { id: string; name: string; device_type: "singleDevice" | "multiDevice";
   backed_up: boolean; created_at: number; last_used_at: number | null };
 type SummaryRead = { summary: Summary; receivedAt: number; ageAtReceiptMs: number };
+type SessionLifetime = { startedAt: number; deadline: number; fromHeader: boolean };
 
 const summaryFreshnessMs = 45_000;
 
@@ -101,7 +102,8 @@ const labels = {
   },
 } as const;
 
-async function call(path: string, init?: RequestInit): Promise<{ status: number; data: unknown }> {
+async function call(path: string, init?: RequestInit) {
+  const startedAt = performance.now();
   const answer = await fetch("/remote/v1/" + path, {
     credentials: "same-origin", cache: "no-store",
     ...init,
@@ -109,10 +111,13 @@ async function call(path: string, init?: RequestInit): Promise<{ status: number;
   // Preserve authorization failures from a proxy even if it supplies no JSON.
   if (!answer.ok) {
     void answer.body?.cancel().catch(() => {});
-    return { status: answer.status, data: null };
+    return { status: answer.status, data: null, startedAt, remainingMs: null };
   }
   const data: unknown = await answer.json();
-  return { status: answer.status, data };
+  const header = answer.headers.get(remoteSessionLifetimeHeader);
+  const duration = header && /^[1-9]\d{0,5}$/.test(header) ? Number(header) : null;
+  const remainingMs = duration !== null && duration <= 600_000 ? duration : null;
+  return { status: answer.status, data, startedAt, remainingMs };
 }
 const validSession = (value: unknown): value is Session => {
   if (!value || typeof value !== "object") return false;
@@ -140,7 +145,7 @@ export function RemoteApp() {
   const [deviceLabels, setDeviceLabels] = useState<Record<string, string>>({});
   const [pendingRevoke, setPendingRevoke] = useState<string | null>(null);
   const [deviceMutationBusy, setDeviceMutationBusy] = useState<string | null>(null);
-  const [sessionExpiresAt, setSessionExpiresAt] = useState<number | null>(null);
+  const [sessionLifetime, setSessionLifetime] = useState<SessionLifetime | null>(null);
   // A wall-clock adjustment must not extend the displayed lifetime of a
   // server-issued session. Use a monotonic browser clock for the countdown.
   const [clock, setClock] = useState(() => performance.now());
@@ -158,10 +163,16 @@ export function RemoteApp() {
   const t = labels[language];
   const displayTime = (time: number | null) => time === null ? t.neverUsed :
     new Date(time).toLocaleString(language === "pl" ? "pl-PL" : "en-US");
-  const updateSessionLifetime = (seconds: number) => {
-    const now = performance.now();
-    setClock(now);
-    setSessionExpiresAt(now + seconds * 1000);
+  const updateSessionLifetime = (
+    { startedAt, remainingMs }: Awaited<ReturnType<typeof call>>, fallbackSeconds?: number,
+  ) => {
+    const duration = remainingMs ?? (fallbackSeconds === undefined ? null : fallbackSeconds * 1000);
+    if (duration === null) return;
+    // Include delivery time in the countdown. A delayed response must not
+    // extend the browser's estimate of the server deadline.
+    const next = { startedAt, deadline: startedAt + duration, fromHeader: remainingMs !== null };
+    setClock(performance.now());
+    setSessionLifetime(previous => !previous || next.startedAt >= previous.startedAt ? next : previous);
   };
 
   const invalidate = (next: Status) => {
@@ -173,7 +184,7 @@ export function RemoteApp() {
     setDeviceLabels({});
     setPendingRevoke(null);
     setDeviceMutationBusy(null);
-    setSessionExpiresAt(null);
+    setSessionLifetime(null);
     setActionMessage("");
     setIncidentAcknowledged(false);
     setCsrf("");
@@ -191,10 +202,11 @@ export function RemoteApp() {
   useEffect(() => {
     let canceled = false;
     const epoch = sessionEpoch.current;
-    call("session").then(({ status, data }) => {
+    call("session").then(result => {
       if (canceled || epoch !== sessionEpoch.current) return;
+      const { status, data } = result;
       if (status === 200 && validSession(data)) {
-        setCsrf(data.csrf); updateSessionLifetime(data.expires_in);
+        setCsrf(data.csrf); updateSessionLifetime(result, data.expires_in);
         setState("authorized");
       }
       else setState(status === 401 ? "unauthorized" : failure(status));
@@ -213,18 +225,20 @@ export function RemoteApp() {
     };
   }, []);
   const summaryDeadline = summaryRead ? summaryRead.receivedAt + summaryFreshnessMs - summaryRead.ageAtReceiptMs : null;
+  const sessionDeadline = sessionLifetime?.deadline ?? null;
   useEffect(() => {
-    if (summaryDeadline === null) return;
-    const remaining = Math.ceil(summaryDeadline - performance.now());
-    const timer = window.setTimeout(() => setClock(performance.now()), Math.max(0, remaining));
-    return () => window.clearTimeout(timer);
-  }, [summaryDeadline]);
+    const deadlines = [summaryDeadline, sessionDeadline].filter(deadline => deadline !== null);
+    const timers = deadlines.map(deadline => window.setTimeout(
+      () => setClock(performance.now()), Math.max(0, Math.ceil(deadline - performance.now())),
+    ));
+    return () => timers.forEach(timer => window.clearTimeout(timer));
+  }, [summaryDeadline, sessionDeadline]);
   const load = async () => {
     const epoch = sessionEpoch.current;
     const requestId = ++summaryRequest.current;
-    const startedAt = performance.now();
     try {
-      const { status, data } = await call("summary");
+      const result = await call("summary");
+      const { status, data, startedAt } = result;
       if (epoch !== sessionEpoch.current || requestId !== summaryRequest.current) return;
       const parsed = status === 200 ? parseRemoteSummaryResponse(data) : null;
       if (parsed) {
@@ -235,6 +249,7 @@ export function RemoteApp() {
           ? parsed.observation.source_age_ms + receivedAt - startedAt
           : 0;
         setClock(receivedAt);
+        updateSessionLifetime(result);
         setSummaryRead({ summary: parsed, receivedAt, ageAtReceiptMs });
         // An acknowledgment belongs to what was on screen, not to a future
         // source refresh. Never persist it or send a mutation to the hub.
@@ -254,7 +269,7 @@ export function RemoteApp() {
     summaryRequest.current++;
     deviceRequest.current++;
     setCsrf(nextCsrf);
-    setSessionExpiresAt(null); // Rotation may change the expiry; never invent a new lifetime.
+    setSessionLifetime(null);
     setDevices(null);
     setPendingRevoke(null);
     setDeviceMutationBusy(null);
@@ -264,10 +279,11 @@ export function RemoteApp() {
     sessionChannel.current?.postMessage("session-revoked");
     // Only the server can establish the lifetime of the rotated cookie. A
     // stale or failed inspection cannot overwrite the new CSRF identifier.
-    void call("session").then(({ status, data }) => {
+    void call("session").then(result => {
       if (epoch !== sessionEpoch.current) return;
+      const { status, data } = result;
       if (status === 200 && validSession(data) && data.csrf === nextCsrf)
-        updateSessionLifetime(data.expires_in);
+        updateSessionLifetime(result, data.expires_in);
       else if (status === 401) invalidate("expired");
     }).catch(() => { /* Remain unknown until the next explicit sign-in. */ });
     void load();
@@ -309,7 +325,7 @@ export function RemoteApp() {
         // Invalidate their cached metrics without broadcasting any session,
         // account, CSRF, password or TOTP material.
         sessionChannel.current?.postMessage("session-revoked");
-        setCsrf(result.data.csrf); updateSessionLifetime(result.data.expires_in);
+        setCsrf(result.data.csrf); updateSessionLifetime(result, result.data.expires_in);
         setState("authorized");
       } else { invalidate(result.status === 200 ? "unavailable" : failure(result.status)); }
     } catch { if (epoch === sessionEpoch.current) invalidate("unavailable"); }
@@ -356,7 +372,7 @@ export function RemoteApp() {
       if (epoch !== sessionEpoch.current) return;
       if (result.status === 200 && validSession(result.data)) {
         sessionChannel.current?.postMessage("session-revoked");
-        setCsrf(result.data.csrf); updateSessionLifetime(result.data.expires_in);
+        setCsrf(result.data.csrf); updateSessionLifetime(result, result.data.expires_in);
         setState("authorized");
       } else invalidate(failure(result.status));
     } catch { if (epoch === sessionEpoch.current) invalidate("unavailable"); }
@@ -372,6 +388,7 @@ export function RemoteApp() {
           !("devices" in result.data) || !Array.isArray(result.data.devices)) throw Error();
       const list = result.data.devices as Device[];
       if (list.length > 8 || list.some(d => !d || typeof d.id !== "string" || typeof d.name !== "string")) throw Error();
+      updateSessionLifetime(result);
       setDevices(list); setActionMessage(successMessage);
       setPendingRevoke(previous => list.some(device => device.id === previous) ? previous : null);
     } catch {
@@ -422,6 +439,10 @@ export function RemoteApp() {
     } catch { if (epoch === sessionEpoch.current) setActionMessage(t.actionFailed); }
     finally { if (epoch === sessionEpoch.current) setDeviceMutationBusy(null); }
   };
+  const needsRevalidation = sessionDeadline === null || clock >= sessionDeadline;
+  // Older gateways only publish a lifetime at sign-in or inspection. Their
+  // successful live reads still authorize the view once that estimate lapses.
+  const hideSessionDetails = sessionLifetime?.fromHeader && needsRevalidation;
   const sinceReceiptMs = summaryRead ? clock - summaryRead.receivedAt : 0;
   const freshSummary = summaryRead && summaryDeadline !== null && sinceReceiptMs >= 0 && clock < summaryDeadline
     ? summaryRead.summary : null;
@@ -470,8 +491,10 @@ export function RemoteApp() {
         </form>}
         {state === "authorized" && <>
           <div className="remote-toolbar"><span>{t.mode}</span><button type="button" onClick={() => void load()}>{t.refresh}</button></div>
-          <p className="remote-hint" role="status">{sessionExpiresAt === null ? t.sessionUnverified :
-            `${t.sessionRemaining}: ${Math.max(0, Math.ceil((sessionExpiresAt - clock) / 60_000))} ${t.minutes}`}</p>
+          <p className="remote-hint" role="status">{needsRevalidation ? t.sessionUnverified :
+            `${t.sessionRemaining}: ${Math.ceil((sessionDeadline - clock) / 60_000)} ${t.minutes}`}</p>
+        </>}
+        {state === "authorized" && !hideSessionDetails && <>
           {freshSummary && <section className="remote-incidents" aria-label={t.incidentTitle}>
             <h2>{t.incidentTitle}</h2>
             <dl className="remote-grid">

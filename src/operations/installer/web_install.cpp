@@ -84,6 +84,14 @@ ServiceState previous_services() {
     return result;
 }
 
+Json service_observation(const ServiceState& state) {
+    Json units = Json::object();
+    for (const auto& [unit, properties] : state.units) {
+        units[unit] = {{"active", properties.active}, {"enabled", properties.enabled}};
+    }
+    return {{"apache_site_enabled", state.apache}, {"units", std::move(units)}};
+}
+
 bool unlink_site() {
     if (!exists_entry(apache_enabled)) {
         return false;
@@ -277,9 +285,25 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
     bool db_changed = false;
     bool services_changed = false;
     bool activation_attempted = false;
+    std::string_view apply_phase = "preparing";
+    const auto record_phase = [&](std::string_view phase, const Json& fields = Json::object()) {
+        check_interrupted();
+        if (preserve_backup) {
+            upgrade::journal(backup, phase, fields);
+            apply_phase = phase;
+            check_interrupted();
+        }
+    };
     try {
         if (previous_database) {
             indexed = checked_browser_files(source, web.node / "bin/node", inventory, units);
+            ensure_directory(backup_directory, 0700);
+            backup = make_private_directory(backup_directory, old_settings.name + "-web-upgrade-");
+            sync_directory(backup_directory);
+            record_phase("stopping-services", {{"source", previous_release}, {"target", version},
+                {"database_mode", mode}, {"source_database", old_settings.name}, {"target_database", settings.db.name},
+                {"previous_services", service_observation(previous)}});
+            std::cout << "Kopia aktualizacji " << backup.string() << std::endl;
             services_changed = true;
             if (unlink_site()) {
                 configure_apache();
@@ -292,19 +316,16 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
                     "Stan starej instalacji zmienił się podczas przygotowania aktualizacji");
 
             portal.update("Kopia starej bazy i plików instalacji");
-            ensure_directory(backup_directory, 0700);
-            backup = make_private_directory(backup_directory, old_settings.name + "-web-upgrade-");
-            sync_directory(backup_directory);
-            std::cout << "Kopia aktualizacji " << backup.string() << std::endl;
-            upgrade::journal(backup, "preparing", {{"source", previous_release}, {"target", version}});
+            record_phase("backing-up");
             sql_backup = previous_database->call("backup", {backup.string(), migration_directory});
             files = snapshot(backup, tracked_paths);
-            upgrade::journal(backup, "backed-up", {{"sql_sha256", sql_backup.at(1)}, {"files_sha256", files->hash}});
+            record_phase("backed-up", {{"sql_sha256", sql_backup.at(1)}, {"files_sha256", files->hash}});
             if (keep) {
                 record["plan"] = plan;
             } else {
                 record = new_installation_record(plan);
             }
+            record_phase("retiring-files");
             files_changed = true;
             remove_installed_units(indexed, units);
             if (exists_entry(apache_site)) {
@@ -314,6 +335,7 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
             publish_installation_record(record, true);
             if (mode == "copy") {
                 target.call("require-empty");
+                record_phase("copying-database");
                 db_changed = true;
                 target.call("restore", {sql_backup.at(0), sql_backup.at(1)});
                 require(target.call("installed-release", {installed.at("id")}) == previous_release,
@@ -329,6 +351,7 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
         }
 
         portal.update("Instalowanie huba i WebAdmin");
+        record_phase("publishing-files");
         create_hub_user(paths);
         prepare_hub_state(record, settings.db.password, true);
         if (endpoints.generate_hub_certificate) {
@@ -360,6 +383,7 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
         if (!db_changed && mode != "same") {
             target.call("require-empty");
         }
+        record_phase("migrating-database");
         db_changed = true;
         BootstrapOptions options;
         options.existing_database_account = true;
@@ -372,23 +396,35 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
         install_hub(source, settings, paths, endpoints.certificate.public_trust, true);
         record_inventory(source, record, settings, std::move(manifest));
         portal.update("Uruchamianie usług");
+        record_phase("starting-services");
         services_changed = true;
         activation_attempted = true;
         activate(units);
         auto result = browser_result(settings, endpoints.certificate.public_trust);
-        if (preserve_backup) {
-            upgrade::journal(backup, "installed", {{"version", version}});
-        }
+        record_phase("installed", {{"version", version}});
         return result;
     } catch (...) {
         recover_from_interrupt();
-        if (preserve_backup && backup != temporary) {
-            recovery_journal(backup, "rollback-required");
+        const bool has_journal = preserve_backup && backup != temporary;
+        if (has_journal) {
+            recovery_journal(backup, "rollback-required", {{"apply_phase", apply_phase}});
         }
-        try {
-            bool reload_site = false;
-            if (services_changed && (files_changed || db_changed)) {
-                // Reload Apache after restoring the old site configuration.
+
+        Strings failures;
+        const auto recover_step = [&](std::string_view step, const auto& recover) {
+            try {
+                recover();
+                return true;
+            } catch (const std::exception& error) {
+                failures.emplace_back(step);
+                std::cerr << "Błąd wycofywania w etapie " << step << ": " << error.what() << '\n';
+                return false;
+            }
+        };
+        bool reload_site = false;
+        bool services_restarted = false;
+        if (services_changed && (files_changed || db_changed)) {
+            recover_step("stop-services", [&] {
                 reload_site = unlink_site();
                 if (activation_attempted) {
                     quiesce_activation(units, capture);
@@ -399,32 +435,48 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
                         run({"systemctl", "disable", unit});
                     }
                 }
-            }
+            });
+        }
+        if (failures.empty()) {
+            bool database_restored = true;
             if (db_changed) {
-                if (mode == "same") {
-                    target.call("remove-new-objects", {sql_backup.at(2), sql_backup.at(3)});
-                    target.call("restore", {sql_backup.at(0), sql_backup.at(1)});
-                } else {
-                    target.call("remove-new-objects", {Json::array(), Json::array()});
-                }
+                database_restored = recover_step("database", [&] {
+                    if (mode == "same") {
+                        target.call("remove-new-objects", {sql_backup.at(2), sql_backup.at(3)});
+                        target.call("restore", {sql_backup.at(0), sql_backup.at(1)});
+                    } else {
+                        target.call("remove-new-objects", {Json::array(), Json::array()});
+                        target.call("require-empty");
+                    }
+                });
             }
-            if (files_changed && files) {
-                upgrade::restore_files(backup, files->archive, files->hash, tracked_paths);
-                run({"systemctl", "daemon-reload"});
-                reload_msmtp_profile();
+            bool files_restored = true;
+            if (files_changed) {
+                files_restored = recover_step("files", [&] {
+                    require(files.has_value(), "Brak kopii plików potrzebnej do wycofania");
+                    upgrade::restore_files(backup, files->archive, files->hash, tracked_paths);
+                    run({"systemctl", "daemon-reload"});
+                    reload_msmtp_profile();
+                });
             }
-            if (services_changed) {
-                restart_services(previous, reload_site);
+            bool previous_database_ready = database_restored;
+            if (services_changed && files_restored && previous_database && (mode != "same" || database_restored)) {
+                previous_database_ready = recover_step("verify-previous-database", [&] {
+                    require(previous_database->call("installed-release", {installed.at("id")}) == previous_release &&
+                            previous_database->call("inventory", {previous_release}) == inventory,
+                        "Odtworzona baza ma inny stan poprzedniej instalacji");
+                });
             }
-            if (preserve_backup && backup != temporary) {
-                recovery_journal(backup, "rolled-back");
+            if (services_changed && files_restored && previous_database_ready) {
+                services_restarted = recover_step("start-services", [&] { restart_services(previous, reload_site); });
             }
-        } catch (const std::exception& error) {
-            if (preserve_backup && backup != temporary) {
-                recovery_journal(backup, "rollback-failed");
+        }
+        if (has_journal) {
+            recovery_journal(backup, failures.empty() ? "rolled-back" : "rollback-failed",
+                {{"failures", failures}, {"previous_services_restored", services_restarted}});
+            if (!failures.empty()) {
                 std::cerr << "Użyj zapisanej kopii aktualizacji do odtworzenia instalacji.\n";
             }
-            std::cerr << "Wycofywanie instalacji przerwane: " << error.what() << '\n';
         }
         throw;
     }

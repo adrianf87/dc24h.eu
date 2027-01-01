@@ -29,6 +29,7 @@ try {
     New-Item -ItemType Junction -Path "$root\pwsh" -Target $pwsh | Out-Null
     [IO.Compression.ZipFile]::ExtractToDirectory("$seed\git.zip", "$root\git")
     [IO.Compression.ZipFile]::ExtractToDirectory("$seed\openssh.zip", "$root\ssh")
+    Copy-Item -LiteralPath "$seed\node.msi" -Destination "$root\node.msi"
     $ssh = "$root\ssh\OpenSSH-Win64"
     $toolPath = "$pwsh;$root\git\cmd;" + [Environment]::GetEnvironmentVariable('Path', 'Machine')
     [Environment]::SetEnvironmentVariable('Path', $toolPath, 'Machine')

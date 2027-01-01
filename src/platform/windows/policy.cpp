@@ -102,15 +102,18 @@ PolicyUpdates::Snapshot PolicyUpdates::apply(adc::LoginHub& hub) {
     std::unique_lock lock(mutex);
     auto next = std::move(bans);
     auto policy = std::exchange(accounts, std::nullopt);
+    // Keep the observations associated with the updates taken by this iteration.
+    Snapshot observed{telemetry, database_observation, account_refresh};
     lock.unlock();
     if (next) {
         const auto closed = hub.replace_bans(std::move(next));
         std::lock_guard update(mutex);
         chat::add_saturating(telemetry.applied, 1);
         chat::add_saturating(telemetry.sessions_closed, closed);
+        observed.bans.applied = telemetry.applied;
+        observed.bans.sessions_closed = telemetry.sessions_closed;
     }
     if (policy) { hub.replace_authentication(std::move(*policy)); }
-    std::lock_guard read(mutex);
-    return {telemetry, database_observation, account_refresh};
+    return observed;
 }
 } // namespace dc24h::windows

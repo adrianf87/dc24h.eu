@@ -35,6 +35,8 @@
   wygaśnięciu wskazanego bana konta. Wyjątek sieciowy Ownera dotyczy
   jednej reguły IP i wymaga uwierzytelnienia wskazanego konta przez ADCS.
   Pozostałe pasujące bany nadal uczestniczą w decyzji o dostępie.
+  Po wygaśnięciu wyjątku hub ponownie sprawdza istniejące sesje według
+  ostatniej pełnej polityki. Działa to również podczas awarii odczytu banów.
 
 Nowe komendy ADC i ADCS obejmują `+warn`, `!kickcheck`, `!kickconfirm`,
 `!kicklater`, `!kickcancel`, `!kickwatch`, `+kickpause` i `!modstatus`.

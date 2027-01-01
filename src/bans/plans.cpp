@@ -264,12 +264,14 @@ bool Plans::activate_due(Timestamp now) {
         {now, std::uint64_t(expiry_slots)}, {expiry_slots, 1, 32, expiry_slots * 32});
     if (due.rows.empty() && overdue.rows.empty()) { return true; }
     if (due.rows.size() + overdue.rows.size() > batch_size) { due.rows.pop_back(); }
-    for (auto& row : overdue.rows) { due.rows.push_back(std::move(row)); }
     WorkflowLock lock(connection_, /* allow_busy */ true);
     if (!lock.owns_lock()) { return false; }
-    for (const auto& row : due.rows) {
-        auto plan = find(numeric(row.front()));
-        if (plan && plan->state == "pending") { (void)activate(std::move(*plan), now); }
+    // A competing ban write can defer activation. Settle the reserved expiry work first.
+    for (const auto* batch : {&overdue, &due}) {
+        for (const auto& row : batch->rows) {
+            auto plan = find(numeric(row.front()));
+            if (plan && plan->state == "pending") { (void)activate(std::move(*plan), now); }
+        }
     }
     return true;
 }

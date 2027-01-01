@@ -9,6 +9,7 @@ import { initializePasskeyStore, openPasskeyStore } from "../server/remote-passk
 import type { PasskeyCeremonies } from "../server/remote-webauthn.ts";
 import { ACCESS_ROUTES } from "../src/lib/access.ts";
 import { PERMISSION_KEYS } from "../src/lib/roles.ts";
+import { remoteSessionLifetimeHeader } from "../src/lib/remote-status.ts";
 import { snapshot } from "./fixtures.ts";
 
 test("passkey gateway binds login and enrollment to one-use challenges, password authority, Origin, CSRF, and revocation", async () => {
@@ -22,7 +23,7 @@ test("passkey gateway binds login and enrollment to one-use challenges, password
       deviceType: "multiDevice", backedUp: false, transports: [], name: "Phone",
       createdAt: 10, lastUsedAt: null, revokedAt: null });
     const ceremonies = {
-      beginLogin: async () => ({ challenge: "passkey-challenge", allowCredentials: [{ id }] }),
+      beginLogin: async () => ({ challenge: "passkey-challenge", allowCredentials: store.forActor("7").map(c => ({ id: c.id })) }),
       finishLogin: async (_actor: string, challenge: string, response: { valid: boolean; expireBeforeReturn?: boolean },
         _at: number, canRecordUse: () => boolean) => {
         if (response.expireBeforeReturn) now += 61_000;
@@ -47,13 +48,19 @@ test("passkey gateway binds login and enrollment to one-use challenges, password
     const events: string[] = [], called: string[] = [];
     let now = 100_000;
     let grantsAllowed = true;
+    let afterCatalogRead: (() => void) | undefined;
+    const gatewayStore = { ...store, forActor(actor: string) {
+      const devices = store.forActor(actor);
+      afterCatalogRead?.();
+      return devices;
+    } };
     let onEnrollmentVerified: (() => void) | undefined;
     let pausedAuthorization: { entered: () => void; resume: Promise<void> } | null = null;
     let pausedEnrollment: { entered: () => void; resume: Promise<void> } | null = null;
     let pausedBody: { name: string; entered: () => void; resume: Promise<void> } | null = null;
     const gateway = remoteGateway({ socket: "/private/test.sock", token: "a".repeat(64) }, {
       origin: "https://localhost:8443", now: () => now,
-      passkeys: { store, ceremonies }, strictAudit: true, auditHealthy: () => true,
+      passkeys: { store: gatewayStore, ceremonies }, strictAudit: true, auditHealthy: () => true,
       audit: (event) => { events.push(event); },
       upstream: async (_cfg, path, method, body) => {
         called.push(method + " " + path);
@@ -106,11 +113,12 @@ test("passkey gateway binds login and enrollment to one-use challenges, password
           }
         },
       } as unknown as IncomingMessage;
-      const result = { status: 0, body: "", cookies: [] as string[] };
+      const result = { status: 0, body: "", cookies: [] as string[], headers: {} as Record<string, unknown> };
       const res = { writableEnded: false, destroyed: false,
         writeHead(status: number, responseHeaders: Record<string, unknown>) {
           result.status = status;
           result.cookies = responseHeaders["Set-Cookie"] as string[] ?? [];
+          result.headers = responseHeaders;
         },
         end(text: string) { result.body = text; },
       } as unknown as ServerResponse;
@@ -154,7 +162,9 @@ test("passkey gateway binds login and enrollment to one-use challenges, password
     assert.ok(events.includes("passkey_login_ok"));
     const sessionCookie = approved.cookies[0]!.split(";")[0]!;
     const sessionCsrf = JSON.parse(approved.body).csrf as string;
-    assert.equal((await call("passkey/devices", "GET", {}, { cookie: sessionCookie })).status, 200);
+    const devices = await call("passkey/devices", "GET", {}, { cookie: sessionCookie });
+    assert.equal(devices.status, 200);
+    assert.equal(devices.headers[remoteSessionLifetimeHeader], "120000");
     assert.equal((await call("passkey/enroll/options", "POST", {}, { cookie: sessionCookie })).status, 403);
     const enroll = await call("passkey/enroll/options", "POST", {}, csrfHeader(sessionCsrf, sessionCookie));
     assert.equal(enroll.status, 200);
@@ -403,6 +413,25 @@ test("passkey gateway binds login and enrollment to one-use challenges, password
     assert.equal(deniedRename.status, 403, "revocation wins over an in-flight rename");
     assert.ok(!deniedRename.cookies.some(value => value.startsWith("dc24h_remote=")));
     assert.equal(store.forActor("7").length, 0, "revoked device cannot be recreated by stale mutation");
+
+    now += 61_000;
+    store.add({ id: "y".repeat(32), actor: "7", userHandle: handle, publicKey: "q".repeat(60), counter: 0,
+      deviceType: "multiDevice", backedUp: false, transports: [], name: "Replacement",
+      createdAt: now, lastUsedAt: null, revokedAt: null });
+    const newChallenge = await call("challenge");
+    const newCsrf = JSON.parse(newChallenge.body).csrf as string;
+    const newOptions = await call("passkey/login/options", "POST", { actor_id: "7", password: "correct" },
+      csrfHeader(newCsrf, newChallenge.cookies[0]!.split(";")[0]!));
+    assert.equal(newOptions.status, 200);
+    const newLogin = await call("passkey/login/finish", "POST", { response: { valid: true } },
+      csrfHeader(newCsrf, newOptions.cookies[0]!.split(";")[0]!));
+    assert.equal(newLogin.status, 200);
+    const newCookie = newLogin.cookies[0]!.split(";")[0]!;
+    afterCatalogRead = () => { now += 120_000; };
+    const expiredDevices = await call("passkey/devices", "GET", {}, { cookie: newCookie });
+    assert.equal(expiredDevices.status, 401);
+    assert.deepEqual(JSON.parse(expiredDevices.body), { error: "unauthorized" });
+    assert.equal(expiredDevices.headers[remoteSessionLifetimeHeader], undefined);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

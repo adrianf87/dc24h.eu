@@ -7,6 +7,7 @@ import { performance } from "node:perf_hooks";
 import { parseAccess } from "../src/lib/access.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import { parseRemoteSummary } from "../src/lib/status.ts";
+import { remoteSessionLifetimeHeader } from "../src/lib/remote-status.ts";
 import { decodeJson, readPrivateApiJson } from "./private-api-json.ts";
 import type { PasskeyCeremonies } from "./remote-webauthn.ts";
 import type { PasskeyStore } from "./remote-passkeys.ts";
@@ -66,6 +67,8 @@ const cookiePath = "/remote/v1";
 const maxSessions = 4;
 const idleTime = 2 * 60_000;
 const absoluteTime = 10 * 60_000;
+const remainingLifetime = (session: Session, at: number) =>
+  Math.min(session.created + absoluteTime, session.used + idleTime) - at;
 const challengeTime = 2 * 60_000;
 const maxBody = 2048;
 const maxCeremonyBody = 32768;
@@ -207,7 +210,7 @@ export function remoteGateway(config: Credentials | RemoteTransport | null, opti
   const expired = (session: Session, at: number): boolean =>
     // A wall-clock rollback must revoke the old authority immediately.
     at < session.created || at < session.used ||
-    session.created + absoluteTime <= at || session.used + idleTime <= at;
+    remainingLifetime(session, at) <= 0;
   const validChallenge = (value: LoginCeremony, at: number): boolean =>
     value.issued <= at && at < value.expires;
   const prune = (now: number) => {
@@ -233,7 +236,7 @@ export function remoteGateway(config: Credentials | RemoteTransport | null, opti
     entry.count++;
     return entry.count > limit;
   };
-  const reply = (res: ServerResponse, status: number, data: unknown, cookies: string[] = []) => {
+  const reply = (res: ServerResponse, status: number, data: unknown, cookies: string[] = [], remainingMs?: number) => {
     if (res.writableEnded || res.destroyed) return;
     // Fixed audit enum only. Never record the triggering actor, cookie or IP.
     if (status === 429) log("rate_limited");
@@ -253,8 +256,14 @@ export function remoteGateway(config: Credentials | RemoteTransport | null, opti
       ...(requestId ? { "X-DC24H-Request-ID": requestId } : {}),
       ...(status === 429 ? { "Retry-After": "60" } : {}),
       ...(cookies.length ? { "Set-Cookie": cookies } : {}),
+      ...(remainingMs === undefined ? {} : { [remoteSessionLifetimeHeader]: String(remainingMs) }),
     });
     res.end(JSON.stringify(data));
+  };
+  const replySession = (res: ServerResponse, session: Session, at: number, cookies?: string[]) => {
+    const remaining = remainingLifetime(session, at);
+    reply(res, 200, { schema: 1, authenticated: true, mfa: true, mode: "read-only",
+      csrf: session.csrf, expires_in: Math.ceil(remaining / 1000) }, cookies, remaining);
   };
   const rotateSession = (oldKey: string, session: Session, revokePeers = false) => {
     const now = clock();
@@ -475,8 +484,7 @@ export function remoteGateway(config: Credentials | RemoteTransport | null, opti
           reply(res, 503, { error: "unavailable" });
           return;
         }
-        reply(res, 200, { schema: 1, authenticated: true, mfa: true, mode: "read-only", csrf: session.csrf, expires_in: 600 },
-          [setCookie("dc24h_remote", key, 600)]);
+        replySession(res, session, session.created, [setCookie("dc24h_remote", key, absoluteTime / 1000)]);
       } catch (error) {
         const status = (error as { status?: number } | null)?.status;
         const outage = typeof status === "number" && status >= 500;
@@ -559,9 +567,8 @@ export function remoteGateway(config: Credentials | RemoteTransport | null, opti
           if (!log("passkey_login_ok") || !log("login_ok")) {
             if (options.strictAudit) throw Error("audit_unavailable");
           }
-          reply(res, 200, { schema: 1, authenticated: true, mfa: true, mode: "read-only",
-            csrf: pending.session.csrf, expires_in: 600 },
-            [setCookie("dc24h_remote", key, 600)]);
+          replySession(res, pending.session, pending.session.created,
+            [setCookie("dc24h_remote", key, absoluteTime / 1000)]);
         } catch {
           // If a post-verification audit failed, revoke the newly-created
           // slot rather than leave a live cookie with unlogged authority.
@@ -574,14 +581,28 @@ export function remoteGateway(config: Credentials | RemoteTransport | null, opti
       if (!entry) { reply(res, 401, { error: "unauthorized" }); return; }
       const [key, session] = entry;
       const checked = await authorized(key, session, true);
-      if (checked !== "ok" || sessions.get(key) !== session || expired(session, clock())) {
+      if (checked !== "ok" || sessions.get(key) !== session) {
         reply(res, checked === "unavailable" ? 503 : 403, { error: checked === "unavailable" ? "unavailable" : "forbidden" }); return;
       }
+      if (expired(session, clock())) {
+        sessions.delete(key);
+        reply(res, 401, { error: "unauthorized" }); return;
+      }
       if (name === "passkey/devices") {
-        reply(res, 200, { schema: 1, devices: p.store.forActor(session.actor).map(c => ({
-          id: c.id, name: c.name, device_type: c.deviceType, backed_up: c.backedUp,
-          created_at: c.createdAt, last_used_at: c.lastUsedAt,
-        })) }); return;
+        try {
+          const devices = p.store.forActor(session.actor).map(c => ({
+            id: c.id, name: c.name, device_type: c.deviceType, backed_up: c.backedUp,
+            created_at: c.createdAt, last_used_at: c.lastUsedAt,
+          }));
+          // Reading and verifying the catalog can outlast the session.
+          const at = clock();
+          if (expired(session, at)) {
+            sessions.delete(key);
+            reply(res, 401, { error: "unauthorized" }); return;
+          }
+          reply(res, 200, { schema: 1, devices }, [], remainingLifetime(session, at));
+        } catch { reply(res, 503, { error: "unavailable" }); }
+        return;
       }
       const csrf = req.headers["x-dc24h-remote-csrf"];
       if (typeof csrf !== "string" || !sameSecret(session.csrf, csrf)) {
@@ -736,10 +757,7 @@ export function remoteGateway(config: Credentials | RemoteTransport | null, opti
     }
     session.used = checkedAt;
     if (name === "session") {
-      reply(res, 200, {
-        schema: 1, authenticated: true, mfa: true, mode: "read-only", csrf: session.csrf,
-        expires_in: Math.max(0, Math.floor(Math.min(session.created + absoluteTime - checkedAt, idleTime) / 1000)),
-      });
+      replySession(res, session, checkedAt);
       return;
     }
     try {
@@ -774,7 +792,8 @@ export function remoteGateway(config: Credentials | RemoteTransport | null, opti
         reply(res, 403, { error: "forbidden" });
         return;
       }
-      if (expired(session, clock())) {
+      const replyAt = clock();
+      if (expired(session, replyAt)) {
         sessions.delete(key);
         reply(res, 401, { error: "unauthorized" });
         return;
@@ -798,7 +817,8 @@ export function remoteGateway(config: Credentials | RemoteTransport | null, opti
         accepted_connections: data.network.accepted_connections };
       reply(res, 200, { schema: 1, mode: "read-only", ...data,
         network: publicNetwork,
-        ...(data.observation ? { incidents: observability.read() } : {}) });
+        ...(data.observation ? { incidents: observability.read() } : {}) },
+        [], remainingLifetime(session, replyAt));
     } catch {
       observability.sourceUnavailable();
       log("api_unavailable"); reply(res, 503, { error: "unavailable" });

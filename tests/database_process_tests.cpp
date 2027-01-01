@@ -550,6 +550,65 @@ private:
         }
     }
 
+    void scheduler_contention(const ApiCredentials& api) const {
+        (void)wait_scheduler(api, true);
+        InteractiveCommand locker({opts.tools.client, "--no-defaults", "--skip-ssl", "--protocol=socket",
+            "--socket=" + db.socket.string(), "--user=root", "--batch", "--skip-column-names", "--unbuffered"});
+        locker.send("USE dc24h; SELECT GET_LOCK(CONCAT('dc24h:plans:',LEFT(SHA2(DATABASE(),256),40)),0);\n");
+        locker.expect("1", 5s);
+
+        sql("INSERT INTO dc24h.dc24h_accounts (id,name,role,status,created_at,updated_at,revision) "
+            "VALUES (900000,'scheduler-fixture','registered','active',1,1,1);"
+            "INSERT INTO dc24h.dc24h_ban_plans (actor_id,operation_id,kind,subject,reason,issued_at,"
+            "proposal_until,starts_at,ends_at,requires_approval) "
+            "VALUES (900000,'9dca5c46-ac2c-4cce-b55f-b158f2f287d1','account','900000','Fixture',1,2,1,2,0);");
+
+        const auto status = [&] { return fetch_status(api.endpoint, api.token); };
+        const auto deadline = std::chrono::steady_clock::now() + 8s;
+        Json blocked;
+        for (;;) {
+            blocked = status();
+            const auto& database = blocked.at("database");
+            if (database.contains("ban_scheduler_blocked_since_unix_ms")) { break; }
+            require(std::chrono::steady_clock::now() < deadline, "API did not report the busy ban scheduler");
+            std::this_thread::sleep_for(50ms);
+        }
+        const auto first = blocked.at("database");
+        require(first.at("reachable") == true && first.at("ban_scheduler").at("healthy") == true &&
+                first.at("ban_scheduler_blocked_since_unix_ms").is_number_integer() &&
+                first.at("ban_scheduler_blocked_for_ms").is_number_unsigned() &&
+                blocked.at("ban_refresh").at("degraded") == false,
+            "Workflow contention changed the outcome of unrelated database workers");
+        for (;;) {
+            const auto next = status().at("database");
+            if (next.at("checked_unix_ms") != first.at("checked_unix_ms")) {
+                require(next.at("ban_scheduler_blocked_since_unix_ms") == first.at("ban_scheduler_blocked_since_unix_ms") &&
+                        next.at("ban_scheduler_blocked_for_ms") > first.at("ban_scheduler_blocked_for_ms") &&
+                        next.at("ban_scheduler") == first.at("ban_scheduler"),
+                    "A second deferral changed the first blocked time or the last completed result");
+                break;
+            }
+            require(std::chrono::steady_clock::now() < deadline, "Ban scheduler did not recheck the held lock");
+            std::this_thread::sleep_for(50ms);
+        }
+
+        locker.send("SELECT RELEASE_LOCK(CONCAT('dc24h:plans:',LEFT(SHA2(DATABASE(),256),40)));\n");
+        locker.expect("1", 5s);
+        for (;;) {
+            const auto database = status().at("database");
+            if (!database.contains("ban_scheduler_blocked_since_unix_ms")) {
+                require(!database.contains("ban_scheduler_blocked_for_ms") && database.at("ban_scheduler").at("healthy") == true,
+                    "Ban scheduler did not recover after lock release");
+                break;
+            }
+            require(std::chrono::steady_clock::now() < deadline, "API did not report that contention cleared");
+            std::this_thread::sleep_for(50ms);
+        }
+        require(sql("SELECT state FROM dc24h.dc24h_ban_plans WHERE actor_id=900000") == "missed",
+            "The pending plan did not settle on the first successful poll");
+        sql("DELETE FROM dc24h.dc24h_ban_plans WHERE actor_id=900000; DELETE FROM dc24h.dc24h_accounts WHERE id=900000;");
+    }
+
     void scheduler_failure(const ApiCredentials& api) const {
         const auto initial = wait_scheduler(api, true).at("database");
         require(!initial.contains("account_refresh"), "Account refresh reported when ADC authentication was disabled");
@@ -645,6 +704,7 @@ private:
         require(fetch_status(api.endpoint, api.token).at("configuration") == Json::parse(policy.out),
                 "Serving and CLI effective policy differ");
         if (!resilience.empty()) {
+            scheduler_contention(api);
             scheduler_failure(api);
             outage(resilience, api, port);
         }

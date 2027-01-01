@@ -265,6 +265,15 @@ poprzedni odczyt nie może nadpisać nowych statystyk ani unieważnić nowego
 logowania. Wylogowanie od razu ukrywa metryki, a błędne pobranie wyzwania
 czyści wpisane hasło. Scenariusze te mają testy regresyjne.
 
+Udane logowanie, sprawdzenie sesji i odczyty podsumowania oraz listy kluczy
+passkey zwracają pozostały czas sesji w milisekundach w nagłówku
+`X-DC24H-Remote-Expires-In-Ms`. Brama uwzględnia wcześniejszy z terminów
+wygaśnięcia sesji, wynikający z bezczynności lub z limitu bezwzględnego.
+Udany odczyt podsumowania odnawia termin bezczynności.
+Przeglądarka liczy czas od wysłania żądania, uwzględniając czas dostarczenia
+odpowiedzi. Po upływie tego czasu ukrywa podsumowanie i listę kluczy
+passkey do kolejnej weryfikacji.
+
 ### Dozwolone trasy
 
 | Trasa | Metoda | Działanie |

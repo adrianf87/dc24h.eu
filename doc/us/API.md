@@ -332,8 +332,12 @@ The `database.ban_scheduler` and `database.account_refresh` objects appear after
 the first completed poll for that worker. Each reports `healthy` and `checked_unix_ms`.
 `last_success_unix_ms` appears once a poll succeeds and retains that time
 through later failures. These times use the wall clock in Unix milliseconds.
-The scheduler defers its check while a moderation operation holds the workflow
-lock. Account refresh is reported when ADC account authentication is enabled.
+If the scheduler finds pending work and the moderation lock is held, it
+reports the first observed deferral in `database.ban_scheduler_blocked_since_unix_ms`.
+The hub reports elapsed wait time from its monotonic clock in
+`database.ban_scheduler_blocked_for_ms`. Both fields clear on the next
+completed poll, whether processing succeeds or fails. Account refresh is
+reported when ADC account authentication is enabled.
 
 Missing/incorrect authentication gives 401 and `WWW-Authenticate: Bearer realm="dc24h-admin"` before route/method lookup. Error bodies are fixed JSON such as `{"error":"unauthorized"}`, `not_found`, `method_not_allowed`, `bad_request` and `headers_too_large`; no input or exception text is echoed. The token's length/format is not secret, and no remote brute-force resistance is claimed for processes already running as the service UID.
 

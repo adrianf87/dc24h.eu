@@ -98,14 +98,18 @@ Invoke-Checked $vsCtest @('--test-dir', 'build-msvc', '-C', 'Release', '--output
 & "$PSScriptRoot/windows-ctest-report.ps1" -Path $msvcReport -Suite Portable
 $checks.portable_msvc = 'success'
 
-Write-QualificationPhase 'webadmin' 'Install Node.js 24 and qualify WebAdmin'
-$nodeVersion = '24.24.0'
-$nodeInstaller = Join-Path $downloads "node-v$nodeVersion-x64.msi"
-Get-VerifiedDownload "https://nodejs.org/dist/v$nodeVersion/node-v$nodeVersion-x64.msi" $nodeInstaller `
-    '50f26ad6f4edf20c2e85800d344addc9c8173b174c2920cb926d4514282622c6'
+Write-QualificationPhase 'webadmin-node' 'Install the verified Node.js 24 runtime'
+$media = Get-Content -LiteralPath "$PSScriptRoot/../windows-vm-downloads.json" -Raw | ConvertFrom-Json
+$nodeMedia = $media.windows_server_2019.node
+$nodeVersion = $nodeMedia.version
+$nodeInstaller = 'C:\dc24h-tools\node.msi'
+if ($nodeVersion -cnotmatch '^24\.[0-9]+\.[0-9]+$' -or $nodeMedia.sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+    (Get-FileHash -LiteralPath $nodeInstaller -Algorithm SHA256).Hash -ine $nodeMedia.sha256) {
+    throw 'Unexpected Node.js installer version or SHA-256'
+}
 $nodeInstall = Start-Process -FilePath 'msiexec.exe' -Wait -PassThru -ArgumentList @('/i', $nodeInstaller, '/qn', '/norestart')
 if ($nodeInstall.ExitCode -notin 0, 3010) { throw "Node.js installation exited with $($nodeInstall.ExitCode)" }
-Remove-Item -LiteralPath $nodeInstaller
+Remove-Item -LiteralPath $nodeInstaller -Force
 $env:PATH = "$nodeDirectory;$env:PATH"
 $node = Join-Path $nodeDirectory 'node.exe'
 $npm = Join-Path $nodeDirectory 'npm.cmd'
@@ -113,17 +117,22 @@ $npx = Join-Path $nodeDirectory 'npx.cmd'
 if ((Invoke-Checked $node @('--version')) -cne "v$nodeVersion") { throw 'Unexpected Node.js service runtime' }
 Push-Location webadmin
 try {
+    Write-QualificationPhase 'webadmin-dependencies' 'Install the pinned WebAdmin dependencies'
     & "$PSScriptRoot/windows-webadmin-deps.ps1" -NodeCommand $node -NpmCommand $npm
+    Write-QualificationPhase 'webadmin-build' 'Build the WebAdmin bundles'
     foreach ($script in 'build', 'build:windows', 'build:windows-stage4', 'build:public:ci', 'build:remote:ci',
         'build:remote:tools', 'build:windows-remote', 'build:enrollment:ci', 'build:stage4-init') {
         Invoke-Checked $npm @('run', $script)
     }
     $checks.web_build = 'success'
+    Write-QualificationPhase 'webadmin-contracts' 'Run the WebAdmin contract tests'
     Invoke-Checked $node @('--import', 'tsx', '--test', 'tests/status.test.ts', 'tests/users.test.ts',
         'tests/transfer-status.test.ts', 'tests/windows-status.test.ts', 'tests/windows-stage4-transport.test.ts',
         'tests/configuration.test.ts', 'tests/roles.test.ts', 'tests/moderation.test.ts')
     $checks.web_contracts = 'success'
+    Write-QualificationPhase 'webadmin-browser-setup' 'Install Chromium for WebAdmin testing'
     Invoke-Checked $npx @('playwright', 'install', 'chromium')
+    Write-QualificationPhase 'webadmin-browser-test' 'Run the WebAdmin Chromium tests'
     Invoke-Checked $npx @('playwright', 'test', 'panel.spec.ts')
     $checks.web_browser = 'success'
 } finally {

@@ -396,6 +396,7 @@ public:
             update_live_settings();
 #ifdef DC24H_WINDOWS_DATABASE
             apply_policy_updates(changes);
+            hub.expire_ip_exceptions();
             hub.poll_moderation();
             live_kick.apply(hub, stop);
             if (auto preferences = std::atomic_load(&owner_updates.preferences); preferences && preferences != active_preferences) {

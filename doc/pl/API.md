@@ -332,8 +332,12 @@ pierwszej ukończonej próbie danego wątku. Pola `healthy` i `checked_unix_ms`
 podają wynik i czas ostatniej próby. Pole `last_success_unix_ms` pojawia się
 po pierwszym sukcesie i zachowuje jego czas przy kolejnych awariach. Czasy
 pochodzą z zegara systemowego i są podane w milisekundach od epoki Unix.
-Harmonogram odkłada próbę, gdy operacja moderacji trzyma blokadę SQL.
-Odświeżanie kont dotyczy huba z włączonym uwierzytelnianiem kont ADC.
+Gdy harmonogram ma zadania do wykonania, a operacja moderacji trzyma blokadę,
+pole `database.ban_scheduler_blocked_since_unix_ms` podaje czas pierwszego
+odłożenia próby. Pole `database.ban_scheduler_blocked_for_ms` podaje czas
+oczekiwania zmierzony zegarem monotonicznym. Oba pola znikają po kolejnej
+ukończonej próbie, również gdy przetwarzanie zwróci błąd. Odświeżanie kont
+pojawia się przy włączonym uwierzytelnianiu ADC.
 
 Na Linuksie i Windows `observation.observed_unix_ms` wskazuje czas ostatniego odczytu liczników w reaktorze huba. Pole `observation` pojawia się po pierwszym odczycie reaktora. Adaptery Local i Remote WebAdmin korzystają w pierwszej kolejności z pola `observation_age_ms`, mierzonego zegarem monotonicznym huba. W przypadku starszego API v1 obliczają wiek na podstawie zegara systemowego i traktują próbkę wyprzedzającą ten zegar o maksymalnie 100 ms jako próbkę o wieku 0 ms. Lokalny WebAdmin oznacza próbki co najmniej 15-sekundowe jako historyczne. Remote WebAdmin dopuszcza próbki w wieku do 10 sekund.
 

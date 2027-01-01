@@ -61,7 +61,12 @@ public:
         dc24h::api::PolicyRefreshObservation account_refresh;
     };
 
-    dc24h::api::DatabaseObservation::Change publish(bool reachable, std::optional<bool> scheduled = {}) {
+    void note_initial_connection() {
+        std::lock_guard lock(mutex_);
+        snapshot_.database = dc24h::api::DatabaseObservation{true, std::chrono::system_clock::now()};
+    }
+
+    dc24h::api::DatabaseObservation::Change publish(bool reachable, std::optional<bool> scheduled) {
         std::lock_guard lock(mutex_);
         const auto now = std::chrono::system_clock::now();
         if (!snapshot_.database) { snapshot_.database = dc24h::api::DatabaseObservation{reachable, now}; }

@@ -96,6 +96,9 @@ fi
 for asset in openssh powershell git; do
   download "$asset" "$seed/$asset.zip"
 done
+phase='download the verified Node.js installer'
+download node "$seed/node.msi"
+phase='prepare the guest'
 
 git -C "$root" bundle create --quiet "$seed/source.bundle" HEAD
 git -C "$1" bundle create --quiet "$seed/build95.bundle" HEAD
@@ -192,7 +195,7 @@ qualification_deadline=$((SECONDS + 120 * 60))
 reconnect_started=
 last_status=
 completed=0
-guest_phase='(dispatch|visual-studio|portable-msvc-(configure|build|test)|webadmin|ucrt64-(toolchain|configure|build|test|no-db)|packages|native|evidence)'
+guest_phase='(dispatch|visual-studio|portable-msvc-(configure|build|test)|webadmin-(node|dependencies|build|contracts|browser-setup|browser-test)|ucrt64-(toolchain|configure|build|test|no-db)|packages|native|evidence)'
 while (( SECONDS < qualification_deadline )); do
   kill -0 "$pid" 2>/dev/null || fail 'QEMU terminated during qualification'
   if status=$(timeout --signal=TERM --kill-after=5s 20s ssh -p "$port" "${ssh_opts[@]}" "$remote" \

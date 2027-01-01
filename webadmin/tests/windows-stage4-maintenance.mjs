@@ -118,8 +118,18 @@ try {
   assert.equal((await dispatch(fixture.adminSession, "tls/renewal/run", {}, admin.body.csrf)).status, 403);
   if (fixture.deployHubCertificate) {
     phase = "ADCS certificate deployment";
-    successful(await ownerPost("certificates.set", { target: "hub", mode: "custom", directory: "" }));
-    const updated = successful(await dispatch(fixture.ownerSession, "tls/renewal"));
+    const deployment = await ownerPost("certificates.set", { target: "hub", mode: "custom", directory: "" });
+    phase += " (HTTP " + deployment.status + ")";
+    successful(deployment);
+    phase = "ADCS certificate observation";
+    // A small backward wall-clock step can temporarily put the reload receipt ahead of the status clock.
+    const observationDeadline = performance.now() + 8_000;
+    let updated = successful(await dispatch(fixture.ownerSession, "tls/renewal"));
+    while ((updated.hub !== "applied" || typeof updated.last_renewal !== "number") &&
+           performance.now() < observationDeadline) {
+      await sleep(250);
+      updated = successful(await dispatch(fixture.ownerSession, "tls/renewal"));
+    }
     assert.equal(updated.hub, "applied");
     assert.equal(typeof updated.last_renewal, "number");
   }

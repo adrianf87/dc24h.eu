@@ -268,6 +268,14 @@ success cannot replace newer metrics and a stale denial cannot expire a new
 login. Logout hides metrics at once; failed login challenges clear the
 entered password. Regression tests cover these interleavings.
 
+Successful login, session inspection, summary and passkey device list responses
+report the remaining session lifetime in milliseconds in
+`X-DC24H-Remote-Expires-In-Ms`. The gateway uses the earlier of the idle
+and absolute deadlines. Successful summary reads renew the idle deadline.
+The browser counts down from the request start to include delivery time.
+It hides the summary and passkey details while waiting for verification
+once that estimate runs out.
+
 ### Exactly allowed endpoints
 
 | Route | Method | Effect |

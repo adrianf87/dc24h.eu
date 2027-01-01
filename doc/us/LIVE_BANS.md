@@ -13,7 +13,9 @@ their original end time when activation is delayed.
 
 Stage IV also provides case history, appeals, an account inbox with optional
 email notifications, staff duty limits, scoped account restrictions and
-temporary IP exceptions for explicitly authenticated ADCS accounts.
+temporary IP exceptions for explicitly authenticated ADCS accounts. When an
+exception expires, the hub rechecks existing sessions against the last complete
+policy, including during a ban refresh outage.
 Build 96 uses native migration 15 and the existing Stage IV migration level 11.
 [Upgrade instructions](SERVER_UPGRADE.md)
 

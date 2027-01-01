@@ -63,7 +63,7 @@ if ([IO.File]::Exists($progress)) {
     $sharing = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
     $reader = [IO.StreamReader]::new([IO.File]::Open($progress, 'Open', 'Read', $sharing))
     try { $phase = $reader.ReadToEnd() } finally { $reader.Dispose() }
-    if ($phase -cnotmatch '^(visual-studio|portable-msvc-(configure|build|test)|webadmin|ucrt64-(toolchain|configure|build|test|no-db)|packages|native|evidence)$') {
+    if ($phase -cnotmatch '^(visual-studio|portable-msvc-(configure|build|test)|webadmin-(node|dependencies|build|contracts|browser-setup|browser-test)|ucrt64-(toolchain|configure|build|test|no-db)|packages|native|evidence)$') {
         throw 'Invalid guest qualification progress'
     }
 }
