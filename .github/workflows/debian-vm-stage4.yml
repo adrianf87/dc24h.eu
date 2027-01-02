@@ -69,7 +69,7 @@ jobs:
     name: Debian QEMU/KVM - Stage IV Security and Recovery
     needs: security
     if: ${{ always() }}
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
       - name: Require every guest security and recovery job to succeed

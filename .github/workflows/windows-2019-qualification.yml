@@ -121,14 +121,14 @@ jobs:
     name: Windows Server 2019 QEMU/KVM — Full Qualification
     needs: guest
     if: ${{ always() }}
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
       - name: Require successful Windows guest tests
         env:
           GUEST_RESULT: ${{ needs.guest.result }}
         run: test "$GUEST_RESULT" = success
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
         with:
           ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
