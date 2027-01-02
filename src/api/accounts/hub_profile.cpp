@@ -52,11 +52,19 @@ std::string message_actions(const Request& request, configuration::HubProfile& p
     const bool create = operation == "hub.messages.add";
     const bool save = create || operation == "hub.messages.set";
     const bool remove = operation == "hub.messages.delete";
+    const bool copy = operation == "hub.messages.copy";
+    const bool check = operation == "hub.messages.check";
+    const bool pause = operation == "hub.messages.pause";
+    const bool change_pause = pause || operation == "hub.messages.resume";
     if (save) {
         fields.exact({"operation", "session_digest", "expected", "command", "definition", "description",
                       "sender", "minimum", "maximum", "flags", "interval_seconds"});
-    } else if (remove) {
+    } else if (copy) {
+        fields.exact({"operation", "session_digest", "expected", "source", "command"});
+    } else if (remove || change_pause) {
         fields.exact({"operation", "session_digest", "expected", "command"});
+    } else if (check) {
+        fields.exact({"operation", "session_digest", "command"});
     } else {
         if (operation != "hub.messages.list") { bad(); }
         fields.exact({"operation", "session_digest"});
@@ -68,7 +76,22 @@ std::string message_actions(const Request& request, configuration::HubProfile& p
         throw HttpError{403, "forbidden"};
     }
     auto current = profile.get();
-    if (save || remove) {
+    if (check) {
+        const auto command = hub::canonical_message_command(fields.get("command"));
+        if (!hub::valid_message_command(command)) { bad(); }
+        if (!current->message_actions || !current->message_actions->contains(command)) {
+            throw HttpError{404, "message_action_not_found"};
+        }
+        const auto result = configuration::check_message_action(current->message_actions->at(command));
+        auto warnings = nlohmann::json::array();
+        for (const auto& issue : result.warnings) {
+            warnings.push_back({{"code", issue.code}, {"field", issue.field}, {"variable", issue.variable}});
+            if (!issue.country.empty()) { warnings.back()["country"] = issue.country; }
+        }
+        return response(200, nlohmann::json{{"command", command}, {"warnings", std::move(warnings)},
+            {"truncated", result.truncated}}.dump());
+    }
+    if (save || remove || copy || change_pause) {
         if (!profile.profile_editable()) { throw HttpError{403, "forbidden"}; }
         const auto expected = fields.get("expected");
         if (expected.size() != 64 || expected.find_first_not_of("0123456789abcdef") != expected.npos) { bad(); }
@@ -81,7 +104,13 @@ std::string message_actions(const Request& request, configuration::HubProfile& p
                 {"flags", number(fields.get("flags"), true)}, {"interval_seconds", number(fields.get("interval_seconds"), true)}});
         }
         webadmin_detail::write_hub_setting(connection, actor.account.id, [&] {
-            current = profile.set_message_action(command, std::move(rule), expected, create);
+            if (copy) {
+                current = profile.copy_message_action(hub::canonical_message_command(fields.get("source")), command, expected);
+            } else if (change_pause) {
+                current = profile.set_message_action_paused(command, pause, expected);
+            } else {
+                current = profile.set_message_action(command, std::move(rule), expected, create);
+            }
         });
     }
     auto rules = nlohmann::json::array();

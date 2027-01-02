@@ -308,7 +308,7 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
         if (peer.output.empty() || peer.output.front().completion != Completion::welcome_notice) {
             queue_welcome_notice(peer);
         }
-        run_message_actions(hub::on_login, peer, {}, completed_at);
+        run_message_actions(hub::on_login, &peer, {}, completed_at);
         return true;
     }
     if (frame.completion == Completion::welcome_notice) { queue_welcome_notice(peer); }

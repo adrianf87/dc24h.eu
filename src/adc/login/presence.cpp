@@ -46,6 +46,7 @@ void LoginHub::update_hub_profile(const hub::Profile& profile) {
             check_model(sessions_.force_close(peer->lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
         }
     }
+    if (changed_topic) { run_message_actions(hub::on_topic_change, nullptr, {}, users::Clock::now()); }
 }
 
 void LoginHub::update_hublist(std::shared_ptr<const hublist::Settings> settings) noexcept {

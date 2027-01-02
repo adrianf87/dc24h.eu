@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { parseIdentitySummary, publicBackend } from "../server/public-backend.ts";
 import { ACCESS_ROUTES } from "../src/lib/access.ts";
+import { messageFlags, parseMessageActionCheck, parseMessageActions } from "../src/lib/message-actions.ts";
 import { PERMISSION_KEYS } from "../src/lib/roles.ts";
 import { snapshot } from "./fixtures.ts";
 
@@ -20,6 +21,10 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
     minimum: "guest", maximum: "owner", flags: 50, interval_seconds: 0 };
   const messageResponse = { rules: [messageRule], revision: "a".repeat(64), editable: true, unavailable: [] };
   const messageForm = { ...messageRule, flags: "50", interval_seconds: "0", expected: "b".repeat(64) };
+  const checkResponse = { command: "+rules", warnings: [], truncated: false };
+  const copyResponse = { ...messageResponse, revision: "4".repeat(64), rules: [
+    messageRule, { ...messageRule, command: "+draft", flags: messageRule.flags | messageFlags.paused },
+  ] };
   let roleRevoked = false;
   let statusReply: ((res: ServerResponse) => void) | undefined;
   const seen: string[] = [];
@@ -104,7 +109,17 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
       }
       if (req.url === "/api/v1/stage4/hub/messages") {
         assert.equal(req.method, "POST");
-        assert.deepEqual(Object.fromEntries(new URLSearchParams(form)), {
+        const fields = Object.fromEntries(new URLSearchParams(form));
+        if (fields.operation === "hub.messages.check") {
+          assert.deepEqual(fields, { operation: "hub.messages.check", command: "+rules", session_digest: "e".repeat(64) });
+          res.end(JSON.stringify(checkResponse)); return;
+        }
+        if (fields.operation === "hub.messages.copy") {
+          assert.deepEqual(fields, { operation: "hub.messages.copy", source: "+rules", command: "+draft",
+            expected: messageResponse.revision, session_digest: "e".repeat(64) });
+          res.end(JSON.stringify(copyResponse)); return;
+        }
+        assert.deepEqual(fields, {
           ...messageForm, operation: "hub.messages.add", session_digest: "e".repeat(64),
         });
         res.end(JSON.stringify(messageResponse)); return;
@@ -181,6 +196,10 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
     assert.deepEqual(await adapter.adminOperation("hub.welcome.set", { role: "operator", message: "Cześć & witaj!", expected: "" }, "e".repeat(64)),
       { role: "operator", message: "Cześć & witaj!", editable: true });
     assert.deepEqual(await adapter.adminOperation("hub.messages.add", messageForm, "e".repeat(64)), messageResponse);
+    assert.deepEqual(await adapter.adminOperation("hub.messages.check", { command: "+rules" }, "e".repeat(64)),
+      checkResponse);
+    assert.deepEqual(await adapter.adminOperation("hub.messages.copy",
+      { source: "+rules", command: "+draft", expected: messageResponse.revision }, "e".repeat(64)), copyResponse);
     roleRevoked = true;
     assert.equal(await adapter.reauthorize(account), false);
     assert.equal(await adapter.verifyPassword("7", "synthetic-correct"), null);
@@ -194,6 +213,28 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
       await new Promise<void>((resolve, reject) => api.close(error => error ? reject(error) : resolve()));
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("message action results validate enabled flags and bounded template warnings", () => {
+  const rule = { command: "+meeting", definition: "Topic %[HUBTOPIC]", description: "", sender: "",
+    minimum: "guest", maximum: "owner", interval_seconds: 0 };
+  const result = { editable: true, unavailable: [], revision: "a".repeat(64) };
+  const featureFlags = messageFlags.inline | messageFlags.optionalBroadcast | messageFlags.topic;
+  assert.throws(() => parseMessageActions({ ...result, rules: [{ ...rule, flags: featureFlags }] }));
+  const broadcast = { ...rule, flags: featureFlags | messageFlags.broadcast | messageFlags.paused };
+  assert.deepEqual(parseMessageActions({ ...result, rules: [broadcast] }).rules, [broadcast]);
+
+  const warning = { code: "topic_variable", field: "sender", variable: "NICK" };
+  const check = { command: "+meeting", warnings: [warning], truncated: false };
+  assert.deepEqual(parseMessageActionCheck(check), check);
+  assert.throws(() => parseMessageActionCheck({ ...check, warnings: [warning, warning] }));
+  assert.throws(() => parseMessageActionCheck({ ...check, truncated: true }));
+  assert.throws(() => parseMessageActionCheck({ ...check, warnings: [{ ...warning, variable: "]\nextra" }] }));
+  assert.throws(() => parseMessageActionCheck({ ...check, warnings: [{ ...warning, country: "PL" }] }));
+  const fileWarning = { ...warning, field: "text" };
+  const countryCheck = { ...check, warnings: [{ ...fileWarning, country: "PL" }, { ...fileWarning, country: "XX" }] };
+  assert.deepEqual(parseMessageActionCheck(countryCheck), countryCheck);
+  assert.throws(() => parseMessageActionCheck({ ...check, warnings: [{ ...fileWarning, country: "pl" }] }));
 });
 
 test("Stage IV identity summary adapter fails closed on broken/sensitive counts", () => {

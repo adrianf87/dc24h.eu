@@ -4,7 +4,7 @@ import { RefreshCw } from "lucide-react";
 import {
   MESSAGE_ACTION_LIMIT, MESSAGE_BYTE_LIMIT, MESSAGE_INTERVAL_MAX,
   messageActionText, messageCommand, messageFilename, messageFlags, messageInterval, messageRole,
-  type MessageAction, type parseMessageActions,
+  type MessageAction, type parseMessageActionCheck, type parseMessageActions,
 } from "../../lib/message-actions.ts";
 import { ROLE_KEYS, type RoleKey } from "../../lib/roles.ts";
 import { enUS, plPL } from "./message-action-language.ts";
@@ -19,7 +19,7 @@ const blankAction: MessageAction = {
 
 const variableGroups = {
   user: "NICK CLASS CLASSNAME CC CN CITY IP HOST TLS CLI_TLS CLI_NAT MODE SHARE SHARE_EXACT",
-  hub: "HUBNAME HUBTOPIC HUBDESC USERS USERS_ACTIVE USERS_PASSIVE USERSPEAK TOTAL_SHARE SHAREPEAK UPTIME VERSION VERSION_DATE",
+  hub: "HUBNAME HUBTOPIC HUBDESC USERS MAX_USERS FREE_USER_SLOTS USERS_ACTIVE USERS_PASSIVE USERSPEAK TOTAL_SHARE TOTAL_FILES SHAREPEAK UPTIME VERSION VERSION_DATE",
   command: "PARALL PAR1 END1",
   time: "DD MM YY HH mm ss",
 } as const;
@@ -58,8 +58,14 @@ export function MessageActionsPanel({ csrf }: { csrf: string }) {
   const [selected, setSelected] = useState("");
   const [draft, setDraft] = useState<MessageAction>(blankAction);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [copyName, setCopyName] = useState<string | null>(null);
+  const [templateCheck, setTemplateCheck] = useState<ReturnType<typeof parseMessageActionCheck> | null>(null);
   const [importError, setImportError] = useState("");
   const [importing, setImporting] = useState(false);
+  const selectedRule = settings?.rules.find(rule => rule.command === selected);
+  const paused = Boolean(selectedRule && (selectedRule.flags & messageFlags.paused));
+  const copyAvailable = copyName !== null && messageCommand(copyName) &&
+    !settings?.rules.some(rule => rule.command === copyName.toLowerCase());
   const inline = Boolean(draft.flags & messageFlags.inline);
   const broadcast = Boolean(draft.flags & messageFlags.broadcast);
   const hasRoom = !!selected || (settings?.rules.length ?? 0) < MESSAGE_ACTION_LIMIT;
@@ -69,14 +75,33 @@ export function MessageActionsPanel({ csrf }: { csrf: string }) {
   const rolesValid = ROLE_KEYS.indexOf(draft.minimum) <= ROLE_KEYS.indexOf(draft.maximum);
   const valid = messageCommand(draft.command) && definitionValid && rolesValid &&
     messageActionText(draft.description, 160) && messageActionText(draft.sender, 64) &&
-    messageInterval(draft.interval_seconds) && (broadcast || draft.interval_seconds === 0);
+    messageInterval(draft.interval_seconds) &&
+    (broadcast || (draft.interval_seconds === 0 && !(draft.flags & (messageFlags.optionalBroadcast | messageFlags.topic))));
   const busy = work.busy || importing;
+  const warningMessages = {
+    substitution_disabled: local("Variable substitution is disabled.", "Podstawianie zmiennych jest wyłączone."),
+    malformed_variable: local("Malformed variable placeholder.", "Nieprawidłowy zapis zmiennej."),
+    unknown_variable: local("Unknown variable.", "Nieznana zmienna."),
+    sender_variable: local("This variable is unavailable in sender labels.", "Ta zmienna jest niedostępna w etykiecie nadawcy."),
+    broadcast_variable: local("This variable is omitted in broadcasts.", "Ta zmienna jest pomijana w ogłoszeniach."),
+    timer_variable: local("This variable stays as written when the timer runs.", "Harmonogram pozostawi tę zmienną w zapisanej postaci."),
+    topic_variable: local("This variable stays as written when the hub topic changes.", "Zmiana tematu pozostawi tę zmienną w zapisanej postaci."),
+    source_unavailable: localized.missingFile,
+    broadcast_fallback: local("Broadcasts need an XX fallback file.", "Ogłoszenia wymagają pliku zapasowego XX."),
+  };
+  const warningFields = {
+    sender: local("Sender label", "Etykieta nadawcy"),
+    text: local("Message text", "Treść wiadomości"),
+    source: local("Message source", "Źródło wiadomości"),
+  };
 
   function select(name: string, rules = settings?.rules ?? []) {
     const rule = rules.find(item => item.command === name);
     setSelected(rule?.command ?? "");
     setDraft(rule ?? blankAction);
     setConfirmDelete(false);
+    setCopyName(null);
+    setTemplateCheck(null);
     setImportError("");
   }
 
@@ -94,9 +119,10 @@ export function MessageActionsPanel({ csrf }: { csrf: string }) {
   }
 
   function toggle(flag: number, checked: boolean) {
+    const clear = flag === messageFlags.broadcast ? flag | messageFlags.optionalBroadcast | messageFlags.topic : flag;
     setDraft(current => ({
       ...current,
-      flags: checked ? current.flags | flag : current.flags & ~flag,
+      flags: checked ? current.flags | flag : current.flags & ~clear,
       interval_seconds: flag === messageFlags.broadcast && !checked ? 0 : current.interval_seconds,
     }));
   }
@@ -140,6 +166,35 @@ export function MessageActionsPanel({ csrf }: { csrf: string }) {
     }, true);
   }
 
+  function changePause() {
+    if (!settings?.editable || !selectedRule) return;
+    const operation = paused ? "hub.messages.resume" : "hub.messages.pause";
+    void work.run(signal => request(operation, { command: selected, expected: settings.revision }, signal), result => {
+      setSettings(result);
+      const saved = result.rules.find(rule => rule.command === selected);
+      if (saved) toggle(messageFlags.paused, Boolean(saved.flags & messageFlags.paused));
+      else select("", result.rules);
+    }, true);
+  }
+
+  function copyAction(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!settings?.editable || !selectedRule || settings.rules.length >= MESSAGE_ACTION_LIMIT ||
+        copyName === null || !copyAvailable) return;
+    const command = copyName.toLowerCase();
+    void work.run(signal => request("hub.messages.copy", {
+      source: selected, command, expected: settings.revision,
+    }, signal), result => {
+      setSettings(result);
+      select(command, result.rules);
+    }, true);
+  }
+
+  function checkTemplate() {
+    if (!selectedRule) return;
+    void work.run(signal => request("hub.messages.check", { command: selected }, signal), setTemplateCheck);
+  }
+
   return <section className="surface operation-card" lang={language} aria-label={local("Message action settings", "Ustawienia reguł wiadomości")}>
     <div className="api-heading">
       <h2>{local("Manage messages", "Zarządzaj wiadomościami")}</h2>
@@ -162,10 +217,13 @@ export function MessageActionsPanel({ csrf }: { csrf: string }) {
           <label>{local("Message action", "Reguła wiadomości")}
             <select value={selected} onChange={event => select(event.currentTarget.value)}>
               <option value="">{local("New message action", "Nowa reguła wiadomości")}</option>
-              {settings.rules.map(rule => <option value={rule.command} key={rule.command}>{rule.command}</option>)}
+              {settings.rules.map(rule => <option value={rule.command} key={rule.command}>
+                {rule.command}{rule.flags & messageFlags.paused ? local(" (paused)", " (wstrzymana)") : ""}
+              </option>)}
             </select>
           </label>
         </fieldset>
+        {paused && <p role="status">{local("This message action is paused.", "Ta reguła wiadomości jest wstrzymana.")}</p>}
         {selected && settings.unavailable.includes(selected) && <p role="status">{localized.missingFile}</p>}
         <fieldset disabled={!settings.editable || busy || !hasRoom}>
           <label>{local("Chat command", "Komenda czatu")}
@@ -236,25 +294,70 @@ export function MessageActionsPanel({ csrf }: { csrf: string }) {
             <input type="checkbox" checked={Boolean(draft.flags & flag)} onChange={event => toggle(flag, event.currentTarget.checked)}/>
             {label}
           </label>)}
+          {broadcast && <label className="api-confirm">
+            <input type="checkbox" checked={Boolean(draft.flags & messageFlags.optionalBroadcast)}
+              onChange={event => toggle(messageFlags.optionalBroadcast, event.currentTarget.checked)}/>
+            {local("Let recipients mute this announcement", "Pozwól odbiorcom wyłączyć to ogłoszenie")}
+          </label>}
+          {broadcast && <label className="api-confirm">
+            <input type="checkbox" checked={Boolean(draft.flags & messageFlags.topic)}
+              onChange={event => toggle(messageFlags.topic, event.currentTarget.checked)}/>
+            {local("Send when the hub topic changes", "Wyślij po zmianie tematu huba")}
+          </label>}
           {broadcast && <label>{local("Repeat every (seconds)", "Powtarzaj co (sekundy)")}
             <input type="number" min={0} max={MESSAGE_INTERVAL_MAX} step={1} value={draft.interval_seconds}
               aria-describedby="message-interval-help" onChange={event => update("interval_seconds", Number(event.currentTarget.value))}/>
             <span id="message-interval-help">{local("Enter 0 to turn off the timer, or 10 to 604,800 seconds.",
               "Wpisz 0, aby wyłączyć harmonogram, albo od 10 do 604 800 sekund.")}</span>
           </label>}
+          {!selected && <label className="api-confirm">
+            <input type="checkbox" checked={Boolean(draft.flags & messageFlags.paused)}
+              onChange={event => toggle(messageFlags.paused, event.currentTarget.checked)}/>
+            {local("Create paused", "Utwórz jako wstrzymaną")}
+          </label>}
           <button type="submit" disabled={!valid}>{local("Save message action", "Zapisz regułę wiadomości")}</button>
         </fieldset>
       </form>
       {!hasRoom && <p>{local("The hub has reached the limit of 16 message actions.", "Hub osiągnął limit 16 reguł wiadomości.")}</p>}
+      {selected && <button type="button" disabled={busy} onClick={checkTemplate}>
+        {local("Check saved template", "Sprawdź zapisany szablon")}
+      </button>}{" "}
       {settings.editable && selected && <div>
+        <button type="button" disabled={busy || confirmDelete || copyName !== null} onClick={changePause}>
+          {paused ? local("Resume message action", "Wznów regułę wiadomości")
+            : local("Pause message action", "Wstrzymaj regułę wiadomości")}
+        </button>{" "}
+        {copyName === null && !confirmDelete && settings.rules.length < MESSAGE_ACTION_LIMIT &&
+          <button type="button" disabled={busy} onClick={() => setCopyName("")}>
+            {local("Copy saved action", "Skopiuj zapisaną regułę")}
+          </button>}{" "}
+        {copyName !== null && <form onSubmit={copyAction}>
+          <fieldset disabled={busy}>
+            <label>{local("Command for the paused copy", "Komenda wstrzymanej kopii")}
+              <input required value={copyName} maxLength={32}
+                aria-invalid={Boolean(copyName) && !copyAvailable} onChange={event => setCopyName(event.currentTarget.value)}/>
+            </label>
+            <button type="submit" disabled={!copyAvailable}>{local("Save paused copy", "Zapisz wstrzymaną kopię")}</button>{" "}
+            <button type="button" onClick={() => setCopyName(null)}>{local("Cancel copy", "Anuluj kopiowanie")}</button>
+          </fieldset>
+        </form>}
         {confirmDelete ? <>
           <p>{local("Delete", "Usunąć")} <code>{selected}</code>?</p>
           <button type="button" disabled={busy} onClick={remove}>{local("Confirm deletion", "Potwierdź usunięcie")}</button>{" "}
           <button type="button" disabled={busy} onClick={() => setConfirmDelete(false)}>{local("Cancel", "Anuluj")}</button>
-        </> : <button type="button" disabled={busy} onClick={() => setConfirmDelete(true)}>
+        </> : <button type="button" disabled={busy || copyName !== null} onClick={() => setConfirmDelete(true)}>
           {local("Delete message action", "Usuń regułę wiadomości")}
         </button>}
       </div>}
+      {templateCheck && <section aria-label={local("Template check", "Sprawdzenie szablonu")}>
+        {templateCheck.warnings.length === 0
+          ? <p role="status">{local("No template warnings.", "Brak uwag do szablonu.")}</p>
+          : <ul>{templateCheck.warnings.map(issue => <li key={`${issue.field}/${issue.country ?? ""}/${issue.code}/${issue.variable}`}>
+            {warningFields[issue.field]}{issue.country && ` (${issue.country})`}{" – "}{warningMessages[issue.code]}{" "}
+            {issue.variable && <code>{"%[" + issue.variable + "]"}</code>}
+          </li>)}</ul>}
+        {templateCheck.truncated && <p>{local("Additional template warnings were omitted.", "Pominięto dalsze uwagi do szablonu.")}</p>}
+      </section>}
       <details>
         <summary>{local("Message variables", "Zmienne wiadomości")}</summary>
         <p>{local("Broadcasts omit private connection details and chat arguments. Country variables require GeoLite2.",

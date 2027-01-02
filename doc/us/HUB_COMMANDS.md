@@ -14,6 +14,10 @@ Enter commands in the main chat of an ADC or ADCS client. Send any `!` command d
 | `!hubinfo chat` | Show whether your session can send public and private messages, whether the hub enables `/me` messages and the message size limit. Available to everyone. | Available in hub chat. |
 | `!hubinfo capacity` | Show hub and role slot reservations and headroom under the session, hub and role limits. Available to everyone. | Available in hub chat. |
 | `!hubinfo peaks` | Show current and peak online users and declared share, plus the current declared file count. Peaks are tracked since the instance started. Available to everyone. | Available in hub chat. |
+| `!hubinfo notices` | Read your session's preference for optional announcements. Available to everyone. | Available in hub chat. |
+| `!hubinfo notices list` | Show the optional announcements for your role and their current state. Available to everyone. | Available in hub chat. |
+| `!hubinfo notices on\|off [command]` | Turn all optional announcements or an individual announcement on or off for this session. Available to everyone. | Available in hub chat. |
+| `!hubinfo notices reset` | Enable optional announcements and clear individual mutes for the current session. | Available in hub chat. |
 | `!sysinfo` | Operating system, kernel, architecture, logical CPUs, RAM, system uptime and process memory. Owner only. | `GET /stage4/v1/hub/status` exposes hub process metrics. Host information is available in hub chat. |
 | `!webadmin get config` or `!webadmin` | Show the current values of editable WebAdmin settings. Owner only. | `GET /stage4/v1/hub/status`, the `hublist.status` and `certificates.status` operations, `session.idle.get` and `GET /stage4/v1/tls/renewal`. |
 | `!webadmin get <key>` | Read one setting. Owner only. | Same reads as `!webadmin get config`. |
@@ -27,6 +31,8 @@ Enter commands in the main chat of an ADC or ADCS client. Send any `!` command d
 | `+ban <target> [reason]` | Create a permanent ban. Requires ban moderation permissions. | `bans.create` with `expiry` set to `permanent`. |
 | `+tempban <target> <seconds> [reason]` | Create a ban for 1 to 31536000 seconds. The rules for `+ban` apply. | `bans.create` with `expiry` in `duration:<seconds>` format. |
 | `+unban <ban-id>` | Revoke a ban by ID. Requires ban moderation permissions. | `bans.revoke` takes the `id` and `revision` from `bans.list`. |
+
+Each login starts with optional announcements enabled. Turning them off for the entire session takes precedence over individual preferences. Turning them back on restores your individual preferences for that session.
 
 Targets for `+ban` and `+tempban` can be a nickname, `account:<id>`, `cid:<CID>` or `ip:<address>`. Web API takes a `kind` of `account`, `cid` or `ip` and the value in `subject`. Moderation role and target rules apply. [Live bans](LIVE_BANS.md)
 
@@ -55,10 +61,28 @@ Open **Settings → Message actions** in the authenticated WebAdmin. Staff with 
 | `!messages add <JSON>` | Create a definition |
 | `!messages set <JSON>` | Update the definition for its command |
 | `!messages delete +rules` | Delete the definition |
+| `!messages copy +rules +draft` | Save a paused copy under a new command name |
+| `!messages pause +rules` | Pause manual, event-driven and scheduled runs |
+| `!messages resume +rules` | Resume the action |
+| `!messages status [command]` | Show live state, next scheduled runs and execution counters |
 | `!messages preview +rules [arguments]` | Privately preview the rendered text as Owner |
+| `!messages preview-timer +rules` | Preview the scheduled message using its actorless context |
+| `!messages preview-topic +rules [topic]` | Preview the announcement with a sample topic or the current topic |
+| `!messages run-timer +rules` | Send a scheduled message immediately and show how many deliveries were queued |
+| `!messages check +rules` | Check variables in the saved text, sender label and loaded files |
 | `!messages help` | Show flags and variables |
 
-The preview uses the Owner's session and the sample arguments supplied with the command. Broadcast previews apply the same data filtering as live broadcasts. Previews leave configuration, schedules and announcement cooldowns intact.
+The manual preview uses the Owner's session and the sample arguments supplied with the command. The topic preview lets you see the announcement before saving a new topic. Broadcast previews apply the same data filtering as live broadcasts. Previews work for paused actions and the bot sends the result privately.
+
+A pause is saved with the profile and survives a restart. Paused actions disappear from `!help`. After a resume, the first scheduled run waits one full interval. In WebAdmin you can pause or resume a saved action and create a new action in the paused state.
+
+A copy inherits the saved rule's text, roles, schedule and delivery settings. A file-backed copy references the same file name. Give it a new command name, check its preview, then resume it.
+
+`!messages check` and **Check saved template** in WebAdmin flag issues such as misspelled variables, disabled substitution, variables omitted from broadcasts and missing fallback files. Warnings for file variants include the country code or `XX` for the fallback file.
+
+`!messages status` shows counters for the current hub instance. Executions count attempts to prepare the message. Queued deliveries count each recipient for whom the hub accepted a message into its output queue. Selecting one command also shows whether its source is available, how long ago it last ran and the remaining broadcast cooldown. For a broadcast, it counts current sessions matching the delivery settings and eligible sessions that muted the announcement.
+
+`!messages run-timer` uses an enabled schedule, the configured roles, recipient preferences and the broadcast cooldown. When at least one delivery is queued, the next scheduled run starts one interval later.
 
 Command names start with **+** or **!**, followed by up to 31 ASCII letters, digits, underscores, or hyphens. Names are case-insensitive. The minimum and maximum roles apply to both the caller and the audience. Timed actions can be invoked manually by operators and higher roles within that range. Custom commands can also be sent privately to the hub bot.
 
@@ -72,6 +96,11 @@ Add the values to combine options. A value of **0** sends an individual main-cha
 | 16 | Store message text in the definition |
 | 32 | Substitute variables in the text |
 | 64 | Send to every online user within the role range |
+| 128 | Pause the action until it is resumed |
+| 256 | Let recipients mute the announcement with `!hubinfo notices off`. Requires flag 64 |
+| 512 | Announce a change to the hub topic. Requires flag 64 |
+
+Topic changes use the new `%[HUBTOPIC]` and the hub context. Caller variables stay as written. The configured role range selects the recipients.
 
 Give **interval_seconds** a value from 10 to 604800 to repeat a broadcast. Use 0 for no timer. The first message is due one interval after the hub starts or the schedule changes. The hub resumes the cadence after a restart without replaying missed deliveries. Manual and event-driven broadcasts have a 10-second cooldown per action.
 
@@ -79,18 +108,20 @@ This creates a private response that shows the caller's nickname.
 
     !messages add {"command":"+rules","definition":"Welcome %[NICK]. Please read the hub rules.","description":"Rules shown on request","sender":"","minimum":"guest","maximum":"owner","flags":50,"interval_seconds":0}
 
-Use **Server text file** for a UTF-8 .txt file in the **messages** folder beside the saved profile. Place public content there and give the hub read access. A definition can use a bare file name or the %[CFG]/ prefix for that public folder. For example, **rules_%[CC].txt** can use **rules_PL.txt** and **rules_XX.txt**. The XX variant is the fallback for an unknown country or a missing country-specific file. The hub reads files when it loads the profile, saves a rule, or runs !reload. If a previously saved file becomes unavailable, the hub can still start. Its rule returns a source error on manual invocation until the file becomes available again. One hub can store up to 16 actions. Inline text and each file can contain up to 1,024 UTF-8 bytes after line-ending conversion. WebAdmin can also import the content of a local file into an inline message.
+Use **Server text file** for a UTF-8 .txt file in the **messages** folder beside the saved profile. Place public content there and give the hub read access. A definition can use a bare file name or the %[CFG]/ prefix for that public folder. For example, **rules_%[CC].txt** can use **rules_PL.txt** and **rules_XX.txt**. The XX variant is the fallback for an unknown country or a missing country-specific file. The hub reads files at startup, when adding or editing a definition, and on `!reload`. If a previously saved file becomes unavailable, the hub can still start. Its rule returns a source error on manual invocation until the file becomes available again. One hub can store up to 16 actions. Inline text and each file can contain up to 1,024 UTF-8 bytes after line-ending conversion. WebAdmin can also import the content of a local file into an inline message.
 
 With flag 32, write variable names as **%[NAME]**. Unknown names are left as written. Sender labels can substitute **%[NICK]** and **%[PAR1]** without flag 32. The label appears in the message and private messages use the hub bot's protocol identity.
 
 | Data | Available variables |
 | --- | --- |
 | Caller | NICK, CLASS, CLASSNAME, IP, HOST, CC, CN, CITY, TLS, CLI_TLS, CLI_NAT, MODE, SHARE, SHARE_EXACT |
-| Hub | HUBNAME, HUBTOPIC, HUBDESC, USERS, USERS_ACTIVE, USERS_PASSIVE, USERSPEAK, TOTAL_SHARE, SHAREPEAK, UPTIME, VERSION, VERSION_DATE |
+| Hub | HUBNAME, HUBTOPIC, HUBDESC, USERS, MAX_USERS, FREE_USER_SLOTS, USERS_ACTIVE, USERS_PASSIVE, USERSPEAK, TOTAL_SHARE, TOTAL_FILES, SHAREPEAK, UPTIME, VERSION, VERSION_DATE |
 | Chat input | PARALL for all arguments, PAR1 for the first argument, END1 for the full input |
 | UTC date and time | DD, MM, YY, HH, mm, ss |
 
 CLASS uses the hub's role rank. HOST returns the numeric address known to the hub. Country and city use the installed GeoLite2 databases. VERSION_DATE is the build date. A timer has no caller, so caller and chat-input variables stay as written. Broadcasts initiated by a login or command omit the caller's IP, location, connection TLS version, and chat arguments. Country-specific broadcasts use the XX file.
+
+MAX_USERS is the current global user limit. FREE_USER_SLOTS counts the slots left after accounting for identified session reservations. TOTAL_FILES sums file counts declared by online users.
 
 The [Verlihub 2.0 Triggers reference](https://github.com/verlihub/verlihub/wiki/Triggers) documents the message behaviors that inspired these actions. Flag 1 is reserved.
 

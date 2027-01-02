@@ -82,7 +82,7 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
         }
         if (command == HubCommand::help) {
             notify(hub_help(input, role, limits_));
-            run_message_actions(hub::on_help, sender, message.parameters.front(), now);
+            run_message_actions(hub::on_help, &sender, message.parameters.front(), now);
             return;
         }
         if (command == HubCommand::hubinfo) {
@@ -115,8 +115,20 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
         }
         if (command == HubCommand::messages && has_arguments) {
             auto arguments = input.substr(first_argument);
-            if (take_word(arguments) == "preview") {
-                preview_message_action(sender, arguments, now);
+            const auto operation = take_word(arguments);
+            if (operation == "preview" || operation == "preview-timer" || operation == "preview-topic") {
+                auto mode = MessageActionPreview::manual;
+                if (operation == "preview-timer") { mode = MessageActionPreview::timer; }
+                if (operation == "preview-topic") { mode = MessageActionPreview::topic_change; }
+                preview_message_action(sender, arguments, now, mode);
+                return;
+            }
+            if (operation == "status") {
+                reply_message_action_status(sender, arguments, now);
+                return;
+            }
+            if (operation == "run-timer") {
+                run_message_action_timer(sender, arguments, now);
                 return;
             }
         }
@@ -211,6 +223,11 @@ void LoginHub::reply_hub_info(Peer& peer, std::string_view topic, accounts::Role
             field("Share", format_share(totals.bytes)) + '\n' +
             field("Peak share", format_share(message_action_share_peak_)) + '\n' +
             field("Total declared files", std::to_string(totals.files)));
+        return;
+    }
+    auto preference = topic;
+    if (take_word(preference) == "notices") {
+        reply_message_notices(peer, preference, role);
         return;
     }
     if (!topic.empty()) {

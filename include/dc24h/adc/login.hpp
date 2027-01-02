@@ -278,12 +278,18 @@ private:
     const hub::MessageActionSource* find_message_action(const Message& message, bool to_bot) const;
     void sync_message_actions(users::TimePoint now);
     void observe_message_statistics() noexcept;
-    void run_message_actions(unsigned event, Peer& peer, std::string_view input, users::TimePoint now);
+    void reply_message_notices(Peer& peer, std::string_view input, accounts::Role role);
+    [[nodiscard]] static bool receives_optional_broadcast(const Peer& peer, const hub::MessageActionSource& source) noexcept;
+    void run_message_actions(unsigned event, Peer* actor, std::string_view input, users::TimePoint now);
     void route_message_action(const hub::MessageActionSource& source, Peer& peer, std::string_view input, users::TimePoint now);
-    void preview_message_action(Peer& peer, std::string_view input, users::TimePoint now);
+    void reply_message_action_status(Peer& peer, std::string_view input, users::TimePoint now);
+    enum class MessageActionPreview { manual, timer, topic_change };
+    void preview_message_action(Peer& peer, std::string_view input, users::TimePoint now, MessageActionPreview mode);
+    void run_message_action_timer(Peer& peer, std::string_view input, users::TimePoint now);
     [[nodiscard]] std::string render_message_action(const hub::MessageActionSource& source, const Peer* actor,
-        std::string_view input, users::TimePoint now) const;
-    void publish_message_action(const hub::MessageActionSource& source, Peer* actor, std::string_view input, users::TimePoint now);
+        std::string_view input, users::TimePoint now, std::optional<std::string_view> topic_override = {}) const;
+    std::size_t publish_message_action(const hub::MessageActionSource& source, Peer* actor, std::string_view input,
+        users::TimePoint now, bool scheduled = false);
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
     void relay(Peer& source, const std::shared_ptr<const PreparedFrame>& frame, bool include_source);
     void announce_departure(const Departure& departure, std::uint64_t recipient_cutoff);
@@ -318,11 +324,13 @@ private:
     InfUpdates inf_updates_;
     UserDisconnect user_disconnect_;
     std::unordered_map<Id, std::unique_ptr<Peer>> peers_;
-    struct MessageActionTimer {
+    struct MessageActionRuntime {
         users::TimePoint due, next_broadcast;
+        std::optional<users::TimePoint> last_execution;
+        std::uint64_t executions{}, queued_deliveries{};
     };
     std::shared_ptr<const hub::MessageActions> live_message_actions_;
-    std::map<std::string, MessageActionTimer, std::less<>> message_action_timers_;
+    std::map<std::string, MessageActionRuntime, std::less<>> message_action_runtime_;
     std::size_t message_action_user_peak_{};
     std::uint64_t message_action_share_peak_{};
     std::uint64_t last_publication_{0};

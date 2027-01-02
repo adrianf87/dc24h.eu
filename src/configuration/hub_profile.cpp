@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "dc24h/adc/hub_commands.hpp"
 #include "dc24h/security/roles.hpp"
 #include "dc24h/configuration/message_actions.hpp"
 
@@ -28,6 +29,39 @@ void HubProfile::assign_user_limit_revision(hub::Profile& next, const hub::Profi
             throw std::overflow_error("User limit revision exhausted");
         }
         ++next.user_limit_revision;
+    }
+}
+
+void HubProfile::assign_message_action_generations(hub::Profile& next, const hub::Profile& previous) {
+    next.message_action_generation = previous.message_action_generation;
+    if (!next.message_actions || next.message_actions == previous.message_actions) { return; }
+    const auto generation = [&] {
+        if (next.message_action_generation == std::numeric_limits<std::uint64_t>::max()) {
+            throw std::overflow_error("Message action generations exhausted");
+        }
+        return ++next.message_action_generation;
+    };
+    const auto* old_actions = previous.message_actions.get();
+    auto actions = *next.message_actions;
+    for (auto& [name, source] : actions) {
+        const hub::MessageActionSource* old = nullptr;
+        if (old_actions) {
+            if (const auto found = old_actions->find(name); found != old_actions->end()) { old = &found->second; }
+        }
+        if (!old) {
+            source.lifetime_generation = generation();
+            source.schedule_generation = source.lifetime_generation;
+        } else {
+            source.lifetime_generation = old->lifetime_generation;
+            const bool same_schedule = source.rule.interval_seconds == old->rule.interval_seconds &&
+                source.rule.is_paused() == old->rule.is_paused();
+            source.schedule_generation = same_schedule ? old->schedule_generation : generation();
+        }
+    }
+    if (old_actions && actions == *old_actions) {
+        next.message_actions = previous.message_actions;
+    } else {
+        next.message_actions = std::make_shared<const hub::MessageActions>(std::move(actions));
     }
 }
 
@@ -78,13 +112,11 @@ std::shared_ptr<const hub::Profile> HubProfile::set_role_welcome(accounts::Role 
 
 std::shared_ptr<const hub::Profile> HubProfile::set_message_action(std::string_view command,
         std::optional<hub::MessageAction> rule, std::string_view expected, bool create) {
-    if (!profile_editable() || !hub::valid_message_command(command) || (create && !rule) || (rule && rule->command != command)) {
-        throw std::invalid_argument("Invalid message action or read-only profile");
+    if (!hub::valid_message_command(command) || (create && !rule) || (rule && rule->command != command)) {
+        throw std::invalid_argument("Invalid message action");
     }
     if (rule) { *rule = parse_message_action(message_action_json(*rule)); }
-    return edit([&](auto& profile) {
-        if (message_actions_revision(profile.message_actions.get()) != expected) { throw StaleReview(); }
-        auto actions = profile.message_actions ? *profile.message_actions : hub::MessageActions{};
+    return edit_message_actions(expected, [&](auto& actions) {
         const auto existing = actions.find(command);
         if ((create && existing != actions.end()) || (!create && existing == actions.end())) { throw StaleReview(); }
         if (rule) {
@@ -93,6 +125,45 @@ std::shared_ptr<const hub::Profile> HubProfile::set_message_action(std::string_v
         } else {
             actions.erase(existing);
         }
+    });
+}
+
+std::shared_ptr<const hub::Profile> HubProfile::set_message_action_paused(std::string_view command, bool paused,
+        std::string_view expected) {
+    if (!hub::valid_message_command(command)) { throw std::invalid_argument("Invalid message action"); }
+    return edit_message_actions(expected, [&](auto& actions) {
+        const auto found = actions.find(command);
+        if (found == actions.end()) { throw StaleReview(); }
+        auto& flags = found->second.rule.flags;
+        flags = paused ? flags | hub::paused : flags & ~hub::paused;
+    });
+}
+
+std::shared_ptr<const hub::Profile> HubProfile::copy_message_action(std::string_view source, std::string_view command,
+        std::string_view expected) {
+    if (!hub::valid_message_command(source) || !hub::valid_message_command(command) || adc::reserved_hub_command(command)) {
+        throw std::invalid_argument("Invalid message action name");
+    }
+    return edit_message_actions(expected, [&](auto& actions) {
+        const auto found = actions.find(source);
+        if (found == actions.end() || actions.contains(command)) { throw StaleReview(); }
+        if (actions.size() >= hub::max_message_actions) { throw std::invalid_argument("Too many message actions"); }
+        auto copy = found->second;
+        copy.rule.command = command;
+        copy.rule.flags |= hub::paused;
+        actions.emplace(std::string(command), std::move(copy));
+    });
+}
+
+std::shared_ptr<const hub::Profile> HubProfile::edit_message_actions(std::string_view expected,
+        const std::function<void(hub::MessageActions&)>& change) {
+    if (!profile_editable()) { throw std::invalid_argument("Message actions are read-only"); }
+    return edit([&](auto& profile) {
+        const auto* current = profile.message_actions.get();
+        if (message_actions_revision(current) != expected) { throw StaleReview(); }
+        auto actions = current ? *current : hub::MessageActions{};
+        change(actions);
+        if (current && actions == *current) { return; }
         profile.message_actions = actions.empty() ? nullptr : std::make_shared<const hub::MessageActions>(std::move(actions));
     });
 }
@@ -118,6 +189,7 @@ std::shared_ptr<const hub::Profile> HubProfile::edit(const std::function<void(hu
         throw std::invalid_argument("Only the hub name is editable");
     }
     assign_user_limit_revision(profile, *previous);
+    assign_message_action_generations(profile, *previous);
     auto updated = std::make_shared<const hub::Profile>(std::move(profile));
     auto bytes = full_profile_ ? "name=" + updated->name + "\ndescription=" + updated->description +
         "\ntopic=" + updated->topic + "\nbot_nickname=" + updated->bot_nickname +

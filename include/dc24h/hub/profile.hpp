@@ -54,6 +54,7 @@ struct Profile {
     std::shared_ptr<const MessageActions> message_actions;
     // Runtime metadata assigned by HubProfile. The on-disk profile format is independent.
     std::uint64_t user_limit_revision{};
+    std::uint64_t message_action_generation{};
 
     [[nodiscard]] bool send_user_info() const noexcept { return saved_send_user_info.value_or(default_send_user_info); }
     [[nodiscard]] std::string_view language_code() const noexcept {
@@ -70,13 +71,17 @@ struct Profile {
     [[nodiscard]] bool operator==(const Profile&) const = default;
 };
 
+[[nodiscard]] inline bool valid_hub_topic(std::string_view value) {
+    return value.size() <= max_field_bytes && text::valid_public_text(value);
+}
+
 inline bool valid_profile(const Profile& profile) {
     const auto description_ok = [](std::string_view value) {
         return value.size() <= max_field_bytes && text::valid_public_text(std::string("DE").append(value));
     };
     return text::valid_hub_name(profile.name) &&
         description_ok(profile.description) &&
-        profile.topic.size() <= max_field_bytes && text::valid_public_text(profile.topic) &&
+        valid_hub_topic(profile.topic) &&
         !profile.bot_nickname.empty() && profile.bot_nickname.size() <= users::max_nickname_bytes &&
         text::valid_public_text(std::string("NI").append(profile.bot_nickname), true) &&
         description_ok(profile.bot_description) &&

@@ -4,10 +4,12 @@ export const MESSAGE_ACTION_LIMIT = 16;
 export const MESSAGE_BYTE_LIMIT = 1024;
 export const MESSAGE_INTERVAL_MIN = 10;
 export const MESSAGE_INTERVAL_MAX = 604800;
+const MAX_TEMPLATE_WARNINGS = 24;
 export const messageFlags = {
   private: 2, login: 4, help: 8, inline: 16, variables: 32, broadcast: 64,
+  paused: 128, optionalBroadcast: 256, topic: 512,
 } as const;
-const flagMask = 126;
+const flagMask = Object.values(messageFlags).reduce((mask, flag) => mask | flag, 0);
 const encoder = new TextEncoder();
 const controls = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 
@@ -63,7 +65,8 @@ function parseMessageAction(value: unknown): MessageAction {
       !messageRole(minimum) || !messageRole(maximum) || ROLE_KEYS.indexOf(minimum) > ROLE_KEYS.indexOf(maximum) ||
       !messageFlagMask(flags) || !messageInterval(interval_seconds) ||
       (!(flags & messageFlags.inline) && !messageFilename(definition)) ||
-      (interval_seconds !== 0 && !(flags & messageFlags.broadcast))) throw Error("Invalid message action");
+      ((interval_seconds !== 0 || (flags & (messageFlags.optionalBroadcast | messageFlags.topic))) &&
+        !(flags & messageFlags.broadcast))) throw Error("Invalid message action");
   return { command, definition, description, sender, minimum, maximum, flags, interval_seconds };
 }
 
@@ -77,4 +80,35 @@ export function parseMessageActions(value: unknown) {
   if (commands.size !== parsed.length || !Array.isArray(unavailable) || unavailable.length > parsed.length ||
       !unavailable.every(command => messageCommand(command) && commands.has(command))) throw Error("Invalid message action list");
   return { rules: parsed, editable, revision, unavailable: unavailable as string[] };
+}
+
+const warningCodes = [
+  "substitution_disabled", "malformed_variable", "unknown_variable", "sender_variable",
+  "broadcast_variable", "timer_variable", "topic_variable", "source_unavailable", "broadcast_fallback",
+] as const;
+const warningFields = ["sender", "text", "source"] as const;
+
+export function parseMessageActionCheck(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Invalid message template check");
+  const { command, warnings, truncated } = value as Record<string, unknown>;
+  if (!messageCommand(command) || command !== command.toLowerCase() || typeof truncated !== "boolean" ||
+      !Array.isArray(warnings) || warnings.length > MAX_TEMPLATE_WARNINGS) throw Error("Invalid message template check");
+  const parsed = warnings.map((warning: unknown) => {
+    if (!warning || typeof warning !== "object" || Array.isArray(warning)) throw Error("Invalid template warning");
+    const entry = warning as Record<string, unknown>;
+    const code = warningCodes.find(option => option === entry.code);
+    const field = warningFields.find(option => option === entry.field);
+    if (!code || !field || typeof entry.variable !== "string" ||
+        !/^[a-zA-Z0-9_]{0,32}$/.test(entry.variable)) throw Error("Invalid template warning");
+    const country = entry.country;
+    if (country !== undefined && (field !== "text" || typeof country !== "string" || !/^[A-Z]{2}$/.test(country))) {
+      throw Error("Invalid template warning country");
+    }
+    return { code, field, variable: entry.variable, ...(country === undefined ? {} : { country }) };
+  });
+  if ((truncated && parsed.length !== MAX_TEMPLATE_WARNINGS) ||
+      new Set(parsed.map(entry => `${entry.field}/${entry.country ?? ""}/${entry.code}/${entry.variable}`)).size !== parsed.length) {
+    throw Error("Invalid template warnings");
+  }
+  return { command, warnings: parsed, truncated };
 }

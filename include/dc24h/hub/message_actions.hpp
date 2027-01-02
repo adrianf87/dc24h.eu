@@ -3,6 +3,7 @@
 #include "dc24h/accounts/account.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <string_view>
@@ -23,8 +24,12 @@ enum MessageActionFlag : unsigned {
     inline_text = 16,
     substitute = 32,
     broadcast = 64,
+    paused = 128,
+    optional_broadcast = 256,
+    on_topic_change = 512,
 };
-inline constexpr unsigned message_action_flags = private_message | on_login | on_help | inline_text | substitute | broadcast;
+inline constexpr unsigned message_action_flags =
+    private_message | on_login | on_help | inline_text | substitute | broadcast | paused | optional_broadcast | on_topic_change;
 
 struct MessageAction {
     std::string command, definition, description, sender;
@@ -32,6 +37,7 @@ struct MessageAction {
     accounts::Role maximum{accounts::Role::owner};
     unsigned flags{inline_text};
     unsigned interval_seconds{};
+    [[nodiscard]] bool is_paused() const noexcept { return (flags & paused) != 0; }
     bool operator==(const MessageAction&) const = default;
 };
 
@@ -39,6 +45,8 @@ struct MessageActionSource {
     MessageAction rule;
     // Country-coded files are keyed by uppercase ISO code. "XX" is the fallback.
     std::map<std::string, std::string, std::less<>> files;
+    // Runtime profile metadata. Rule JSON contains the persisted settings only.
+    std::uint64_t lifetime_generation{}, schedule_generation{};
     bool operator==(const MessageActionSource&) const = default;
 };
 

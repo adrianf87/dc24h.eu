@@ -1,4 +1,7 @@
 #include "dc24h/configuration/configuration.hpp"
+#include "dc24h/configuration/hub_profile.hpp"
+#include "dc24h/configuration/hublist.hpp"
+#include "dc24h/configuration/message_actions.hpp"
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -81,11 +84,55 @@ void read_during_writes() {
     if (read_error) { std::rethrow_exception(read_error); }
     require(review.read().saved[0].value == std::to_string(last));
 }
+
+void message_action_generations_survive_profile_edits() {
+    using namespace dc24h;
+    using namespace dc24h::configuration;
+    const PrivateDirectory temp;
+    temp.put("[hub]\nprofile_file=profile.ini\n");
+    const int fd = ::open((temp.path / "profile.ini").c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    require(fd >= 0);
+    constexpr std::string_view saved_profile = "name=Schedule Fixture\ndescription=Direct Connect\ntopic=\n";
+    const auto written = ::write(fd, saved_profile.data(), saved_profile.size());
+    (void)::close(fd);
+    require(written == static_cast<ssize_t>(saved_profile.size()));
+    const auto settings = load_file(temp.ini.string());
+    HubProfile profile(settings);
+    Hublist hublist(settings);
+    hub::MessageAction rule{.command = "+schedule", .definition = "Notice", .description = {}, .sender = {},
+        .flags = hub::inline_text | hub::broadcast, .interval_seconds = 10};
+    const auto revision = [&] { return message_actions_revision(profile.get()->message_actions.get()); };
+    const auto source = [&] { return profile.get()->message_actions->at(rule.command); };
+    profile.set_message_action(rule.command, rule, revision(), true);
+    const auto initial = source();
+    require(initial.lifetime_generation != 0 && initial.schedule_generation != 0);
+
+    rule.description = "Edited note";
+    profile.set_message_action(rule.command, rule, revision());
+    require(source().schedule_generation == initial.schedule_generation);
+
+    profile.set_message_action_paused(rule.command, true, revision());
+    const auto paused = source();
+    require(paused.rule.is_paused() && paused.schedule_generation != initial.schedule_generation);
+    profile.set_message_action_paused(rule.command, false, revision());
+    const auto resumed = source();
+    require(resumed.rule == rule && resumed.schedule_generation != initial.schedule_generation &&
+        resumed.schedule_generation != paused.schedule_generation && resumed.lifetime_generation == initial.lifetime_generation);
+    profile.set_message_action_paused(rule.command, false, revision());
+    require(source() == resumed);
+    reload_hub_files(settings, profile, hublist);
+    require(source() == resumed);
+
+    profile.set_message_action(rule.command, std::nullopt, revision());
+    profile.set_message_action(rule.command, rule, revision(), true);
+    require(source().lifetime_generation != resumed.lifetime_generation);
+}
 }
 
 int main() {
     try {
         using namespace dc24h::configuration;
+        message_action_generations_survive_profile_edits();
         PrivateDirectory temp;
         const std::string original = "[network]\nmax_connections = 128\nidle_timeout=120\n"
             "[logging]\nlevel=info\n[general]\nlanguage=us\n# unmodified comment\n";

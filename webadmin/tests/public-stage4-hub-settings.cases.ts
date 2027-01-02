@@ -267,6 +267,11 @@ test("message actions support bilingual editing, stale writes and deletion", asy
     if (path.endsWith("/admin")) {
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
       const { operation, expected, ...rule } = request.postDataJSON();
+      if (operation === "hub.messages.check") {
+        expect(rule).toEqual({ command: "+example" });
+        return route.fulfill({ json: { schema: 1, data: { command: "+example", truncated: false,
+          warnings: ["PL", "XX"].map(country => ({ code: "timer_variable", field: "text", variable: "NICK", country })) } } });
+      }
       if (operation !== "hub.messages.list") {
         writes.push(operation);
         expect(expected).toBe(settings.revision);
@@ -279,13 +284,24 @@ test("message actions support bilingual editing, stale writes and deletion", asy
       }
       if (operation === "hub.messages.set") {
         if (refuseEdit) return route.fulfill({ status: 409, json: { error: "operation_refused" } });
-        expect(rule).toMatchObject({ command: "+rules", flags: "112", interval_seconds: "60" });
+        expect(rule).toMatchObject({ command: "+rules", definition: "rules_%[CC].txt", flags: "608", interval_seconds: "60" });
         settings.rules = [{ ...rule, flags: Number(rule.flags), interval_seconds: Number(rule.interval_seconds) }];
         settings.revision = "3".repeat(64);
       }
+      if (operation === "hub.messages.pause" || operation === "hub.messages.resume") {
+        expect(rule).toEqual({ command: "+rules" });
+        const paused = operation === "hub.messages.pause";
+        settings.rules[0].flags = paused ? 736 : 608;
+        settings.revision = (paused ? "4" : "5").repeat(64);
+      }
+      if (operation === "hub.messages.copy") {
+        expect(rule).toEqual({ source: "+rules", command: "+example" });
+        settings.rules.push({ ...settings.rules[0], command: "+example", flags: 736 });
+        settings.revision = "6".repeat(64);
+      }
       if (operation === "hub.messages.delete") {
         expect(rule).toEqual({ command: "+rules" });
-        settings.rules = [];
+        settings.rules = settings.rules.filter(action => action.command !== rule.command);
       }
       return route.fulfill({ json: { schema: 1, data: settings } });
     }
@@ -311,9 +327,12 @@ test("message actions support bilingual editing, stale writes and deletion", asy
   await expect(page.getByText("Zapisano zmianę.", { exact: true })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Reguła wiadomości", exact: true })).toHaveValue("+rules");
   const timer = async () => {
+    await page.getByLabel("Źródło wiadomości").selectOption("file");
+    await page.getByLabel("Nazwa pliku na serwerze").fill("rules_%[CC].txt");
     await page.getByLabel("Sposób dostarczenia").selectOption("chat");
     await page.getByRole("checkbox", { name: "Wyślij po zalogowaniu" }).uncheck();
     await page.getByRole("checkbox", { name: "Wyślij do wszystkich w zakresie rang" }).check();
+    await page.getByRole("checkbox", { name: "Wyślij po zmianie tematu huba" }).check();
     await page.getByLabel("Powtarzaj co (sekundy)").fill("60");
   };
   await timer();
@@ -325,8 +344,30 @@ test("message actions support bilingual editing, stale writes and deletion", asy
   await timer();
   await save.click();
   await expect(page.getByText("Zapisano zmianę.", { exact: true })).toBeVisible();
+  await page.getByLabel("Notatka administratora").fill("Niezapisana notatka");
+  await page.getByRole("button", { name: "Wstrzymaj regułę wiadomości", exact: true }).click();
+  await expect(page.getByText("Ta reguła wiadomości jest wstrzymana.")).toBeVisible();
+  await expect(page.getByLabel("Notatka administratora")).toHaveValue("Niezapisana notatka");
+  await page.getByRole("button", { name: "Wznów regułę wiadomości", exact: true }).click();
+  await expect(page.getByText("Ta reguła wiadomości jest wstrzymana.")).toHaveCount(0);
+  await page.getByRole("button", { name: "Skopiuj zapisaną regułę", exact: true }).click();
+  await page.getByLabel("Komenda wstrzymanej kopii").fill("+EXAMPLE");
+  await page.getByRole("button", { name: "Zapisz wstrzymaną kopię", exact: true }).click();
+  const action = page.getByRole("combobox", { name: "Reguła wiadomości", exact: true });
+  await expect(action).toHaveValue("+example");
+  await expect(page.getByText("Ta reguła wiadomości jest wstrzymana.")).toBeVisible();
+  await expect(page.getByLabel("Notatka administratora")).toHaveValue("");
+  await expect(page.getByLabel("Powtarzaj co (sekundy)")).toHaveValue("60");
+  await expect(page.getByRole("checkbox", { name: "Wyślij po zmianie tematu huba" })).toBeChecked();
+  await page.getByRole("button", { name: "Sprawdź zapisany szablon", exact: true }).click();
+  const check = page.getByRole("region", { name: "Sprawdzenie szablonu" });
+  await expect(check.getByRole("listitem")).toHaveText(["PL", "XX"].map(country =>
+    `Treść wiadomości (${country}) – Harmonogram pozostawi tę zmienną w zapisanej postaci. %[NICK]`));
+  await action.selectOption("+rules");
+  await expect(page.getByRole("region", { name: "Sprawdzenie szablonu" })).toHaveCount(0);
   await page.getByRole("button", { name: "Usuń regułę wiadomości" }).click();
   await page.getByRole("button", { name: "Potwierdź usunięcie" }).click();
   await expect(page.getByRole("combobox", { name: "Reguła wiadomości", exact: true })).toHaveValue("");
-  expect(writes).toEqual(["hub.messages.add", "hub.messages.set", "hub.messages.set", "hub.messages.delete"]);
+  expect(writes).toEqual(["hub.messages.add", "hub.messages.set", "hub.messages.set",
+    "hub.messages.pause", "hub.messages.resume", "hub.messages.copy", "hub.messages.delete"]);
 });

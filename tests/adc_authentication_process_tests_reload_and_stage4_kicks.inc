@@ -8,7 +8,7 @@ void owner_reload(const Suite& suite) {
     guest.login("CommandsGuest", 81);
     const auto guest_help = guest.command("!help");
     includes(guest_help, R"(!help\s[command])");
-    constexpr auto hubinfo_usage = R"(!hubinfo\s[motd\s|\slimits\s|\ssession\s|\schat\s|\scapacity\s|\speaks])";
+    constexpr auto hubinfo_usage = R"(!hubinfo\s[motd\s|\slimits\s|\ssession\s|\schat\s|\scapacity\s|\speaks\s|\snotices])";
     includes(guest_help, hubinfo_usage);
     excludes(guest_help, {"!webadmin", "!restart", "!reload", "!sysinfo", "+kick"});
     includes(guest.command("!hubinfo"), R"(Hub:\sOriginal)");

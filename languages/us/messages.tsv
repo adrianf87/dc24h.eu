@@ -37,6 +37,14 @@ Show hub information, your session or live hub statistics.	Show hub information,
 motd shows the message of the day. limits shows your share limits.	motd shows the message of the day. limits shows your share limits.
 session shows your connection details. chat shows current chat restrictions.	session shows your connection details. chat shows current chat restrictions.
 capacity shows reserved and available slots. peaks shows records since hub startup.	capacity shows reserved and available slots. peaks shows records since hub startup.
+notices [list | on [command] | off [command] | reset] controls optional announcements for this session.	notices [list | on [command] | off [command] | reset] controls optional announcements for this session.
+Use !hubinfo notices [list | on [command] | off [command] | reset].	Use !hubinfo notices [list | on [command] | off [command] | reset].
+Optional announcement preferences reset.	Optional announcement preferences reset.
+Optional announcements for this session	Optional announcements for this session
+No optional announcements for your role.	No optional announcements for your role.
+Optional announcement unavailable.	Optional announcement unavailable.
+On	On
+Off	Off
 No message of the day is configured.	No message of the day is configured.
 Role	Role
 Declared share	Declared share
@@ -219,7 +227,7 @@ Public and private chat unmuted	Public and private chat unmuted
 Manage the hub message actions.	Manage the hub message actions.
 Send a configured hub message.	Send a configured hub message.
 No message actions.	No message actions.
-Add flag values to combine 2 for PM, 4 for login, 8 for help, 16 for text, 32 for variables, and 64 for broadcast.	Add flag values to combine 2 for PM, 4 for login, 8 for help, 16 for text, 32 for variables, and 64 for broadcast.
+Add flag values to combine 2 for PM, 4 for login, 8 for help, 16 for text, 32 for variables, 64 for broadcast, 128 for paused, 256 for optional broadcasts, and 512 for topic changes.	Add flag values to combine 2 for PM, 4 for login, 8 for help, 16 for text, 32 for variables, 64 for broadcast, 128 for paused, 256 for optional broadcasts, and 512 for topic changes.
 A timer uses interval_seconds and requires broadcast. Use 0 to turn the timer off.	A timer uses interval_seconds and requires broadcast. Use 0 to turn the timer off.
 Copy the JSON from !messages get to edit an existing action.	Copy the JSON from !messages get to edit an existing action.
 Wrap each variable name in %[ and ].	Wrap each variable name in %[ and ].
@@ -231,11 +239,58 @@ Message action not found.	Message action not found.
 Message actions are read-only.	Message actions are read-only.
 Message action deleted.	Message action deleted.
 Message action saved.	Message action saved.
-Use !messages list, get <command>, add <JSON>, set <JSON>, delete <command>, preview <command> [arguments], or help.	Use !messages list, get <command>, add <JSON>, set <JSON>, delete <command>, preview <command> [arguments], or help.
+Use !messages help for the available operations.	Use !messages help for the available operations.
+Use !messages pause <command> or !messages resume <command>.	Use !messages pause <command> or !messages resume <command>.
+Use !messages copy <source> <command> to create a paused copy.	Use !messages copy <source> <command> to create a paused copy.
+Paused message action copy saved.	Paused message action copy saved.
+Use !messages check <command> to find template warnings.	Use !messages check <command> to find template warnings.
+No template warnings.	No template warnings.
+Additional template warnings were omitted.	Additional template warnings were omitted.
+Sender label	Sender label
+Message text	Message text
+Variable substitution is disabled.	Variable substitution is disabled.
+Malformed variable placeholder.	Malformed variable placeholder.
+Unknown variable.	Unknown variable.
+This variable is unavailable in sender labels.	This variable is unavailable in sender labels.
+This variable is omitted in broadcasts.	This variable is omitted in broadcasts.
+This variable stays as written when the timer runs.	This variable stays as written when the timer runs.
+This variable stays as written when the hub topic changes.	This variable stays as written when the hub topic changes.
+Broadcasts need an XX fallback file.	Broadcasts need an XX fallback file.
+Message action paused.	Message action paused.
+Message action resumed.	Message action resumed.
+This message action is paused.	This message action is paused.
+Paused	Paused
+Enabled	Enabled
+Unavailable	Unavailable
+Never	Never
+Not applicable	Not applicable
+No active timer	No active timer
+Next timer run	Next timer run
+Executions	Executions
+Queued deliveries	Queued deliveries
+Message source	Message source
+Time since last execution	Time since last execution
+Broadcast cooldown remaining	Broadcast cooldown remaining
+Current broadcast audience	Current broadcast audience
+Muted sessions in range	Muted sessions in range
+Use !messages status [command].	Use !messages status [command].
+Use !messages status [command] to see live execution details.	Use !messages status [command] to see live execution details.
 Use !messages preview <command> [arguments] to render an action privately.	Use !messages preview <command> [arguments] to render an action privately.
 Use !messages preview <command> [arguments].	Use !messages preview <command> [arguments].
 Message preview	Message preview
 Message preview is unavailable.	Message preview is unavailable.
+Use !messages preview-timer <command>.	Use !messages preview-timer <command>.
+Use !messages preview-timer <command> to preview the scheduled message.	Use !messages preview-timer <command> to preview the scheduled message.
+Use !messages preview-topic <command> [topic].	Use !messages preview-topic <command> [topic].
+Use !messages preview-topic <command> [topic] to preview a topic announcement.	Use !messages preview-topic <command> [topic] to preview a topic announcement.
+This message action does not run on topic changes.	This message action does not run on topic changes.
+Invalid sample hub topic.	Invalid sample hub topic.
+Topic change preview	Topic change preview
+Use !messages run-timer <command>.	Use !messages run-timer <command>.
+Use !messages run-timer <command> to send a scheduled message now.	Use !messages run-timer <command> to send a scheduled message now.
+This message action is in its broadcast cooldown.	This message action is in its broadcast cooldown.
+This message action has no timer.	This message action has no timer.
+Timer preview	Timer preview
 You cannot use this message command.	You cannot use this message command.
 You cannot broadcast this message.	You cannot broadcast this message.
 Message source file is unavailable.	Message source file is unavailable.

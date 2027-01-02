@@ -13,7 +13,7 @@ import {
 } from "../src/lib/hublist.ts";
 import {
   MESSAGE_BYTE_LIMIT, messageActionText, messageCommand, messageFlagMask, messageInterval, messageRevision,
-  messageRole, parseMessageActions,
+  messageRole, parseMessageActionCheck, parseMessageActions,
 } from "../src/lib/message-actions.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import {
@@ -96,8 +96,9 @@ const hublistEntryValue = { entry: (value: string) => value === "", address: isH
 const botFields = { bot_nickname: isBotNickname, bot_description: isHubDescription };
 const sendUserInfoField = { send_user_info: (value: string) => value === "0" || value === "1" };
 
+const messageSelectionFields = { command: messageCommand, expected: messageRevision };
 const messageWriteFields = {
-  command: messageCommand, expected: messageRevision,
+  ...messageSelectionFields,
   definition: (value: string) => value.length > 0 && messageActionText(value, MESSAGE_BYTE_LIMIT, true),
   description: (value: string) => messageActionText(value, 160), sender: (value: string) => messageActionText(value, 64),
   minimum: messageRole, maximum: messageRole,
@@ -119,9 +120,13 @@ const operations = {
   "hub.welcome.set": { writes: true, fields: { role: isWelcomeRole, message: isRoleWelcomeText, expected: isRoleWelcomeText },
     parse: parseRoleWelcome },
   "hub.messages.list": { fields: {}, parse: parseMessageActions },
+  "hub.messages.check": { fields: { command: messageCommand }, parse: parseMessageActionCheck },
   "hub.messages.add": { writes: true, fields: messageWriteFields, parse: parseMessageActions },
   "hub.messages.set": { writes: true, fields: messageWriteFields, parse: parseMessageActions },
-  "hub.messages.delete": { writes: true, fields: { command: messageCommand, expected: messageRevision }, parse: parseMessageActions },
+  "hub.messages.delete": { writes: true, fields: messageSelectionFields, parse: parseMessageActions },
+  "hub.messages.copy": { writes: true, fields: { ...messageSelectionFields, source: messageCommand }, parse: parseMessageActions },
+  "hub.messages.pause": { writes: true, fields: messageSelectionFields, parse: parseMessageActions },
+  "hub.messages.resume": { writes: true, fields: messageSelectionFields, parse: parseMessageActions },
   "hub.share.set": { writes: true, fields: { scope: isLimitScope, min_share: isShareBytes, max_share: isShareBytes },
     parse: parseShareLimitsResult },
   "hub.users.set": { writes: true, fields: { scope: isLimitScope, max_users: value => value === "default" || isUserLimitCount(value) },

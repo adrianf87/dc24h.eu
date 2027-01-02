@@ -37,6 +37,14 @@ Show hub information, your session or live hub statistics.	Pokaż informacje o h
 motd shows the message of the day. limits shows your share limits.	motd pokazuje wiadomość dnia. limits pokazuje Twoje limity udostępniania.
 session shows your connection details. chat shows current chat restrictions.	session pokazuje dane Twojego połączenia. chat pokazuje bieżące ograniczenia czatu.
 capacity shows reserved and available slots. peaks shows records since hub startup.	capacity pokazuje zajęte i wolne miejsca. peaks pokazuje rekordy od uruchomienia huba.
+notices [list | on [command] | off [command] | reset] controls optional announcements for this session.	notices [list | on [komenda] | off [komenda] | reset] zmienia ustawienia opcjonalnych ogłoszeń dla tej sesji.
+Use !hubinfo notices [list | on [command] | off [command] | reset].	Użyj !hubinfo notices [list | on [komenda] | off [komenda] | reset].
+Optional announcement preferences reset.	Przywrócono domyślne ustawienia opcjonalnych ogłoszeń.
+Optional announcements for this session	Opcjonalne ogłoszenia w tej sesji
+No optional announcements for your role.	Brak opcjonalnych ogłoszeń dla Twojej roli.
+Optional announcement unavailable.	Opcjonalne ogłoszenie jest niedostępne.
+On	Włączone
+Off	Wyłączone
 No message of the day is configured.	Nie ustawiono wiadomości dnia.
 Role	Rola
 Declared share	Zadeklarowany udział
@@ -219,7 +227,7 @@ Public and private chat unmuted	Przywrócono czat publiczny i prywatny
 Manage the hub message actions.	Zarządzaj regułami wiadomości huba.
 Send a configured hub message.	Wyślij skonfigurowaną wiadomość huba.
 No message actions.	Brak reguł wiadomości.
-Add flag values to combine 2 for PM, 4 for login, 8 for help, 16 for text, 32 for variables, and 64 for broadcast.	Dodaj wartości flag, aby je połączyć. 2 oznacza wiadomość prywatną, 4 logowanie, 8 pomoc, 16 tekst, 32 zmienne, a 64 rozsyłanie.
+Add flag values to combine 2 for PM, 4 for login, 8 for help, 16 for text, 32 for variables, 64 for broadcast, 128 for paused, 256 for optional broadcasts, and 512 for topic changes.	Dodaj wartości flag, aby je połączyć. 2 oznacza wiadomość prywatną, 4 logowanie, 8 pomoc, 16 tekst, 32 zmienne, 64 rozsyłanie, 128 wstrzymanie, 256 ogłoszenia opcjonalne, a 512 zmianę tematu.
 A timer uses interval_seconds and requires broadcast. Use 0 to turn the timer off.	Harmonogram korzysta z pola interval_seconds i wymaga rozsyłania wiadomości. Wpisz 0, aby go wyłączyć.
 Copy the JSON from !messages get to edit an existing action.	Skopiuj JSON z !messages get, aby edytować istniejącą regułę.
 Wrap each variable name in %[ and ].	Umieść nazwę zmiennej między %[ a ].
@@ -231,11 +239,58 @@ Message action not found.	Nie znaleziono reguły wiadomości.
 Message actions are read-only.	Reguły wiadomości są dostępne tylko do odczytu.
 Message action deleted.	Usunięto regułę wiadomości.
 Message action saved.	Zapisano regułę wiadomości.
-Use !messages list, get <command>, add <JSON>, set <JSON>, delete <command>, preview <command> [arguments], or help.	Użyj !messages z argumentem list, get <komenda>, add <JSON>, set <JSON>, delete <komenda>, preview <komenda> [argumenty] lub help.
+Use !messages help for the available operations.	Użyj !messages help, aby zobaczyć dostępne operacje.
+Use !messages pause <command> or !messages resume <command>.	Użyj !messages pause <komenda> lub !messages resume <komenda>.
+Use !messages copy <source> <command> to create a paused copy.	Użyj !messages copy <źródło> <komenda>, aby utworzyć wstrzymaną kopię.
+Paused message action copy saved.	Zapisano wstrzymaną kopię reguły wiadomości.
+Use !messages check <command> to find template warnings.	Użyj !messages check <komenda>, aby sprawdzić szablon.
+No template warnings.	Brak uwag do szablonu.
+Additional template warnings were omitted.	Pominięto dalsze uwagi do szablonu.
+Sender label	Etykieta nadawcy
+Message text	Treść wiadomości
+Variable substitution is disabled.	Podstawianie zmiennych jest wyłączone.
+Malformed variable placeholder.	Nieprawidłowy zapis zmiennej.
+Unknown variable.	Nieznana zmienna.
+This variable is unavailable in sender labels.	Ta zmienna jest niedostępna w etykiecie nadawcy.
+This variable is omitted in broadcasts.	Ta zmienna jest pomijana w ogłoszeniach.
+This variable stays as written when the timer runs.	Harmonogram pozostawi tę zmienną w zapisanej postaci.
+This variable stays as written when the hub topic changes.	Zmiana tematu pozostawi tę zmienną w zapisanej postaci.
+Broadcasts need an XX fallback file.	Ogłoszenia wymagają pliku zapasowego XX.
+Message action paused.	Wstrzymano regułę wiadomości.
+Message action resumed.	Wznowiono regułę wiadomości.
+This message action is paused.	Ta reguła wiadomości jest wstrzymana.
+Paused	Wstrzymana
+Enabled	Aktywna
+Unavailable	Niedostępne
+Never	Nigdy
+Not applicable	Nie dotyczy
+No active timer	Brak aktywnego harmonogramu
+Next timer run	Następne wysłanie z harmonogramu
+Executions	Wykonania
+Queued deliveries	Wiadomości przekazane do kolejki
+Message source	Źródło wiadomości
+Time since last execution	Czas od ostatniego wykonania
+Broadcast cooldown remaining	Pozostały czas przerwy między ogłoszeniami
+Current broadcast audience	Bieżąca liczba odbiorców ogłoszenia
+Muted sessions in range	Wyciszone sesje w zakresie rang
+Use !messages status [command].	Użyj !messages status [komenda].
+Use !messages status [command] to see live execution details.	Użyj !messages status [komenda], aby sprawdzić bieżące wykonania.
 Use !messages preview <command> [arguments] to render an action privately.	Użyj !messages preview <komenda> [argumenty], aby zobaczyć prywatny podgląd reguły.
 Use !messages preview <command> [arguments].	Użyj !messages preview <komenda> [argumenty].
 Message preview	Podgląd wiadomości
 Message preview is unavailable.	Podgląd wiadomości jest niedostępny.
+Use !messages preview-timer <command>.	Użyj !messages preview-timer <komenda>.
+Use !messages preview-timer <command> to preview the scheduled message.	Użyj !messages preview-timer <komenda>, aby zobaczyć wiadomość z harmonogramu.
+Use !messages preview-topic <command> [topic].	Użyj !messages preview-topic <komenda> [temat].
+Use !messages preview-topic <command> [topic] to preview a topic announcement.	Użyj !messages preview-topic <komenda> [temat], aby zobaczyć ogłoszenie o zmianie tematu.
+This message action does not run on topic changes.	Ta reguła nie działa po zmianie tematu.
+Invalid sample hub topic.	Nieprawidłowy przykładowy temat huba.
+Topic change preview	Podgląd ogłoszenia o zmianie tematu
+Use !messages run-timer <command>.	Użyj !messages run-timer <komenda>.
+Use !messages run-timer <command> to send a scheduled message now.	Użyj !messages run-timer <komenda>, aby wysłać zaplanowaną wiadomość od razu.
+This message action is in its broadcast cooldown.	Dla tej reguły trwa przerwa między ogłoszeniami.
+This message action has no timer.	Ta reguła nie ma harmonogramu.
+Timer preview	Podgląd harmonogramu
 You cannot use this message command.	Nie masz uprawnień do tej komendy.
 You cannot broadcast this message.	Nie masz uprawnień do rozesłania tej wiadomości.
 Message source file is unavailable.	Plik źródłowy wiadomości jest niedostępny.

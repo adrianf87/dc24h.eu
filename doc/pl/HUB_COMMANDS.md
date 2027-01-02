@@ -14,6 +14,10 @@ Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Polecenia `!` możesz 
 | `!hubinfo chat` | Pokazuje, czy Twoja sesja może wysyłać wiadomości publiczne i prywatne, czy hub zezwala na wiadomości typu `/me` oraz jaki jest limit rozmiaru wiadomości. Dostępne dla każdego. | Polecenie działa na czacie huba. |
 | `!hubinfo capacity` | Pokazuje zajęte miejsca na hubie i dla Twojej roli oraz liczbę wolnych miejsc wynikającą z limitu sesji, limitu huba i limitu roli. Dostępne dla każdego. | Polecenie działa na czacie huba. |
 | `!hubinfo peaks` | Pokazuje obecną i rekordową liczbę użytkowników online oraz wielkość deklarowanego udziału, a także bieżącą liczbę plików. Rekordy są liczone od uruchomienia instancji. Dostępne dla każdego. | Polecenie działa na czacie huba. |
+| `!hubinfo notices` | Pokazuje ustawienie opcjonalnych ogłoszeń dla własnej sesji. Dostępne dla każdego. | Polecenie działa na czacie huba. |
+| `!hubinfo notices list` | Pokazuje opcjonalne ogłoszenia dostępne dla Twojej roli i ich bieżący stan. Dostępne dla każdego. | Polecenie działa na czacie huba. |
+| `!hubinfo notices on\|off [komenda]` | Włącza lub wyłącza wszystkie opcjonalne ogłoszenia albo pojedyncze ogłoszenie w bieżącej sesji. Dostępne dla każdego. | Polecenie działa na czacie huba. |
+| `!hubinfo notices reset` | Włącza w bieżącej sesji wszystkie opcjonalne ogłoszenia i usuwa wyciszenia pojedynczych reguł. | Polecenie działa na czacie huba. |
 | `!sysinfo` | System, jądro, architektura, liczba procesorów logicznych, RAM, czas pracy systemu i pamięć procesu. Tylko Owner. | `GET /stage4/v1/hub/status` udostępnia metryki procesu huba. Dane systemu są dostępne przez polecenie na czacie. |
 | `!webadmin get config` lub `!webadmin` | Bieżące wartości ustawień WebAdmin dostępnych do edycji. Tylko Owner. | `GET /stage4/v1/hub/status`, operacje `hublist.status` `certificates.status` i `session.idle.get` oraz `GET /stage4/v1/tls/renewal`. |
 | `!webadmin get <klucz>` | Odczyt pojedynczego ustawienia. Tylko Owner. | Te same odczyty co dla `!webadmin get config`. |
@@ -27,6 +31,8 @@ Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Polecenia `!` możesz 
 | `+ban <cel> [powód]` | Ban stały. Wymaga uprawnień moderacji banów. | Operacja `bans.create` z `expiry` równym `permanent`. |
 | `+tempban <cel> <sekundy> [powód]` | Ban czasowy od 1 do 31536000 sekund. Obowiązują zasady `+ban`. | Operacja `bans.create` z `expiry` w formacie `duration:<sekundy>`. |
 | `+unban <id-bana>` | Cofnięcie bana po ID. Wymaga uprawnień moderacji banów. | Operacja `bans.revoke` przyjmuje `id` i `revision` z `bans.list`. |
+
+Opcjonalne ogłoszenia są włączone przy każdym logowaniu. Wyłączenie ich dla całej sesji ma pierwszeństwo przed ustawieniami poszczególnych ogłoszeń. Po ponownym włączeniu obowiązują zapisane w tej sesji ustawienia pojedynczych ogłoszeń.
 
 Cel `+ban` i `+tempban` może być nickiem, `account:<id>`, `cid:<CID>` lub `ip:<adres>`. Web API przyjmuje typ celu `account`, `cid` albo `ip` i jego wartość w `subject`. Obowiązują reguły hierarchii i uprawnień moderatorów. [Bany na żywo](LIVE_BANS.md)
 
@@ -55,10 +61,28 @@ Otwórz **Ustawienia → Reguły wiadomości** w WebAdminie po zalogowaniu. Osob
 | `!messages add <JSON>` | Tworzy definicję |
 | `!messages set <JSON>` | Aktualizuje definicję przypisaną do komendy |
 | `!messages delete +rules` | Usuwa definicję |
+| `!messages copy +rules +draft` | Kopiuje zapisaną regułę pod nową nazwą i wstrzymuje kopię |
+| `!messages pause +rules` | Wstrzymuje wywołania ręczne, zdarzenia i harmonogram tej reguły |
+| `!messages resume +rules` | Wznawia działanie reguły |
+| `!messages status [komenda]` | Pokazuje działanie reguł na uruchomionym hubie, następne wysłanie i liczniki |
 | `!messages preview +rules [argumenty]` | Pokazuje Ownerowi prywatny podgląd reguły z podstawionymi zmiennymi |
+| `!messages preview-timer +rules` | Pokazuje wiadomość z harmonogramu w jej kontekście bez wywołującego użytkownika |
+| `!messages preview-topic +rules [temat]` | Pokazuje ogłoszenie dla podanego lub bieżącego tematu huba |
+| `!messages run-timer +rules` | Wysyła teraz wiadomość z harmonogramu i podaje liczbę wiadomości przekazanych do kolejki |
+| `!messages check +rules` | Sprawdza zmienne w zapisanej treści, etykiecie nadawcy i wczytanych plikach |
 | `!messages help` | Wyświetla pomoc dotyczącą flag i zmiennych |
 
-Podgląd używa danych sesji Ownera i przykładowych argumentów z polecenia. W regułach rozsyłanych do wielu użytkowników obowiązują te same zasady ukrywania danych co przy publikacji. Podgląd nie zmienia konfiguracji, harmonogramu ani czasu oczekiwania między ogłoszeniami.
+Podgląd ręczny używa danych sesji Ownera i przykładowych argumentów z polecenia. Podgląd zmiany tematu pozwala sprawdzić ogłoszenie przed zapisaniem nowego tematu. W regułach rozsyłanych do wielu użytkowników obowiązują te same zasady ukrywania danych co przy publikacji. Podglądy działają również dla reguł wstrzymanych. Bot odsyła wynik prywatnie.
+
+Wstrzymanie zapisuje się w profilu i obowiązuje także po restarcie. Polecenia wstrzymanych reguł znikają z listy `!help`. Po wznowieniu pierwsza zaplanowana wiadomość czeka jeden pełny interwał. W WebAdminie można wstrzymać lub wznowić zapisaną regułę, a nową utworzyć od razu jako wstrzymaną.
+
+Kopia przejmuje treść, rangi, harmonogram i ustawienia dostarczania zapisanej reguły. Kopia reguły plikowej korzysta z tej samej nazwy pliku. Nadaj jej nową nazwę komendy, sprawdź wynik w podglądzie, a potem wznów regułę.
+
+`!messages check` i przycisk **Sprawdź zapisany szablon** w WebAdminie wskazują między innymi literówki w zmiennych, wyłączone podstawianie, zmienne pomijane w ogłoszeniach i brak pliku zapasowego. Uwagi dotyczące wariantów pliku zawierają kod kraju lub `XX` dla pliku zapasowego.
+
+Wyniki `!messages status` dotyczą bieżącej instancji. Licznik wykonań obejmuje próby przygotowania wiadomości. Licznik wiadomości przekazanych do kolejki zlicza osobno każdego odbiorcę, dla którego hub przyjął wiadomość do wysłania. Podanie nazwy reguły pokazuje też dostępność jej źródła, czas od ostatniego wykonania i pozostały czas przerwy między ogłoszeniami. Dla ogłoszenia raport podaje bieżącą liczbę odbiorców spełniających ustawienia dostawy oraz liczbę sesji, które je wyciszyły.
+
+`!messages run-timer` korzysta z aktywnego harmonogramu, zakresu rang, ustawień odbiorców i przerwy między ogłoszeniami. Jeśli hub przekaże wiadomość do kolejki co najmniej jednego odbiorcy, następny zaplanowany termin wypada po pełnym interwale.
 
 Nazwa komendy zaczyna się od **+** lub **!** i zawiera od 1 do 31 liter ASCII, cyfr, podkreśleń lub łączników. Wielkość liter nie ma znaczenia. Najniższa i najwyższa ranga wyznaczają zakres zarówno dla wywołującego, jak i dla odbiorców. Komendy z harmonogramem mogą uruchamiać ręcznie operatorzy i wyższe rangi mieszczące się w tym zakresie. Komendę można również wysłać do bota w wiadomości prywatnej.
 
@@ -72,6 +96,11 @@ Aby połączyć opcje, dodaj wartości flag. Wartość **0** wysyła pojedynczą
 | 16 | Zapisuje tekst wiadomości bezpośrednio w definicji |
 | 32 | Podstawia zmienne w treści |
 | 64 | Wysyła do wszystkich obecnych użytkowników w zakresie rang |
+| 128 | Wstrzymuje regułę do wznowienia |
+| 256 | Pozwala użytkownikom wyciszyć ogłoszenie poleceniem `!hubinfo notices off`. Wymaga flagi 64 |
+| 512 | Wysyła ogłoszenie po zmianie tematu huba. Wymaga flagi 64 |
+
+Zmiana tematu używa nowej wartości `%[HUBTOPIC]` i kontekstu huba. Zmienne wywołującego pozostają w zapisanej postaci. Wybrany zakres rang określa odbiorców.
 
 Podaj w polu **interval_seconds** wartość od 10 do 604800, aby rozsyłać wiadomość cyklicznie. Ustaw 0, aby wyłączyć harmonogram. Pierwsza wiadomość pojawia się po upływie ustawionego czasu od uruchomienia huba lub zmiany harmonogramu. Hub wznawia harmonogram po restarcie bez odtwarzania pominiętych wysyłek. Rozsyłanie uruchamiane ręcznie lub przez zdarzenie ma odstęp co najmniej 10 sekund dla danej reguły.
 
@@ -79,18 +108,20 @@ Poniższa komenda dodaje prywatną odpowiedź z nickiem wywołującego.
 
     !messages add {"command":"+rules","definition":"Witaj %[NICK]. Przeczytaj regulamin huba.","description":"Regulamin na żądanie","sender":"","minimum":"guest","maximum":"owner","flags":50,"interval_seconds":0}
 
-Opcja **Plik tekstowy na serwerze** korzysta z pliku .txt w UTF-8 w folderze **messages** obok zapisanego profilu. Umieść tam publiczne treści i nadaj hubowi prawo odczytu. W definicji można podać samą nazwę pliku lub użyć prefiksu %[CFG]/ dla tego publicznego folderu. Przykładowa definicja **rules_%[CC].txt** może korzystać z plików **rules_PL.txt** i **rules_XX.txt**. Wariant XX zastępuje plik dla nieznanego kraju lub gdy brakuje pliku dla danego kraju. Hub wczytuje plik przy wczytaniu profilu, zapisaniu reguły lub po komendzie !reload. Hub uruchomi się także wtedy, gdy brakuje pliku z wcześniej zapisanej reguły. Ręczne wywołanie tej reguły zwróci komunikat o braku pliku do chwili jego przywrócenia i ponownego wczytania. Hub obsługuje do 16 reguł. Wpisana treść i każdy plik mogą zawierać do 1024 bajtów UTF-8 po konwersji końców wierszy. WebAdmin może też wczytać treść lokalnego pliku bezpośrednio do edytora.
+Opcja **Plik tekstowy na serwerze** korzysta z pliku .txt w UTF-8 w folderze **messages** obok zapisanego profilu. Umieść tam publiczne treści i nadaj hubowi prawo odczytu. W definicji można podać samą nazwę pliku lub użyć prefiksu %[CFG]/ dla tego publicznego folderu. Przykładowa definicja **rules_%[CC].txt** może korzystać z plików **rules_PL.txt** i **rules_XX.txt**. Wariant XX zastępuje plik dla nieznanego kraju lub gdy brakuje pliku dla danego kraju. Hub wczytuje plik przy starcie, dodaniu lub edycji definicji oraz po `!reload`. Hub uruchomi się także wtedy, gdy brakuje pliku z wcześniej zapisanej reguły. Ręczne wywołanie tej reguły zwróci komunikat o braku pliku do chwili jego przywrócenia i ponownego wczytania. Hub obsługuje do 16 reguł. Wpisana treść i każdy plik mogą zawierać do 1024 bajtów UTF-8 po konwersji końców wierszy. WebAdmin może też wczytać treść lokalnego pliku bezpośrednio do edytora.
 
 Przy fladze 32 nazwę zmiennej umieszcza się w składni **%[NAZWA]**. Nieznane nazwy pozostają w treści. Etykieta nadawcy może używać **%[NICK]** i **%[PAR1]** bez flagi 32. Etykieta pojawia się w treści, a nadawcą wiadomości prywatnych w protokole pozostaje bot huba.
 
 | Dane | Dostępne zmienne |
 | --- | --- |
 | Wywołujący | NICK, CLASS, CLASSNAME, IP, HOST, CC, CN, CITY, TLS, CLI_TLS, CLI_NAT, MODE, SHARE, SHARE_EXACT |
-| Hub | HUBNAME, HUBTOPIC, HUBDESC, USERS, USERS_ACTIVE, USERS_PASSIVE, USERSPEAK, TOTAL_SHARE, SHAREPEAK, UPTIME, VERSION, VERSION_DATE |
+| Hub | HUBNAME, HUBTOPIC, HUBDESC, USERS, MAX_USERS, FREE_USER_SLOTS, USERS_ACTIVE, USERS_PASSIVE, USERSPEAK, TOTAL_SHARE, TOTAL_FILES, SHAREPEAK, UPTIME, VERSION, VERSION_DATE |
 | Wpisana komenda | PARALL to wszystkie argumenty, PAR1 to pierwszy argument, a END1 to pełna komenda |
 | Data i czas UTC | DD, MM, YY, HH, mm, ss |
 
 CLASS odpowiada numerowi rangi w hubie. HOST zwraca adres numeryczny znany hubowi. Kraj i miasto pochodzą z zainstalowanych baz GeoLite2. VERSION_DATE to data kompilacji. Harmonogram nie ma wywołującego, więc zmienne użytkownika i argumenty pozostają w pierwotnej postaci. Rozsyłanie wywołane logowaniem lub komendą pomija adres IP, lokalizację, wersję TLS połączenia i argumenty komendy. Przy rozsyłaniu hub używa wariantu XX pliku krajowego.
+
+MAX_USERS to bieżący globalny limit użytkowników. FREE_USER_SLOTS to wolne miejsca po uwzględnieniu rezerwacji zidentyfikowanych sesji. TOTAL_FILES sumuje liczbę plików zadeklarowaną przez użytkowników online.
 
 [Dokumentacja Verlihuba 2.0](https://github.com/verlihub/verlihub/wiki/Triggers) opisuje mechanizm wiadomości, który zainspirował te reguły. Flaga 1 jest zarezerwowana.
 

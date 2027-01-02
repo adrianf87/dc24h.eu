@@ -9,7 +9,7 @@ using logging::JsonCategory;
 namespace login_detail {
 constexpr HubCommandInfo hub_commands[]{
     {HubCommand::help, "!help", "!help [command]", "Show the commands you can use or help for one command."},
-    {HubCommand::messages, "!messages", "!messages [list | get | add | set | delete | preview | help]", "Manage the hub message actions."},
+    {HubCommand::messages, "!messages", "!messages [list | get | add | set | delete | copy | pause | resume | status | preview | preview-timer | preview-topic | run-timer | check | help]", "Manage the hub message actions."},
     {HubCommand::hubinfo, "!hubinfo", hubinfo_usage, "Show hub information, your session or live hub statistics."},
     {HubCommand::sysinfo, "!sysinfo", "!sysinfo", "Show the operating system, CPU count, memory and uptime."},
     {HubCommand::webadmin, "!webadmin", "!webadmin [get config | get <key> | set <key> [value]]", "List or edit WebAdmin settings."},
@@ -133,7 +133,7 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
     std::string reply(t("Enter commands in the hub's main chat or send ! commands to the bot in a private message."));
     const auto rank = security::role_rank(role);
     const auto available = [&](const hub::MessageAction& rule) {
-        return rank && rank >= security::role_rank(rule.minimum) && rank <= security::role_rank(rule.maximum) &&
+        return !rule.is_paused() && rank && rank >= security::role_rank(rule.minimum) && rank <= security::role_rank(rule.maximum) &&
             (!rule.interval_seconds || rank >= security::role_rank(accounts::Role::operator_));
     };
     const auto& actions = limits.hub_profile.message_actions;
@@ -195,9 +195,17 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
         if (entry.command == HubCommand::hubinfo) {
             reply.append("\n").append(t("motd shows the message of the day. limits shows your share limits."))
                 .append("\n").append(t("session shows your connection details. chat shows current chat restrictions."))
-                .append("\n").append(t("capacity shows reserved and available slots. peaks shows records since hub startup."));
+                .append("\n").append(t("capacity shows reserved and available slots. peaks shows records since hub startup."))
+                .append("\n").append(t("notices [list | on [command] | off [command] | reset] controls optional announcements for this session."));
         } else if (entry.command == HubCommand::messages) {
-            reply.append("\n").append(t("Use !messages preview <command> [arguments] to render an action privately."));
+            reply.append("\n").append(t("Use !messages preview <command> [arguments] to render an action privately."))
+                .append("\n").append(t("Use !messages preview-timer <command> to preview the scheduled message."))
+                .append("\n").append(t("Use !messages preview-topic <command> [topic] to preview a topic announcement."))
+                .append("\n").append(t("Use !messages run-timer <command> to send a scheduled message now."))
+                .append("\n").append(t("Use !messages status [command] to see live execution details."))
+                .append("\n").append(t("Use !messages pause <command> or !messages resume <command>."))
+                .append("\n").append(t("Use !messages copy <source> <command> to create a paused copy."))
+                .append("\n").append(t("Use !messages check <command> to find template warnings."));
         } else if (entry.command == HubCommand::webadmin) {
             reply.append("\n").append(t("!webadmin get config lists editable settings and their current values."))
                 .append(" ").append(t("Use !webadmin get <key> to read one value."))

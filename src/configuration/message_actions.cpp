@@ -95,6 +95,7 @@ hub::MessageAction parse_message_action(const nlohmann::json& value) {
         rule.flags = flags.get<unsigned>();
         rule.interval_seconds = interval.get<unsigned>();
         if ((rule.flags & ~hub::message_action_flags) ||
+            ((rule.flags & (hub::optional_broadcast | hub::on_topic_change)) && !(rule.flags & hub::broadcast)) ||
             (rule.interval_seconds && (!(rule.flags & hub::broadcast) || rule.interval_seconds < hub::min_message_interval_seconds))) {
             throw std::invalid_argument("Invalid message action flags or interval");
         }
@@ -135,6 +136,77 @@ std::string message_actions_revision(const hub::MessageActions* actions) {
         revision += hex[byte & 15];
     }
     return revision;
+}
+
+hub::MessageTemplateCheck check_message_action(const hub::MessageActionSource& source) {
+    hub::MessageTemplateCheck result;
+    const auto& rule = source.rule;
+    const bool broadcast = (rule.flags & hub::broadcast) != 0;
+    const auto add_warning = [&](std::string_view code, std::string_view field, std::string_view description,
+                                 std::string_view variable = {}, std::string_view country = {}) {
+        hub::MessageTemplateWarning warning{code, field, description, std::string(variable), std::string(country)};
+        if (std::ranges::find(result.warnings, warning) != result.warnings.end()) { return; }
+        if (result.warnings.size() == hub::max_message_template_warnings) {
+            result.truncated = true;
+            return;
+        }
+        result.warnings.push_back(std::move(warning));
+    };
+    const auto scan = [&](std::string_view text, bool sender, std::string_view country = {}) {
+        const auto warn = [&](std::string_view code, std::string_view description, std::string_view variable = {}) {
+            add_warning(code, sender ? "sender" : "text", description, variable, country);
+        };
+        while (!result.truncated) {
+            const auto placeholder = hub::message_placeholder(text);
+            if (!placeholder) { return; }
+            if (!sender && !(rule.flags & hub::substitute)) {
+                warn("substitution_disabled", "Variable substitution is disabled.");
+                return;
+            }
+            if (!placeholder->closed()) {
+                warn("malformed_variable", "Malformed variable placeholder.");
+                return;
+            }
+            const auto key = placeholder->key;
+            const auto valid_name = [](char ch) noexcept {
+                return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_';
+            };
+            const auto* variable = hub::message_variable(key);
+            if (key.empty() || key.size() > 32 || !std::ranges::all_of(key, valid_name)) {
+                warn("malformed_variable", "Malformed variable placeholder.");
+            } else if (!variable) {
+                warn("unknown_variable", "Unknown variable.", key);
+            } else if (sender && !variable->sender) {
+                warn("sender_variable", "This variable is unavailable in sender labels.", key);
+            } else {
+                if (broadcast && variable->scope == hub::MessageVariableScope::private_caller) {
+                    warn("broadcast_variable", "This variable is omitted in broadcasts.", key);
+                }
+                if (rule.interval_seconds && variable->scope != hub::MessageVariableScope::hub) {
+                    warn("timer_variable", "This variable stays as written when the timer runs.", key);
+                }
+                if ((rule.flags & hub::on_topic_change) && variable->scope != hub::MessageVariableScope::hub) {
+                    warn("topic_variable", "This variable stays as written when the hub topic changes.", key);
+                }
+            }
+            text.remove_prefix(placeholder->end + 1);
+        }
+    };
+    scan(rule.sender, true);
+    if (rule.flags & hub::inline_text) {
+        scan(rule.definition, false);
+    } else if (source.files.empty()) {
+        add_warning("source_unavailable", "source", "Message source file is unavailable.");
+    } else {
+        if (broadcast && !source.files.contains("") && !source.files.contains("XX")) {
+            add_warning("broadcast_fallback", "source", "Broadcasts need an XX fallback file.");
+        }
+        for (const auto& [country, text] : source.files) {
+            scan(text, false, country);
+            if (result.truncated) { break; }
+        }
+    }
+    return result;
 }
 
 namespace detail {
