@@ -17,8 +17,9 @@
             const auto fixture = fs::path(executable).filename().string();
             auto message = fixture + " exited with status " + std::to_string(result.status);
             const auto diagnostic = trim(result.err);
-            constexpr std::string_view marker = "Ban assertion at line ";
-            if (fixture == "bans_tests" && diagnostic.starts_with(marker)) {
+            const std::string_view marker = fixture == "bans_tests" ? "Ban assertion at line " :
+                fixture == "database_tests" ? "Database assertion failed at line " : "";
+            if (!marker.empty() && diagnostic.starts_with(marker)) {
                 const auto line = std::string_view(diagnostic).substr(marker.size());
                 if (!line.empty() && line.find_first_not_of("0123456789") == line.npos) {
                     message += " (" + diagnostic + ")";

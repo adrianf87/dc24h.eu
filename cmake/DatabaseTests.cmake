@@ -240,7 +240,9 @@ elseif(MARIADBD_EXECUTABLE AND MARIADB_INSTALL_DB_EXECUTABLE AND MARIADB_CLIENT_
         ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
     set_tests_properties(database.core.process PROPERTIES TIMEOUT 120
         ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-    set_tests_properties(database.process PROPERTIES TIMEOUT 120
+    # Migration and backup/restore share the guest disk with other MariaDB fixtures.
+    # Run this test in isolation so those fixtures do not consume its database deadlines.
+    set_tests_properties(database.process PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
         ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
 elseif(DC24H_REQUIRE_INTEGRATION_TESTS)
     message(FATAL_ERROR "Required MariaDB server/client tools missing: database.process unavailable")
