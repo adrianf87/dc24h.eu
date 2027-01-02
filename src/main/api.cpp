@@ -15,11 +15,11 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
     const DatabaseStatus& database_status, dc24h::api::TlsReload& tls_reload) {
     std::string moderation_instance;
     dc24h::api::AccountHandler live_kick;
+    const dc24h::api::LiveHubCall live = [&network](auto action) { return network.run_moderation(std::move(action)); };
     if(database_enabled){
         moderation_instance = settings.network.moderation
             ? settings.network.moderation->instance() : dc24h::admin::make_moderation_instance();
-        live_kick=dc24h::api::stage4_kick_handler(database_options,moderation_instance,
-            [&network](auto action) { return network.run_moderation(std::move(action)); },
+        live_kick=dc24h::api::stage4_kick_handler(database_options,moderation_instance, live,
             [&network] { return network.statistics().ban_refresh.degraded; });
     }
     return std::make_unique<dc24h::api::Server>(logger, settings.api,
@@ -63,7 +63,7 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
         : dc24h::api::AccountHandler{},
     [&network] { return network.presence(); }, std::move(tls_reload),
     std::move(live_kick),std::move(moderation_instance),
-    dc24h::api::hub_profile_handler(hub_profile,database_options),
+    dc24h::api::hub_profile_handler(hub_profile, database_options, live),
     dc24h::api::hublist_handler(hublist, database_options,
         [&registrar] { return registrar ? registrar->status() : nullptr; }), stopping);
 }

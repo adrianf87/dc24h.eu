@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dc24h/hub/message_actions.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -9,6 +11,13 @@
 #include <vector>
 
 namespace dc24h::hub {
+
+[[nodiscard]] inline auto message_action_file(const MessageActionSource& source, std::string_view country) noexcept {
+    auto file = source.files.find("");
+    if (file != source.files.end()) { return file; }
+    if (!country.empty()) { file = source.files.find(country); }
+    return file == source.files.end() ? source.files.find("XX") : file;
+}
 
 enum class MessageVariableScope { hub, caller, private_caller };
 

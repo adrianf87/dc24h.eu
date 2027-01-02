@@ -13,7 +13,7 @@ namespace dc24h::configuration {
 namespace {
 
 constexpr std::string_view config_prefix = "%[CFG]/";
-constexpr std::string_view country_marker = "%[CC]";
+constexpr auto country_marker = hub::message_country_marker;
 
 std::string_view public_filename(std::string_view name) {
     if (name.starts_with(config_prefix)) { name.remove_prefix(config_prefix.size()); }
@@ -65,14 +65,18 @@ bool number_in_range(const nlohmann::json& value, unsigned limit) {
 } // namespace
 
 nlohmann::json message_action_json(const hub::MessageAction& rule) {
-    return {{"command", rule.command}, {"definition", rule.definition}, {"description", rule.description},
+    nlohmann::json value{{"command", rule.command}, {"definition", rule.definition}, {"description", rule.description},
         {"sender", rule.sender}, {"minimum", accounts::role_key(rule.minimum)}, {"maximum", accounts::role_key(rule.maximum)},
         {"flags", rule.flags}, {"interval_seconds", rule.interval_seconds}};
+    if (rule.schedule_window) { value["schedule_window"] = hub::message_schedule_spec(*rule.schedule_window); }
+    return value;
 }
 
 hub::MessageAction parse_message_action(const nlohmann::json& value) {
     try {
-        if (!value.is_object() || value.size() != 8) { throw std::invalid_argument("Invalid message action fields"); }
+        if (!value.is_object() || value.size() != (value.contains("schedule_window") ? 9 : 8)) {
+            throw std::invalid_argument("Invalid message action fields");
+        }
         hub::MessageAction rule;
         rule.command = hub::canonical_message_command(value.at("command").get_ref<const std::string&>());
         rule.definition = value.at("definition").get<std::string>();
@@ -94,8 +98,17 @@ hub::MessageAction parse_message_action(const nlohmann::json& value) {
         rule.maximum = *maximum;
         rule.flags = flags.get<unsigned>();
         rule.interval_seconds = interval.get<unsigned>();
+        if (const auto window = value.find("schedule_window"); window != value.end()) {
+            rule.schedule_window = hub::parse_message_schedule_window(window->get_ref<const std::string&>());
+            if (!rule.schedule_window || !rule.interval_seconds) {
+                throw std::invalid_argument("Invalid message schedule window");
+            }
+        }
         if ((rule.flags & ~hub::message_action_flags) ||
-            ((rule.flags & (hub::optional_broadcast | hub::on_topic_change)) && !(rule.flags & hub::broadcast)) ||
+            ((rule.flags & (hub::optional_broadcast | hub::on_topic_change | hub::localized_broadcast)) &&
+                !(rule.flags & hub::broadcast)) ||
+            ((rule.flags & hub::localized_broadcast) &&
+                ((rule.flags & hub::inline_text) || rule.definition.find(country_marker) == rule.definition.npos)) ||
             (rule.interval_seconds && (!(rule.flags & hub::broadcast) || rule.interval_seconds < hub::min_message_interval_seconds))) {
             throw std::invalid_argument("Invalid message action flags or interval");
         }
@@ -198,7 +211,7 @@ hub::MessageTemplateCheck check_message_action(const hub::MessageActionSource& s
     } else if (source.files.empty()) {
         add_warning("source_unavailable", "source", "Message source file is unavailable.");
     } else {
-        if (broadcast && !source.files.contains("") && !source.files.contains("XX")) {
+        if (hub::missing_message_fallback(source)) {
             add_warning("broadcast_fallback", "source", "Broadcasts need an XX fallback file.");
         }
         for (const auto& [country, text] : source.files) {
@@ -249,14 +262,13 @@ static void load_message_action_files(hub::MessageActionSource& result, const st
     }
     const auto prefix = filename.substr(0, marker);
     const auto suffix = filename.substr(marker + country_marker.size());
-    const auto uppercase = [](char ch) { return ch >= 'A' && ch <= 'Z'; };
     for (const auto& entry : fs::directory_iterator(root)) {
         const auto name = path_text_utf8(entry.path().filename());
         if (name.size() != prefix.size() + 2 + suffix.size() || !name.starts_with(prefix) || !name.ends_with(suffix)) {
             continue;
         }
         const auto code = name.substr(prefix.size(), 2);
-        if (!uppercase(code[0]) || !uppercase(code[1])) { continue; }
+        if (!hub::valid_message_country(code)) { continue; }
         result.files.emplace(code, read_named(name));
     }
     if (result.files.empty()) { throw std::invalid_argument("No country-specific message files found"); }

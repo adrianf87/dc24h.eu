@@ -37,8 +37,11 @@ Show hub information, your session or live hub statistics.	Show hub information,
 motd shows the message of the day. limits shows your share limits.	motd shows the message of the day. limits shows your share limits.
 session shows your connection details. chat shows current chat restrictions.	session shows your connection details. chat shows current chat restrictions.
 capacity shows reserved and available slots. peaks shows records since hub startup.	capacity shows reserved and available slots. peaks shows records since hub startup.
-notices [list | on [command] | off [command] | reset] controls optional announcements for this session.	notices [list | on [command] | off [command] | reset] controls optional announcements for this session.
-Use !hubinfo notices [list | on [command] | off [command] | reset].	Use !hubinfo notices [list | on [command] | off [command] | reset].
+notices [list | on [command] | off [command] | preview <command> | snooze <minutes> | reset] controls optional announcements for this session.	notices [list | on [command] | off [command] | preview <command> | snooze <minutes> | reset] controls optional announcements for this session.
+Use !hubinfo notices [list | on [command] | off [command] | preview <command> | snooze <minutes> | reset].	Use !hubinfo notices [list | on [command] | off [command] | preview <command> | snooze <minutes> | reset].
+Use !hubinfo notices snooze <minutes> from 1 to 1440.	Use !hubinfo notices snooze <minutes> from 1 to 1440.
+Announcement preview	Announcement preview
+Announcements resume in	Announcements resume in
 Optional announcement preferences reset.	Optional announcement preferences reset.
 Optional announcements for this session	Optional announcements for this session
 No optional announcements for your role.	No optional announcements for your role.
@@ -286,6 +289,25 @@ Use !messages preview-topic <command> [topic] to preview a topic announcement.	U
 This message action does not run on topic changes.	This message action does not run on topic changes.
 Invalid sample hub topic.	Invalid sample hub topic.
 Topic change preview	Topic change preview
+Available for some countries	Available for some countries
+Country preview	Country preview
+Schedule window (UTC)	Schedule window (UTC)
+Set schedule_window to UTC hours such as 08:00-22:00 or append @MO,WE to pick opening days.	Set schedule_window to UTC hours such as 08:00-22:00 or append @MO,WE to pick opening days.
+Message source reloaded.	Message source reloaded.
+Queued / eligible in last run	Queued / eligible in last run
+Missing message file	Missing message file
+Message could not be rendered	Message could not be rendered
+Blocked by chat settings	Blocked by chat settings
+Output queue refused the message	Output queue refused the message
+Last delivery run was interrupted.	Last delivery run was interrupted.
+This message action has no server file.	This message action has no server file.
+Use !messages reload-source <command>.	Use !messages reload-source <command>.
+Use !messages reload-source <command> to reload the files for one action.	Use !messages reload-source <command> to reload the files for one action.
+Use !messages check-draft <JSON> to check a draft.	Use !messages check-draft <JSON> to check a draft.
+Flag 1024 selects the broadcast file by recipient country when the file name contains %[CC].	Flag 1024 selects the broadcast file by recipient country when the file name contains %[CC].
+This message action has no country-specific broadcast.	This message action has no country-specific broadcast.
+Use !messages preview-country <command> <country code>.	Use !messages preview-country <command> <country code>.
+Use !messages preview-country <command> <country code> to preview a localized broadcast.	Use !messages preview-country <command> <country code> to preview a localized broadcast.
 Use !messages run-timer <command>.	Use !messages run-timer <command>.
 Use !messages run-timer <command> to send a scheduled message now.	Use !messages run-timer <command> to send a scheduled message now.
 This message action is in its broadcast cooldown.	This message action is in its broadcast cooldown.

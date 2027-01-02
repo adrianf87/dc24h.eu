@@ -86,7 +86,20 @@ Operacje `hub.language.get` i `hub.language.set` pod tym samym publicznym adrese
 
 Wyślij `hub.welcome.get` lub `hub.welcome.set` z polem `role` na `POST /stage4/v1/admin`. Przy zapisie dodaj `message` i odczytaną wcześniej wartość w `expected`. Pusty ciąg w tych polach oznacza dziedziczenie ogólnego powitania. Zapis ze starszą wartością zwraca 409. Obie operacje wymagają uprawnienia `configuration.manage` i zwracają `data.role`, `data.message` (tekst lub `null`) i `data.editable`. Prywatny endpoint `POST /api/v1/stage4/hub/welcome` przyjmuje te same pola w formularzu ze skrótem sesji. [Powitania według rangi](HUB_COMMANDS.md#powitania-według-rangi)
 
-Reguły wiadomości korzystają z endpointu `POST /stage4/v1/admin` z weryfikacją CSRF sesji. Użyj `hub.messages.list`, aby odczytać bieżące reguły, rewizję, dostęp do edycji oraz komendy z niedostępnymi plikami serwera. Operacje `hub.messages.add` i `hub.messages.set` przyjmują pola `command, definition, description, sender, minimum, maximum, flags, interval_seconds, expected`. Operacje `hub.messages.delete`, `hub.messages.pause` i `hub.messages.resume` przyjmują pola `command` i `expected`. Operacja `hub.messages.copy` przyjmuje `source`, `command` i `expected`. Operacja odczytu `hub.messages.check` przyjmuje `command` i zwraca `data.command`, `data.warnings` oraz `data.truncated`. Odpowiedź zawiera do 24 uwag, a `truncated` wskazuje pominięcie kolejnych. Uwagi zawierają `code`, `field` i `variable`, a dla wariantu pliku oznaczonego kodem kraju lub kodem zapasowym `XX` także `country`. Wartość expected to rewizja z ostatniego odczytu. Konflikt zwraca 409. Każda operacja wymaga uprawnienia `configuration.manage`. Prywatny endpoint `POST /api/v1/stage4/hub/messages` przyjmuje pola formularza i skrót sesji. [Reguły wiadomości huba](HUB_COMMANDS.md#reguły-wiadomości-huba)
+Reguły wiadomości korzystają z `POST /stage4/v1/admin` z weryfikacją CSRF sesji i uprawnieniem `configuration.manage`. Prywatny endpoint `POST /api/v1/stage4/hub/messages` przyjmuje pola formularza i skrót sesji. `hub.messages.list` zwraca reguły, rewizję, dostępność edycji i komendy z niedostępnymi plikami serwera. W polu `expected` podaj ostatnio odczytaną rewizję. Konflikt zwraca 409.
+
+| Operacja | Pola i wynik |
+| --- | --- |
+| `hub.messages.add`, `hub.messages.set` | `command`, `definition`, `description`, `sender`, `minimum`, `maximum`, `flags`, `interval_seconds`, `expected` i opcjonalne okno UTC `schedule_window`, np. `08:00-22:00` lub `08:00-22:00@MO,WE` |
+| `hub.messages.delete`, `hub.messages.pause`, `hub.messages.resume`, `hub.messages.reload_source` | `command` i `expected` |
+| `hub.messages.copy` | `source`, `command` i `expected` |
+| `hub.messages.check` | `command` wskazuje zapisany szablon i wczytane pliki |
+| `hub.messages.check_draft` | Pola definicji reguły do `interval_seconds` oraz opcjonalne `schedule_window`. Sprawdza szkic i pliki obecne na dysku |
+| `hub.messages.preview_draft` | Pola jak w `hub.messages.check_draft`. Zwraca `command` i podgląd szkicu w `message` z aktualnymi danymi huba i domyślnym plikiem. Niedostępny podgląd ma wartość null |
+| `hub.messages.status` | `command` i `expected`. Zwraca harmonogram i przerwę w sekundach, liczby odbiorców, ostatnie wykonanie z przyczynami pominięć i sumaryczne liczniki wysyłek jako napisy dziesiętne |
+| `hub.messages.preview` | `command`, `expected`, `topic` i `country`. Puste `topic` używa bieżącego tematu, a puste `country` pliku domyślnego. Wynik zawiera `command` i `message`, które ma wartość null przy niedostępnym podglądzie |
+
+Wynik sprawdzenia szablonu zawiera `command`, `warnings`, `truncated` i wykaz źródeł `source` z polami `kind`, `available` i `countries`. Każda uwaga zawiera `code`, `field` i `variable`. Dla wariantu krajowego lub zapasowego `XX` pojawia się też `country`. Odpowiedź zawiera do 24 uwag. Wartość true w `truncated` informuje o kolejnych uwagach. Podgląd z pliku krajowego zwraca też użyty wariant w `file_variant`. [Reguły wiadomości huba](HUB_COMMANDS.md#reguły-wiadomości-huba)
 
 alpha-0.8.11 dodaje obiekt `dashboard` w tej samej odpowiedzi. Stałe pola i strona WebAdmin są opisane w [Panelu WebAdmin](WEBADMIN_DASHBOARD.md). Powyższy przykład JSON ma kształt alpha-0.4.4 i nie wymienia późniejszych obiektów.
 

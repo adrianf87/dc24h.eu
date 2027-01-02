@@ -256,7 +256,7 @@ test("message actions support bilingual editing, stale writes and deletion", asy
   const csrf = "a".repeat(64);
   const settings = { revision: "1".repeat(64), editable: true, unavailable: [],
     rules: [] as { command: string; definition: string; description: string; sender: string; minimum: string;
-      maximum: string; flags: number; interval_seconds: number }[] };
+      maximum: string; flags: number; interval_seconds: number; schedule_window?: string }[] };
   const writes: string[] = [];
   let refuseEdit = true;
   await page.route("**/stage4/v1/**", async route => {
@@ -272,6 +272,29 @@ test("message actions support bilingual editing, stale writes and deletion", asy
         return route.fulfill({ json: { schema: 1, data: { command: "+example", truncated: false,
           warnings: ["PL", "XX"].map(country => ({ code: "timer_variable", field: "text", variable: "NICK", country })) } } });
       }
+      if (operation === "hub.messages.check_draft" || operation === "hub.messages.preview_draft") {
+        expect(expected).toBeUndefined();
+        expect(rule).toMatchObject({ command: "+rules", definition: "rules_%[CC].txt", flags: "1632", interval_seconds: "60",
+          schedule_window: "22:00-03:00@MO,TU,WE,TH,FR" });
+        if (operation === "hub.messages.preview_draft") {
+          return route.fulfill({ json: { schema: 1, data: { command: "+rules", message: "Niezapisany regulamin.", file_variant: "XX" } } });
+        }
+        return route.fulfill({ json: { schema: 1, data: { command: "+rules", truncated: false, warnings: [],
+          source: { kind: "country_files", available: true, countries: ["PL", "XX"] } } } });
+      }
+      if (operation === "hub.messages.status") {
+        expect(expected).toBe(settings.revision);
+        expect(rule).toEqual({ command: "+rules" });
+        return route.fulfill({ json: { schema: 1, data: { command: "+rules", paused: false, source: "available",
+          executions: "2", queued_deliveries: "3", next_run_seconds: 24, cooldown_seconds: 0,
+          last_run: { trigger: "timer", seconds_ago: 36, eligible: 3, queued: 2, completed: true, failures: { missing_source: 1 } },
+          audience: { eligible: 3, muted: 0 } } } });
+      }
+      if (operation === "hub.messages.preview") {
+        expect(expected).toBe(settings.revision);
+        expect(rule).toEqual({ command: "+rules", topic: "Próba", country: "PL" });
+        return route.fulfill({ json: { schema: 1, data: { command: "+rules", message: "Witaj, temat to Próba.", file_variant: "PL" } } });
+      }
       if (operation !== "hub.messages.list") {
         writes.push(operation);
         expect(expected).toBe(settings.revision);
@@ -284,19 +307,23 @@ test("message actions support bilingual editing, stale writes and deletion", asy
       }
       if (operation === "hub.messages.set") {
         if (refuseEdit) return route.fulfill({ status: 409, json: { error: "operation_refused" } });
-        expect(rule).toMatchObject({ command: "+rules", definition: "rules_%[CC].txt", flags: "608", interval_seconds: "60" });
+        expect(rule).toMatchObject({ command: "+rules", definition: "rules_%[CC].txt", flags: "1632", interval_seconds: "60",
+          schedule_window: "22:00-03:00@MO,TU,WE,TH,FR" });
         settings.rules = [{ ...rule, flags: Number(rule.flags), interval_seconds: Number(rule.interval_seconds) }];
         settings.revision = "3".repeat(64);
       }
       if (operation === "hub.messages.pause" || operation === "hub.messages.resume") {
         expect(rule).toEqual({ command: "+rules" });
         const paused = operation === "hub.messages.pause";
-        settings.rules[0].flags = paused ? 736 : 608;
+        settings.rules[0].flags = paused ? 1760 : 1632;
         settings.revision = (paused ? "4" : "5").repeat(64);
+      }
+      if (operation === "hub.messages.reload_source") {
+        expect(rule).toEqual({ command: "+rules" });
       }
       if (operation === "hub.messages.copy") {
         expect(rule).toEqual({ source: "+rules", command: "+example" });
-        settings.rules.push({ ...settings.rules[0], command: "+example", flags: 736 });
+        settings.rules.push({ ...settings.rules[0], command: "+example", flags: 1760 });
         settings.revision = "6".repeat(64);
       }
       if (operation === "hub.messages.delete") {
@@ -325,7 +352,29 @@ test("message actions support bilingual editing, stale writes and deletion", asy
   const save = page.getByRole("button", { name: "Zapisz regułę wiadomości", exact: true });
   await save.click();
   await expect(page.getByText("Zapisano zmianę.", { exact: true })).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Reguła wiadomości", exact: true })).toHaveValue("+rules");
+  const activeRule = page.getByRole("combobox", { name: "Reguła wiadomości", exact: true });
+  await expect(activeRule).toHaveValue("+rules");
+  const [exported] = await Promise.all([
+    page.waitForEvent("download"), page.getByRole("button", { name: "Pobierz zapisaną regułę" }).click(),
+  ]);
+  expect(exported.suggestedFilename()).toBe("dc24h-rules.json");
+  await activeRule.selectOption("");
+  await page.getByLabel("Wybierz szablon reguły").selectOption("rules");
+  await page.getByRole("button", { name: "Użyj szablonu" }).click();
+  await expect(page.getByLabel("Komenda czatu")).toHaveValue("+rules-2");
+  await expect(page.getByRole("checkbox", { name: "Utwórz jako wstrzymaną" })).toBeChecked();
+  const text = page.getByRole("textbox", { name: "Treść wiadomości", exact: true });
+  await expect(text).toHaveValue(/%\[HUBNAME\].*%\[NICK\]/);
+  const importJson = page.getByLabel("Wczytaj regułę z JSON");
+  await importJson.setInputFiles({ name: "invalid.json", mimeType: "application/json", buffer: Buffer.from('{"command":"+broken"}') });
+  await expect(page.getByRole("alert").filter({ hasText: "Wybierz plik JSON jednej reguły wiadomości" })).toBeVisible();
+  await expect(text).toHaveValue(/%\[HUBNAME\].*%\[NICK\]/);
+  await importJson.setInputFiles(await exported.path());
+  await expect(text).toHaveValue("Witaj %[NICK]\nRegulamin");
+  await expect(page.getByLabel("Komenda czatu")).toHaveValue("+rules-2");
+  await expect(page.getByLabel("Najwyższa ranga")).toHaveValue("vip");
+  await expect(page.getByRole("checkbox", { name: "Utwórz jako wstrzymaną" })).toBeChecked();
+  await activeRule.selectOption("+rules");
   const timer = async () => {
     await page.getByLabel("Źródło wiadomości").selectOption("file");
     await page.getByLabel("Nazwa pliku na serwerze").fill("rules_%[CC].txt");
@@ -333,9 +382,29 @@ test("message actions support bilingual editing, stale writes and deletion", asy
     await page.getByRole("checkbox", { name: "Wyślij po zalogowaniu" }).uncheck();
     await page.getByRole("checkbox", { name: "Wyślij do wszystkich w zakresie rang" }).check();
     await page.getByRole("checkbox", { name: "Wyślij po zmianie tematu huba" }).check();
+    await page.getByRole("checkbox", { name: "Dobierz plik wiadomości do kraju odbiorcy" }).check();
     await page.getByLabel("Powtarzaj co (sekundy)").fill("60");
+    await page.getByRole("checkbox", { name: "Ogranicz zaplanowaną wysyłkę do godzin UTC" }).check();
+    await page.getByLabel("Początek (UTC)").fill("22:00");
+    await page.getByLabel("Koniec (UTC)").fill("03:00");
+    await page.getByRole("checkbox", { name: "sobota", exact: true }).uncheck();
+    await page.getByRole("checkbox", { name: "niedziela", exact: true }).uncheck();
   };
   await timer();
+  await page.getByRole("button", { name: "Sprawdź szkic", exact: true }).click();
+  const check = page.getByRole("region", { name: "Sprawdzenie szablonu" });
+  await expect(check.getByRole("heading", { name: "Sprawdzenie szkicu" })).toBeVisible();
+  await expect(check.getByText("Dostępne warianty pliku PL, XX")).toBeVisible();
+  await page.getByRole("button", { name: "Pokaż podgląd szkicu", exact: true }).click();
+  const draftPreview = page.getByRole("region", { name: "Podgląd szkicu" });
+  await expect(draftPreview.getByText("Niezapisany regulamin.")).toBeVisible();
+  await expect(draftPreview.getByText("Wariant pliku XX")).toBeVisible();
+  await page.getByLabel("Powtarzaj co (sekundy)").fill("0");
+  await expect(check).toHaveCount(0);
+  await expect(draftPreview).toHaveCount(0);
+  await page.getByLabel("Powtarzaj co (sekundy)").fill("60");
+  await expect(page.getByLabel("Początek (UTC)")).toHaveValue("22:00");
+  await expect(page.getByRole("checkbox", { name: "sobota", exact: true })).not.toBeChecked();
   await save.click();
   await expect(page.getByText("Reguły wiadomości się zmieniły. Odśwież listę przed ponowną próbą.")).toBeVisible();
   await page.getByRole("button", { name: "Odśwież", exact: true }).click();
@@ -344,7 +413,20 @@ test("message actions support bilingual editing, stale writes and deletion", asy
   await timer();
   await save.click();
   await expect(page.getByText("Zapisano zmianę.", { exact: true })).toBeVisible();
+  await page.getByText("Stan i podgląd wiadomości", { exact: true }).click();
+  await page.getByRole("button", { name: "Odczytaj stan huba" }).click();
+  await expect(page.getByRole("definition").filter({ hasText: "24" })).toBeVisible();
+  await expect(page.getByText("Brak pliku wiadomości", { exact: true })).toBeVisible();
+  await page.getByLabel("Przykładowy temat").fill("Próba");
+  await page.getByLabel("Przykładowy kod kraju").fill("pl");
+  await page.getByRole("button", { name: "Pokaż zapisaną wiadomość" }).click();
+  await expect(page.getByLabel("Podgląd wiadomości", { exact: true })).toHaveText("Witaj, temat to Próba.");
+  await expect(page.getByText("Wariant pliku PL", { exact: true })).toBeVisible();
   await page.getByLabel("Notatka administratora").fill("Niezapisana notatka");
+  await page.getByRole("button", { name: "Wczytaj ponownie pliki serwera", exact: true }).click();
+  await expect(page.getByText("Ponownie wczytano pliki wiadomości.")).toBeVisible();
+  await expect(page.getByLabel("Notatka administratora")).toHaveValue("Niezapisana notatka");
+  await expect(page.getByLabel("Podgląd wiadomości", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Wstrzymaj regułę wiadomości", exact: true }).click();
   await expect(page.getByText("Ta reguła wiadomości jest wstrzymana.")).toBeVisible();
   await expect(page.getByLabel("Notatka administratora")).toHaveValue("Niezapisana notatka");
@@ -358,9 +440,13 @@ test("message actions support bilingual editing, stale writes and deletion", asy
   await expect(page.getByText("Ta reguła wiadomości jest wstrzymana.")).toBeVisible();
   await expect(page.getByLabel("Notatka administratora")).toHaveValue("");
   await expect(page.getByLabel("Powtarzaj co (sekundy)")).toHaveValue("60");
+  await expect(page.getByLabel("Początek (UTC)")).toHaveValue("22:00");
+  await expect(page.getByLabel("Koniec (UTC)")).toHaveValue("03:00");
+  await expect(page.getByRole("checkbox", { name: "piątek", exact: true })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "sobota", exact: true })).not.toBeChecked();
   await expect(page.getByRole("checkbox", { name: "Wyślij po zmianie tematu huba" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Dobierz plik wiadomości do kraju odbiorcy" })).toBeChecked();
   await page.getByRole("button", { name: "Sprawdź zapisany szablon", exact: true }).click();
-  const check = page.getByRole("region", { name: "Sprawdzenie szablonu" });
   await expect(check.getByRole("listitem")).toHaveText(["PL", "XX"].map(country =>
     `Treść wiadomości (${country}) – Harmonogram pozostawi tę zmienną w zapisanej postaci. %[NICK]`));
   await action.selectOption("+rules");
@@ -368,6 +454,6 @@ test("message actions support bilingual editing, stale writes and deletion", asy
   await page.getByRole("button", { name: "Usuń regułę wiadomości" }).click();
   await page.getByRole("button", { name: "Potwierdź usunięcie" }).click();
   await expect(page.getByRole("combobox", { name: "Reguła wiadomości", exact: true })).toHaveValue("");
-  expect(writes).toEqual(["hub.messages.add", "hub.messages.set", "hub.messages.set",
+  expect(writes).toEqual(["hub.messages.add", "hub.messages.set", "hub.messages.set", "hub.messages.reload_source",
     "hub.messages.pause", "hub.messages.resume", "hub.messages.copy", "hub.messages.delete"]);
 });

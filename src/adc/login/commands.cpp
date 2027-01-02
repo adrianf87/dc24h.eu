@@ -116,10 +116,12 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
         if (command == HubCommand::messages && has_arguments) {
             auto arguments = input.substr(first_argument);
             const auto operation = take_word(arguments);
-            if (operation == "preview" || operation == "preview-timer" || operation == "preview-topic") {
+            if (operation == "preview" || operation == "preview-timer" || operation == "preview-topic" ||
+                operation == "preview-country") {
                 auto mode = MessageActionPreview::manual;
                 if (operation == "preview-timer") { mode = MessageActionPreview::timer; }
                 if (operation == "preview-topic") { mode = MessageActionPreview::topic_change; }
+                if (operation == "preview-country") { mode = MessageActionPreview::country; }
                 preview_message_action(sender, arguments, now, mode);
                 return;
             }
@@ -227,7 +229,7 @@ void LoginHub::reply_hub_info(Peer& peer, std::string_view topic, accounts::Role
     }
     auto preference = topic;
     if (take_word(preference) == "notices") {
-        reply_message_notices(peer, preference, role);
+        reply_message_notices(peer, preference, role, now);
         return;
     }
     if (!topic.empty()) {

@@ -120,8 +120,14 @@ void message_action_generations_survive_profile_edits() {
         resumed.schedule_generation != paused.schedule_generation && resumed.lifetime_generation == initial.lifetime_generation);
     profile.set_message_action_paused(rule.command, false, revision());
     require(source() == resumed);
+    const auto original_revision = revision();
+    rule.schedule_window = hub::parse_message_schedule_window("22:00-02:00@FR,SA");
+    profile.set_message_action(rule.command, rule, revision());
+    const auto windowed = source();
+    require(windowed.rule == rule && windowed.lifetime_generation == resumed.lifetime_generation &&
+        windowed.schedule_generation != resumed.schedule_generation && original_revision != revision());
     reload_hub_files(settings, profile, hublist);
-    require(source() == resumed);
+    require(source() == windowed);
 
     profile.set_message_action(rule.command, std::nullopt, revision());
     profile.set_message_action(rule.command, rule, revision(), true);

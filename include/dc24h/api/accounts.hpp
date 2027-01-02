@@ -21,10 +21,12 @@ using LocalHostAdministration = std::function<std::string(const Request&, std::u
 // network listeners. All other account routes are unconditionally denied.
 [[nodiscard]] AccountHandler public_account_access_handler(database::Options options, security::RolePolicy roles = {});
 // The callback either runs on the reactor before returning, or is canceled.
-using LiveModerator = std::function<bool(std::function<void(adc::LoginHub&)>)>;
+using LiveHubCall = std::function<bool(std::function<void(adc::LoginHub&)>)>;
+using LiveModerator = LiveHubCall;
 [[nodiscard]] AccountHandler stage4_kick_handler(database::Options options, std::string instance,
     LiveModerator live, std::function<bool()> degraded);
-[[nodiscard]] AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> profile, database::Options options);
+[[nodiscard]] AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> profile, database::Options options,
+    LiveHubCall live = {});
 using RegistrationStatusProvider = std::function<std::shared_ptr<const hublist::RegistrationStatus>()>;
 [[nodiscard]] AccountHandler hublist_handler(std::shared_ptr<configuration::Hublist> config,
     database::Options options, RegistrationStatusProvider status);

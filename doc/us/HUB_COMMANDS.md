@@ -17,6 +17,8 @@ Enter commands in the main chat of an ADC or ADCS client. Send any `!` command d
 | `!hubinfo notices` | Read your session's preference for optional announcements. Available to everyone. | Available in hub chat. |
 | `!hubinfo notices list` | Show the optional announcements for your role and their current state. Available to everyone. | Available in hub chat. |
 | `!hubinfo notices on\|off [command]` | Turn all optional announcements or an individual announcement on or off for this session. Available to everyone. | Available in hub chat. |
+| `!hubinfo notices snooze <minutes>` | Suppress optional announcements for 1 to 1440 minutes during the current session. | Available in hub chat. |
+| `!hubinfo notices preview <command>` | Read a private preview of an optional announcement available to your role. | Available in hub chat. |
 | `!hubinfo notices reset` | Enable optional announcements and clear individual mutes for the current session. | Available in hub chat. |
 | `!sysinfo` | Operating system, kernel, architecture, logical CPUs, RAM, system uptime and process memory. Owner only. | `GET /stage4/v1/hub/status` exposes hub process metrics. Host information is available in hub chat. |
 | `!webadmin get config` or `!webadmin` | Show the current values of editable WebAdmin settings. Owner only. | `GET /stage4/v1/hub/status`, the `hublist.status` and `certificates.status` operations, `session.idle.get` and `GET /stage4/v1/tls/renewal`. |
@@ -32,7 +34,7 @@ Enter commands in the main chat of an ADC or ADCS client. Send any `!` command d
 | `+tempban <target> <seconds> [reason]` | Create a ban for 1 to 31536000 seconds. The rules for `+ban` apply. | `bans.create` with `expiry` in `duration:<seconds>` format. |
 | `+unban <ban-id>` | Revoke a ban by ID. Requires ban moderation permissions. | `bans.revoke` takes the `id` and `revision` from `bans.list`. |
 
-Each login starts with optional announcements enabled. Turning them off for the entire session takes precedence over individual preferences. Turning them back on restores your individual preferences for that session.
+Each login starts with optional announcements enabled. Turning them off for the entire session takes precedence over individual preferences. A snooze temporarily suppresses optional announcements and keeps individual preferences. `!hubinfo notices on` ends a snooze early. A preview uses your session and country variant even if the announcement is muted.
 
 Targets for `+ban` and `+tempban` can be a nickname, `account:<id>`, `cid:<CID>` or `ip:<address>`. Web API takes a `kind` of `account`, `cid` or `ip` and the value in `subject`. Moderation role and target rules apply. [Live bans](LIVE_BANS.md)
 
@@ -68,19 +70,32 @@ Open **Settings → Message actions** in the authenticated WebAdmin. Staff with 
 | `!messages preview +rules [arguments]` | Privately preview the rendered text as Owner |
 | `!messages preview-timer +rules` | Preview the scheduled message using its actorless context |
 | `!messages preview-topic +rules [topic]` | Preview the announcement with a sample topic or the current topic |
+| `!messages preview-country +rules PL` | Preview the country variant of a localized broadcast using hub context |
 | `!messages run-timer +rules` | Send a scheduled message immediately and show how many deliveries were queued |
 | `!messages check +rules` | Check variables in the saved text, sender label and loaded files |
+| `!messages check-draft <JSON>` | Check a rule definition and its files before saving |
+| `!messages reload-source +rules` | Reload the server files for one saved action |
 | `!messages help` | Show flags and variables |
 
 The manual preview uses the Owner's session and the sample arguments supplied with the command. The topic preview lets you see the announcement before saving a new topic. Broadcast previews apply the same data filtering as live broadcasts. Previews work for paused actions and the bot sends the result privately.
 
 A pause is saved with the profile and survives a restart. Paused actions disappear from `!help`. After a resume, the first scheduled run waits one full interval. In WebAdmin you can pause or resume a saved action and create a new action in the paused state.
 
+The new-action form offers templates for rules on request, hourly hub statistics and topic announcements. A template fills a paused draft that you can edit and check before saving.
+
+Use **Download saved rule** to export one rule as JSON. In the new-action form, **Import a rule from JSON** loads the file as a paused draft and picks an available command name. For a file-backed rule, place the corresponding `.txt` files in the destination hub's `messages` folder.
+
 A copy inherits the saved rule's text, roles, schedule and delivery settings. A file-backed copy references the same file name. Give it a new command name, check its preview, then resume it.
 
 `!messages check` and **Check saved template** in WebAdmin flag issues such as misspelled variables, disabled substitution, variables omitted from broadcasts and missing fallback files. Warnings for file variants include the country code or `XX` for the fallback file.
 
+Use **Check draft** in WebAdmin or `!messages check-draft` in hub chat to review unsaved text, sender labels and server file sources. The WebAdmin check lists available country codes and the `XX` fallback. **Preview draft** renders the unsaved rule with live hub data and displays the file variant it used. Draft operations read the files currently on disk. A saved template check reports the versions already loaded by the hub.
+
+Use **Reload server files** or `!messages reload-source` to update one action after editing its files on the server. The hub replaces the loaded text once the new files pass validation. You can reload a copy of the action independently.
+
 `!messages status` shows counters for the current hub instance. Executions count attempts to prepare the message. Queued deliveries count each recipient for whom the hub accepted a message into its output queue. Selecting one command also shows whether its source is available, how long ago it last ran and the remaining broadcast cooldown. For a broadcast, it counts current sessions matching the delivery settings and eligible sessions that muted the announcement.
+
+Open **Live status and preview** for a saved action in WebAdmin to read the current schedule, delivery counters, audience and last execution. The latest run counts skipped deliveries by cause, including missing files, rendering failures, chat policy and output rejection. The preview renders the saved rule with hub data. You can enter a sample topic and, for eligible file rules, a country code.
 
 `!messages run-timer` uses an enabled schedule, the configured roles, recipient preferences and the broadcast cooldown. When at least one delivery is queued, the next scheduled run starts one interval later.
 
@@ -99,10 +114,13 @@ Add the values to combine options. A value of **0** sends an individual main-cha
 | 128 | Pause the action until it is resumed |
 | 256 | Let recipients mute the announcement with `!hubinfo notices off`. Requires flag 64 |
 | 512 | Announce a change to the hub topic. Requires flag 64 |
+| 1024 | Choose a broadcast file by each recipient's country. Requires flag 64 and `%[CC]` in the server file name |
 
 Topic changes use the new `%[HUBTOPIC]` and the hub context. Caller variables stay as written. The configured role range selects the recipients.
 
 Give **interval_seconds** a value from 10 to 604800 to repeat a broadcast. Use 0 for no timer. The first message is due one interval after the hub starts or the schedule changes. The hub resumes the cadence after a restart without replaying missed deliveries. Manual and event-driven broadcasts have a 10-second cooldown per action.
+
+Use **Limit scheduled sends to UTC hours** or set **schedule_window** to a range such as `08:00-22:00`. By default the window opens every day. Add weekdays after `@` to select specific days, for example `22:00-03:00@MO,TU,WE,TH,FR`. An overnight window belongs to the day it opens, so Friday's window stays open until 03:00 Saturday. A timer that expires outside the window waits until the next opening, sends once and resumes its interval. The opening time is included and the closing time is excluded. On-demand sends and other triggers can run at any hour.
 
 This creates a private response that shows the caller's nickname.
 
@@ -119,7 +137,9 @@ With flag 32, write variable names as **%[NAME]**. Unknown names are left as wri
 | Chat input | PARALL for all arguments, PAR1 for the first argument, END1 for the full input |
 | UTC date and time | DD, MM, YY, HH, mm, ss |
 
-CLASS uses the hub's role rank. HOST returns the numeric address known to the hub. Country and city use the installed GeoLite2 databases. VERSION_DATE is the build date. A timer has no caller, so caller and chat-input variables stay as written. Broadcasts initiated by a login or command omit the caller's IP, location, connection TLS version, and chat arguments. Country-specific broadcasts use the XX file.
+CLASS uses the hub's role rank. HOST returns the numeric address known to the hub. Country and city use the installed GeoLite2 databases. VERSION_DATE is the build date. A timer has no caller, so caller and chat-input variables stay as written. Broadcasts initiated by a login or command omit the caller's IP, location, connection TLS version, and chat arguments.
+
+A broadcast from `rules_%[CC].txt` uses `rules_XX.txt` by default. Enable flag 1024 or select **Choose a message file for each recipient's country** to send `rules_PL.txt` to recipients with a GeoLite2 country of PL. Recipients with an unknown country or no matching file get `rules_XX.txt` when it is available. If XX is missing, only recipients with a matching file receive the announcement. Country selection affects the file used for rendering. The contents follow the same variable rules and recipient preferences as other broadcasts.
 
 MAX_USERS is the current global user limit. FREE_USER_SLOTS counts the slots left after accounting for identified session reservations. TOTAL_FILES sums file counts declared by online users.
 

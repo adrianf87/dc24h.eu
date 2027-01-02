@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { parseIdentitySummary, publicBackend } from "../server/public-backend.ts";
 import { ACCESS_ROUTES } from "../src/lib/access.ts";
-import { messageFlags, parseMessageActionCheck, parseMessageActions } from "../src/lib/message-actions.ts";
+import { messageFlags, parseMessageActionCheck, parseMessageActionStatus, parseMessageActions } from "../src/lib/message-actions.ts";
 import { PERMISSION_KEYS } from "../src/lib/roles.ts";
 import { snapshot } from "./fixtures.ts";
 
@@ -22,6 +22,15 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
   const messageResponse = { rules: [messageRule], revision: "a".repeat(64), editable: true, unavailable: [] };
   const messageForm = { ...messageRule, flags: "50", interval_seconds: "0", expected: "b".repeat(64) };
   const checkResponse = { command: "+rules", warnings: [], truncated: false };
+  const draftFields = { ...messageRule, command: "+news", definition: "news_%[CC].txt", interval_seconds: "0",
+    flags: String(messageFlags.broadcast | messageFlags.localizedBroadcast) };
+  const draftCheckResponse = { command: "+news", warnings: [], truncated: false,
+    source: { kind: "country_files", available: true, countries: ["PL", "XX"] } };
+  const draftPreviewResponse = { command: "+news", message: "News Message Hub", file_variant: "XX" };
+  const liveResponse = { command: "+rules", paused: false, source: "available", next_run_seconds: null,
+    cooldown_seconds: null, executions: "1", queued_deliveries: "1", audience: null,
+    last_run: { trigger: "manual", seconds_ago: 8, eligible: 1, queued: 1, completed: true, failures: {} } };
+  const previewResponse = { command: "+rules", message: "Cześć & witaj!\n%[NICK]" };
   const copyResponse = { ...messageResponse, revision: "4".repeat(64), rules: [
     messageRule, { ...messageRule, command: "+draft", flags: messageRule.flags | messageFlags.paused },
   ] };
@@ -114,6 +123,16 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
           assert.deepEqual(fields, { operation: "hub.messages.check", command: "+rules", session_digest: "e".repeat(64) });
           res.end(JSON.stringify(checkResponse)); return;
         }
+        if (fields.operation === "hub.messages.check_draft" || fields.operation === "hub.messages.preview_draft") {
+          assert.deepEqual(fields, { ...draftFields, operation: fields.operation, session_digest: "e".repeat(64) });
+          res.end(JSON.stringify(fields.operation === "hub.messages.check_draft" ? draftCheckResponse : draftPreviewResponse)); return;
+        }
+        if (fields.operation === "hub.messages.status" || fields.operation === "hub.messages.preview") {
+          const preview = fields.operation === "hub.messages.preview";
+          assert.deepEqual(fields, { operation: fields.operation, command: "+rules", expected: messageResponse.revision,
+            session_digest: "e".repeat(64), ...(preview ? { topic: "Sample topic", country: "" } : {}) });
+          res.end(JSON.stringify(preview ? previewResponse : liveResponse)); return;
+        }
         if (fields.operation === "hub.messages.copy") {
           assert.deepEqual(fields, { operation: "hub.messages.copy", source: "+rules", command: "+draft",
             expected: messageResponse.revision, session_digest: "e".repeat(64) });
@@ -198,6 +217,15 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
     assert.deepEqual(await adapter.adminOperation("hub.messages.add", messageForm, "e".repeat(64)), messageResponse);
     assert.deepEqual(await adapter.adminOperation("hub.messages.check", { command: "+rules" }, "e".repeat(64)),
       checkResponse);
+    assert.deepEqual(await adapter.adminOperation("hub.messages.check_draft", draftFields, "e".repeat(64)),
+      draftCheckResponse);
+    assert.deepEqual(await adapter.adminOperation("hub.messages.preview_draft", draftFields, "e".repeat(64)),
+      draftPreviewResponse);
+    const selection = { command: "+rules", expected: messageResponse.revision };
+    assert.deepEqual(await adapter.adminOperation("hub.messages.status", selection, "e".repeat(64)), liveResponse);
+    assert.deepEqual(await adapter.adminOperation("hub.messages.preview", { ...selection, topic: "Sample topic", country: "" },
+      "e".repeat(64)), previewResponse);
+    assert.throws(() => parseMessageActionStatus({ ...liveResponse, last_run: { ...liveResponse.last_run, queued: 2 } }));
     assert.deepEqual(await adapter.adminOperation("hub.messages.copy",
       { source: "+rules", command: "+draft", expected: messageResponse.revision }, "e".repeat(64)), copyResponse);
     roleRevoked = true;

@@ -54,6 +54,7 @@ void HubProfile::assign_message_action_generations(hub::Profile& next, const hub
         } else {
             source.lifetime_generation = old->lifetime_generation;
             const bool same_schedule = source.rule.interval_seconds == old->rule.interval_seconds &&
+                source.rule.schedule_window == old->rule.schedule_window &&
                 source.rule.is_paused() == old->rule.is_paused();
             source.schedule_generation = same_schedule ? old->schedule_generation : generation();
         }
@@ -153,6 +154,35 @@ std::shared_ptr<const hub::Profile> HubProfile::copy_message_action(std::string_
         copy.rule.flags |= hub::paused;
         actions.emplace(std::string(command), std::move(copy));
     });
+}
+
+hub::MessageActionSource HubProfile::inspect_message_action(hub::MessageAction rule) const {
+    if (!profile_editable()) { throw std::invalid_argument("Message actions are read-only"); }
+    return load_message_action(parse_message_action(message_action_json(rule)), filename_, false);
+}
+
+std::shared_ptr<const hub::Profile> HubProfile::reload_message_action_source(std::string_view command,
+                                                                            std::string_view expected) {
+    if (!profile_editable() || !hub::valid_message_command(command)) { throw std::invalid_argument("Invalid message action"); }
+    std::lock_guard lock(write_mutex_);
+    const auto previous = get();
+    const auto* actions = previous->message_actions.get();
+    if (!actions || message_actions_revision(actions) != expected) { throw StaleReview(); }
+    const auto found = actions->find(command);
+    if (found == actions->end()) { throw StaleReview(); }
+    const auto& existing = found->second;
+    if (existing.rule.flags & hub::inline_text) { throw std::invalid_argument("Message action has no server file"); }
+    auto replacement = load_message_action(existing.rule, filename_, true);
+    if (replacement.files == existing.files) { return previous; }
+    replacement.lifetime_generation = existing.lifetime_generation;
+    replacement.schedule_generation = existing.schedule_generation;
+    auto updated = *previous;
+    auto loaded = *actions;
+    loaded.at(found->first) = std::move(replacement);
+    updated.message_actions = std::make_shared<const hub::MessageActions>(std::move(loaded));
+    auto published = std::make_shared<const hub::Profile>(std::move(updated));
+    std::atomic_store(&current_, published);
+    return published;
 }
 
 std::shared_ptr<const hub::Profile> HubProfile::edit_message_actions(std::string_view expected,

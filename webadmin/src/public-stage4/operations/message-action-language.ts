@@ -29,3 +29,17 @@ export const plPL = {
   missingFile: "Plik serwera jest niedostępny. Przywróć go i wczytaj ponownie konfigurację huba.",
   groups: { user: "Użytkownik", hub: "Hub", command: "Komenda", time: "Data i czas (UTC)" },
 };
+import { ApiError } from "./shared.tsx";
+
+
+export function messageActionError(error: unknown, writes: boolean, labels: typeof enUS) {
+  if (error instanceof ApiError) {
+    if (error.code === "invalid_message_action") return labels.invalid;
+    if (error.status === 401) return labels.expired;
+    if (error.status === 409) return labels.stale;
+    if (error.status === 429) return labels.limited;
+    if (error.outcomeUnknown) return labels.unknown;
+    if ([400, 403, 404].includes(error.status)) return labels.denied;
+  }
+  return writes ? labels.unknown : labels.unavailable;
+}

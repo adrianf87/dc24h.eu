@@ -86,7 +86,20 @@ Use `hub.language.get` or `hub.language.set` at the same public endpoint to read
 
 Send `hub.welcome.get` or `hub.welcome.set` with `role` to `POST /stage4/v1/admin`. A write also supplies `message` and the value reviewed in `expected`. Use an empty string in either field to represent the general welcome. A stale write returns 409. Both operations require `configuration.manage` and return `data.role`, `data.message` (text or `null`) and `data.editable`. The private live endpoint uses the same fields as a form with a session digest at `POST /api/v1/stage4/hub/welcome`. [Welcome by role](HUB_COMMANDS.md#welcome-by-role)
 
-Message actions use the staff endpoint `POST /stage4/v1/admin` with session CSRF validation. Use `hub.messages.list` to read the current rules, revision, editability, and commands whose server files are unavailable. Use `hub.messages.add` or `hub.messages.set` with `command, definition, description, sender, minimum, maximum, flags, interval_seconds, expected`. The `hub.messages.delete`, `hub.messages.pause`, and `hub.messages.resume` operations use `command` and `expected`. The `hub.messages.copy` operation also takes `source`. The read operation `hub.messages.check` takes `command` and returns `data.command`, `data.warnings` and `data.truncated`. The result includes up to 24 warnings, and `truncated` indicates that the hub omitted additional warnings. Warnings include `code`, `field` and `variable`, plus `country` when they apply to a country-specific file or the `XX` fallback. The expected value is the revision from the last read. A conflict returns 409. All operations require `configuration.manage`. The private live endpoint is `POST /api/v1/stage4/hub/messages` and accepts form fields and a session digest. [Hub message actions](HUB_COMMANDS.md#hub-message-actions)
+Message actions use `POST /stage4/v1/admin` with session CSRF validation and the `configuration.manage` permission. The private endpoint `POST /api/v1/stage4/hub/messages` accepts form fields and a session digest. `hub.messages.list` returns the rules, revision, editability and commands with unavailable server files. Use the latest revision wherever an operation accepts `expected`. A conflict returns 409.
+
+| Operation | Fields and result |
+| --- | --- |
+| `hub.messages.add`, `hub.messages.set` | `command`, `definition`, `description`, `sender`, `minimum`, `maximum`, `flags`, `interval_seconds`, `expected` and optional UTC `schedule_window` such as `08:00-22:00` or `08:00-22:00@MO,WE` |
+| `hub.messages.delete`, `hub.messages.pause`, `hub.messages.resume`, `hub.messages.reload_source` | `command` and `expected` |
+| `hub.messages.copy` | `source`, `command` and `expected` |
+| `hub.messages.check` | `command` for the saved template and loaded files |
+| `hub.messages.check_draft` | Rule definition fields through `interval_seconds`, plus optional `schedule_window`. Validates the draft and reads the files currently on disk |
+| `hub.messages.preview_draft` | Same fields as `hub.messages.check_draft`. Returns `command` and the draft `message` rendered with live hub data and the default file, or null when unavailable |
+| `hub.messages.status` | `command` and `expected`. Returns live schedule and cooldown in seconds, audience counts, the last run with delivery failures by reason, and cumulative delivery counters as decimal strings |
+| `hub.messages.preview` | `command`, `expected`, `topic` and `country`. An empty `topic` uses the current topic. An empty `country` uses the default file. The result contains `command` and `message`, with a null message when the preview is unavailable |
+
+Template checks return `command`, `warnings`, `truncated` and a `source` inventory with `kind`, `available` and `countries`. Each warning has `code`, `field`, and `variable`, with `country` for a country file or the `XX` fallback. Checks return up to 24 warnings. A true `truncated` indicates more warnings. A preview from a country file also returns the `file_variant` it used. [Hub message actions](HUB_COMMANDS.md#hub-message-actions)
 
 alpha-0.8.11 adds a `dashboard` object on this same response. Its fixed fields and the WebAdmin page are specified in [WebAdmin Dashboard](WEBADMIN_DASHBOARD.md). The JSON example above is the alpha-0.4.4 shape and does not list later objects.
 

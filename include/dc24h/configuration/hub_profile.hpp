@@ -30,6 +30,8 @@ public:
         std::string_view expected);
     std::shared_ptr<const hub::Profile> copy_message_action(std::string_view source, std::string_view command,
         std::string_view expected);
+    std::shared_ptr<const hub::Profile> reload_message_action_source(std::string_view command, std::string_view expected);
+    [[nodiscard]] hub::MessageActionSource inspect_message_action(hub::MessageAction rule) const;
     void update(hub::Profile profile);
     std::shared_ptr<const hub::Profile> edit(const std::function<void(hub::Profile&)>& change);
 private:

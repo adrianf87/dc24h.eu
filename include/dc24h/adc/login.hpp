@@ -18,6 +18,7 @@
 #include "dc24h/adc/inf_updates.hpp"
 #include "dc24h/adc/user_disconnect.hpp"
 #include "dc24h/adc/user_location.hpp"
+#include "dc24h/hub/message_action_status.hpp"
 #include "dc24h/users/session_manager.hpp"
 #include "dc24h/chat/core.hpp"
 #include "dc24h/adc/message_routing.hpp"
@@ -62,7 +63,14 @@ public:
     void transport_ready(Id id, users::TimePoint now = users::Clock::now(), std::string_view tls_version = {});
     void update_hub_profile(const hub::Profile& profile);
     void poll_command_bot();
-    void poll_message_actions(users::TimePoint now = users::Clock::now());
+    void poll_message_actions(users::TimePoint now = users::Clock::now(),
+        std::optional<std::chrono::system_clock::time_point> wall_now = {});
+    // Private administration calls run on the reactor, using the same profile as delivery.
+    [[nodiscard]] bool uses_message_actions(const std::shared_ptr<const hub::MessageActions>& actions) const noexcept;
+    [[nodiscard]] hub::MessageActionStatus message_action_status(const hub::MessageActionSource& source, users::TimePoint now,
+        std::chrono::system_clock::time_point wall_now = std::chrono::system_clock::now());
+    [[nodiscard]] std::string preview_hub_message(const hub::MessageActionSource& source, users::TimePoint now,
+        std::optional<std::string_view> topic = {}, std::string_view country = {}) const;
     void update_hublist(std::shared_ptr<const hublist::Settings> settings) noexcept;
     void update_chat(chat::Policy policy, std::optional<std::string> welcome, const std::optional<std::string>& motd);
     [[nodiscard]] hublist::Statistics hublist_statistics(users::TimePoint now = users::Clock::now()) const noexcept;
@@ -278,18 +286,28 @@ private:
     const hub::MessageActionSource* find_message_action(const Message& message, bool to_bot) const;
     void sync_message_actions(users::TimePoint now);
     void observe_message_statistics() noexcept;
-    void reply_message_notices(Peer& peer, std::string_view input, accounts::Role role);
-    [[nodiscard]] static bool receives_optional_broadcast(const Peer& peer, const hub::MessageActionSource& source) noexcept;
-    void run_message_actions(unsigned event, Peer* actor, std::string_view input, users::TimePoint now);
+    void reply_message_notices(Peer& peer, std::string_view input, accounts::Role role, users::TimePoint now);
+    [[nodiscard]] static bool receives_optional_broadcast(const Peer& peer, const hub::MessageActionSource& source,
+        users::TimePoint now) noexcept;
+    void run_message_actions(hub::MessageActionFlag event, Peer* actor, std::string_view input, users::TimePoint now);
     void route_message_action(const hub::MessageActionSource& source, Peer& peer, std::string_view input, users::TimePoint now);
     void reply_message_action_status(Peer& peer, std::string_view input, users::TimePoint now);
-    enum class MessageActionPreview { manual, timer, topic_change };
+    enum class MessageActionPreview { manual, timer, topic_change, country };
     void preview_message_action(Peer& peer, std::string_view input, users::TimePoint now, MessageActionPreview mode);
     void run_message_action_timer(Peer& peer, std::string_view input, users::TimePoint now);
-    [[nodiscard]] std::string render_message_action(const hub::MessageActionSource& source, const Peer* actor,
-        std::string_view input, users::TimePoint now, std::optional<std::string_view> topic_override = {}) const;
+    struct MessageActionContext {
+        const Peer* actor;
+        std::string_view input;
+        users::TimePoint now;
+        std::optional<std::string_view> topic_override{};
+        std::optional<std::size_t> active_users{};
+        std::chrono::system_clock::time_point wall_now{std::chrono::system_clock::now()};
+    };
+    struct RenderedMessageAction { std::string text; bool missing_source{}; };
+    [[nodiscard]] RenderedMessageAction render_message_action(const hub::MessageActionSource& source,
+        MessageActionContext& context, std::string_view broadcast_country = {}) const;
     std::size_t publish_message_action(const hub::MessageActionSource& source, Peer* actor, std::string_view input,
-        users::TimePoint now, bool scheduled = false);
+        users::TimePoint now, hub::MessageActionTrigger trigger);
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
     void relay(Peer& source, const std::shared_ptr<const PreparedFrame>& frame, bool include_source);
     void announce_departure(const Departure& departure, std::uint64_t recipient_cutoff);
@@ -326,7 +344,7 @@ private:
     std::unordered_map<Id, std::unique_ptr<Peer>> peers_;
     struct MessageActionRuntime {
         users::TimePoint due, next_broadcast;
-        std::optional<users::TimePoint> last_execution;
+        std::optional<hub::MessageActionRun> last_run;
         std::uint64_t executions{}, queued_deliveries{};
     };
     std::shared_ptr<const hub::MessageActions> live_message_actions_;

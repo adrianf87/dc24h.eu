@@ -131,6 +131,7 @@ struct LoginHub::Peer {
     bool quit_queued{false};
     bool hub_info_sent{};
     bool receive_optional_broadcasts{true};
+    users::TimePoint optional_broadcasts_snoozed_until{};
     std::vector<MutedAnnouncement> muted_announcements;
     unsigned rejection_status{};
     std::optional<chat::FloodGuard> anti_flood;
