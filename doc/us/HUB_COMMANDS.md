@@ -10,6 +10,10 @@ Enter commands in the main chat of an ADC or ADCS client. Send any `!` command d
 | `!hubinfo` | Hub name, description, topic, version, uptime, users and declared share. Available to everyone. | `GET /stage4/v1/hub/status` exposes the hub profile and metrics. |
 | `!hubinfo motd` | Show the current message of the day privately. Available to everyone. | Available in hub chat. |
 | `!hubinfo limits` | Show your role, declared share and effective minimum and maximum share in bytes. Available to everyone. | Available in hub chat. |
+| `!hubinfo session` | Show your protocol, TLS version, session duration, client and declared files and transfer slots. Available to everyone. | Available in hub chat. |
+| `!hubinfo chat` | Show whether your session can send public and private messages, whether the hub enables `/me` messages and the message size limit. Available to everyone. | Available in hub chat. |
+| `!hubinfo capacity` | Show hub and role slot reservations and headroom under the session, hub and role limits. Available to everyone. | Available in hub chat. |
+| `!hubinfo peaks` | Show current and peak online users and declared share, plus the current declared file count. Peaks are tracked since the instance started. Available to everyone. | Available in hub chat. |
 | `!sysinfo` | Operating system, kernel, architecture, logical CPUs, RAM, system uptime and process memory. Owner only. | `GET /stage4/v1/hub/status` exposes hub process metrics. Host information is available in hub chat. |
 | `!webadmin get config` or `!webadmin` | Show the current values of editable WebAdmin settings. Owner only. | `GET /stage4/v1/hub/status`, the `hublist.status` and `certificates.status` operations, `session.idle.get` and `GET /stage4/v1/tls/renewal`. |
 | `!webadmin get <key>` | Read one setting. Owner only. | Same reads as `!webadmin get config`. |
@@ -51,7 +55,10 @@ Open **Settings → Message actions** in the authenticated WebAdmin. Staff with 
 | `!messages add <JSON>` | Create a definition |
 | `!messages set <JSON>` | Update the definition for its command |
 | `!messages delete +rules` | Delete the definition |
+| `!messages preview +rules [arguments]` | Privately preview the rendered text as Owner |
 | `!messages help` | Show flags and variables |
+
+The preview uses the Owner's session and the sample arguments supplied with the command. Broadcast previews apply the same data filtering as live broadcasts. Previews leave configuration, schedules and announcement cooldowns intact.
 
 Command names start with **+** or **!**, followed by up to 31 ASCII letters, digits, underscores, or hyphens. Names are case-insensitive. The minimum and maximum roles apply to both the caller and the audience. Timed actions can be invoked manually by operators and higher roles within that range. Custom commands can also be sent privately to the hub bot.
 

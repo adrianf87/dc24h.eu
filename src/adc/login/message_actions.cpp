@@ -136,22 +136,41 @@ void LoginHub::route_message_action(const hub::MessageActionSource& source, Peer
     publish_message_action(source, &peer, input, now);
 }
 
-void LoginHub::publish_message_action(const hub::MessageActionSource& source, Peer* actor,
-                                      std::string_view input, users::TimePoint now) {
-    const auto role_of = [](const Peer& peer) {
-        const auto auth = peer.lifecycle.authentication();
-        return auth ? auth->role : accounts::Role::guest;
-    };
+void LoginHub::preview_message_action(Peer& peer, std::string_view input, users::TimePoint now) {
+    const auto first = input.find_first_not_of(' ');
+    if (first == input.npos) {
+        (void)reply_to_command(peer, "Use !messages preview <command> [arguments].");
+        return;
+    }
+    input.remove_prefix(first);
+    auto arguments = input;
+    const auto name = hub::canonical_message_command(take_word(arguments));
+    if (!hub::valid_message_command(name)) {
+        (void)reply_to_command(peer, "Use !messages preview <command> [arguments].");
+        return;
+    }
+    const auto& actions = limits_.hub_profile.message_actions;
+    if (actions) {
+        if (const auto found = actions->find(name); found != actions->end()) {
+            const auto text = render_message_action(found->second, &peer, input, now);
+            if (text.empty()) {
+                (void)reply_to_command(peer, "Message preview is unavailable.");
+                return;
+            }
+            auto reply = std::string(limits_.hub_profile.message("Message preview"));
+            reply += '\n';
+            reply += text;
+            (void)send_command_reply(peer, reply);
+            return;
+        }
+    }
+    (void)reply_to_command(peer, "Message action not found.");
+}
+
+std::string LoginHub::render_message_action(const hub::MessageActionSource& source, const Peer* actor,
+                                           std::string_view input, users::TimePoint now) const {
     const auto& rule = source.rule;
     const bool broadcast = (rule.flags & hub::broadcast) != 0;
-    const bool private_message = (rule.flags & hub::private_message) != 0;
-    if (actor && !allowed(rule, role_of(*actor))) { return; }
-    if (broadcast && actor) {
-        auto& next = message_action_timers_.at(rule.command).next_broadcast;
-        if (now < next) { return; }
-        next = now + std::chrono::seconds(hub::min_message_interval_seconds);
-    }
-
     auto parameters = input;
     (void)take_word(parameters);
     parameters = tidy_parameters(parameters);
@@ -168,12 +187,14 @@ void LoginHub::publish_message_action(const hub::MessageActionSource& source, Pe
             file = source.files.find(actor && !broadcast ? locate().country_code : "");
             if (file == source.files.end()) { file = source.files.find("XX"); }
         }
-        if (file == source.files.end()) { return; }
+        if (file == source.files.end()) { return {}; }
         definition = file->second;
     }
 
     const auto& profile = limits_.hub_profile;
     const auto* user = actor ? &*actor->lifecycle.user() : nullptr;
+    const auto auth = actor ? actor->lifecycle.authentication() : std::nullopt;
+    const auto role = auth ? auth->role : accounts::Role::guest;
     const auto nickname = user ? std::string_view(user->identity().nickname()) : std::string_view{};
     const auto stats = hublist_statistics(now);
     const auto clock = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
@@ -209,7 +230,6 @@ void LoginHub::publish_message_action(const hub::MessageActionSource& source, Pe
         if (key == "YY") { return std::to_string(static_cast<int>(date.year())); }
         if (!actor) { return {}; }
         if (key == "NICK") { return std::string(nickname); }
-        const auto role = role_of(*actor);
         if (key == "CLASS") { return std::to_string(security::role_rank(role).value_or(0)); }
         if (key == "CLASSNAME") { return std::string(profile.message(accounts::role_key(role))); }
         const auto& user_profile = user->profile();
@@ -238,7 +258,7 @@ void LoginHub::publish_message_action(const hub::MessageActionSource& source, Pe
     };
 
     auto message = rule.flags & hub::substitute ? expand(definition, resolve) : std::string(definition);
-    if (message.empty()) { return; }
+    if (message.empty()) { return {}; }
     if (!rule.sender.empty()) {
         auto label = expand(rule.sender, [&](std::string_view key) -> std::optional<std::string> {
             return key == "NICK" || key == "PAR1" ? resolve(key) : std::nullopt;
@@ -247,7 +267,27 @@ void LoginHub::publish_message_action(const hub::MessageActionSource& source, Pe
             message.insert(0, "[" + label + "] ");
         }
     }
-    if (message.size() > hub::max_rendered_message_bytes || !text::valid_chat_text(message)) { return; }
+    if (message.size() > hub::max_rendered_message_bytes || !text::valid_chat_text(message)) { return {}; }
+    return message;
+}
+
+void LoginHub::publish_message_action(const hub::MessageActionSource& source, Peer* actor,
+                                      std::string_view input, users::TimePoint now) {
+    const auto role_of = [](const Peer& peer) {
+        const auto auth = peer.lifecycle.authentication();
+        return auth ? auth->role : accounts::Role::guest;
+    };
+    const auto& rule = source.rule;
+    const bool broadcast = (rule.flags & hub::broadcast) != 0;
+    const bool private_message = (rule.flags & hub::private_message) != 0;
+    if (actor && !allowed(rule, role_of(*actor))) { return; }
+    if (broadcast && actor) {
+        auto& next = message_action_timers_.at(rule.command).next_broadcast;
+        if (now < next) { return; }
+        next = now + std::chrono::seconds(hub::min_message_interval_seconds);
+    }
+    const auto message = render_message_action(source, actor, input, now);
+    if (message.empty()) { return; }
     const auto scope = private_message ? chat::Scope::private_chat : chat::Scope::public_chat;
     if (broadcast && limits_.chat.check(scope, message.size(), false)) { return; }
 

@@ -8,11 +8,12 @@ void owner_reload(const Suite& suite) {
     guest.login("CommandsGuest", 81);
     const auto guest_help = guest.command("!help");
     includes(guest_help, R"(!help\s[command])");
-    includes(guest_help, R"(!hubinfo\s[motd\s|\slimits])");
+    constexpr auto hubinfo_usage = R"(!hubinfo\s[motd\s|\slimits\s|\ssession\s|\schat\s|\scapacity\s|\speaks])";
+    includes(guest_help, hubinfo_usage);
     excludes(guest_help, {"!webadmin", "!restart", "!reload", "!sysinfo", "+kick"});
     includes(guest.command("!hubinfo"), R"(Hub:\sOriginal)");
     expect_equal(guest.command("!hubinfo motd"), R"(No\smessage\sof\sthe\sday\sis\sconfigured.)");
-    expect_equal(guest.command("!hubinfo limits extra"), R"(!hubinfo\s[motd\s|\slimits])");
+    expect_equal(guest.command("!hubinfo limits extra"), hubinfo_usage);
     for (const auto* action : {"!restart", "!reload", "!sysinfo"}) {
         includes(guest.command(action), owner_required);
     }
@@ -71,6 +72,7 @@ void owner_reload(const Suite& suite) {
     expect_equal(config.api().at("server").at("instance_id"), original_status.at("server").at("instance_id"));
     excludes(config.api().dump(), {"New welcome.", "Reloaded MOTD"});
     includes(guest.command("!hubinfo"), R"(Hub:\sReloaded)");
+    includes(guest.command("!hubinfo chat"), R"(Public\schat:\sDisabled\sby\shub\nPrivate\schat:\sAvailable)");
     guest.send("DMSG " + guest.sid + " " + guest.bot_sid + R"( !hubinfo\smotd)");
     expect_equal(guest.bot_reply(), R"(Reloaded\sMOTD\nSecond\sline\n)");
     owner.silence(80ms);
@@ -195,6 +197,8 @@ void live_mute(const Suite& suite) {
         expect_equal(witness.line(), private_message);
         expect_equal(target.line(), private_message);
         change("+mute RegisteredADC private", R"(Private\schat\smuted)");
+        includes(target.command("!hubinfo chat"),
+            R"(Public\schat:\sMuted\sfor\sthis\ssession\nPrivate\schat:\sMuted\sfor\sthis\ssession)");
         target.send(envelope + "SuppressedPrivate PM" + target.sid + " ME1");
         expect_equal(target.line(), R"(ISTA 125 Private\schat\sis\smuted FCEMSG)");
         const auto incoming = "BMSG " + witness.sid + " IncomingAllowed";
@@ -213,6 +217,7 @@ void live_mute(const Suite& suite) {
         target.send(direct_message + "StillPrivateBlocked");
         expect_equal(target.line(), R"(ISTA 125 Private\schat\sis\smuted FCDMSG)");
         change("+unmute RegisteredADC", R"(Public\sand\sprivate\schat\sunmuted)");
+        includes(target.command("!hubinfo chat"), R"(Public\schat:\sAvailable\nPrivate\schat:\sAvailable)");
         target.send(direct_message + "RestoredPrivate");
         expect_equal(witness.line(), direct_message + "RestoredPrivate");
         expect_equal(config.api().at("mute"), (Json{{"attempts", "4"}, {"applied", "2"}, {"cleared", "2"},

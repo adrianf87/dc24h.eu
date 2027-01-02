@@ -59,6 +59,11 @@ void message_actions(const Suite& suite) {
         owner.authenticate("OwnerADC", 16);
         includes(owner.command("!messages list"), "+rules");
         includes(owner.command("!messages get +RuLeS"), "%[HUBNAME]");
+        includes(owner.command("!messages help"), "!messages\\spreview");
+        expect_equal(owner.command("!messages preview +RuLeS one two"),
+            R"(Message\spreview\n[OwnerADC]\sHello\sOwnerADC\sone\s(one\stwo)\nHub\sMessage\sHub)");
+        expect_equal(owner.command("!messages preview +local"), R"(Message\spreview\nPublic\sfile\nSecond\sline)");
+        expect_equal(owner.command("!messages preview +missing"), R"(Message\saction\snot\sfound.)");
         expect_equal(owner.command(
             R"(!messages add {"command":"+chatdog","definition":"From chat","description":"","sender":"","minimum":"guest","maximum":"owner","flags":16,"interval_seconds":0})"),
             R"(Message\saction\ssaved.)");
@@ -72,6 +77,11 @@ void message_actions(const Suite& suite) {
         starts(owner.line(), "BINF " + observer.sid);
         starts(guest.line(), "BINF " + observer.sid);
         expect_equal(observer.bot_reply(), R"(Welcome,\sActionObserver)");
+        expect_equal(guest.command("!messages preview +rules"), R"(This\scommand\srequires\san\sauthenticated\sOwner)");
+        expect_equal(owner.command("!messages preview +announce hidden"),
+            R"(Message\spreview\nPublic\sOwnerADC\s[]\s[])");
+        guest.silence(80ms);
+        observer.silence(80ms);
         guest.chat("+RULES one two");
         expect_equal(guest.bot_reply(), R"([ActionGuest]\sHello\sActionGuest\sone\s(one\stwo)\nHub\sMessage\sHub)");
         owner.silence(80ms);
@@ -122,6 +132,9 @@ void message_actions(const Suite& suite) {
     fs::remove(rules_file);
     Hub restarted(suite.options, config);
     expect_equal(request("list").at("unavailable"), Json::array({"+local"}));
+    Peer owner(restarted, config);
+    owner.authenticate("OwnerADC", 16);
+    expect_equal(owner.command("!messages preview +local"), R"(Message\spreview\sis\sunavailable.)");
     Peer guest(restarted, config, false);
     guest.login("RestartGuest", 86);
     expect_equal(guest.bot_reply(), R"(Welcome,\sRestartGuest)");

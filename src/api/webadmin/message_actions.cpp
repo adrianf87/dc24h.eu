@@ -25,6 +25,7 @@ std::string message_actions_reply(const admin::HubCommandJob& job, database::Con
         return std::string(t("Add flag values to combine 2 for PM, 4 for login, 8 for help, 16 for text, 32 for variables, and 64 for broadcast."))
             .append("\n").append(t("A timer uses interval_seconds and requires broadcast. Use 0 to turn the timer off."))
             .append("\n").append(t("Copy the JSON from !messages get to edit an existing action."))
+            .append("\n").append(t("Use !messages preview <command> [arguments] to render an action privately."))
             .append("\n").append(t("Wrap each variable name in %[ and ]."))
             .append("\n").append(t("User variables")).append("  NICK CLASS CLASSNAME CC CN CITY IP HOST TLS CLI_TLS CLI_NAT MODE SHARE SHARE_EXACT")
             .append("\n").append(t("Hub variables")).append("  HUBNAME HUBTOPIC HUBDESC USERS USERS_ACTIVE USERS_PASSIVE USERSPEAK TOTAL_SHARE SHAREPEAK UPTIME VERSION VERSION_DATE")
@@ -59,7 +60,7 @@ std::string message_actions_reply(const admin::HubCommandJob& job, database::Con
         });
         return std::string(t(operation == "delete" ? "Message action deleted." : "Message action saved."));
     }
-    return std::string(t("Use !messages list, get <command>, add <JSON>, set <JSON>, delete <command>, or help."));
+    return std::string(t("Use !messages list, get <command>, add <JSON>, set <JSON>, delete <command>, preview <command> [arguments], or help."));
 }
 
 } // namespace dc24h::api

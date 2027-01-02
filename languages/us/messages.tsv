@@ -33,13 +33,36 @@ No	No
 No data	No data
 Enter commands in the hub's main chat or send ! commands to the bot in a private message.	Enter commands in the hub's main chat or send ! commands to the bot in a private message.
 Show the commands you can use or help for one command.	Show the commands you can use or help for one command.
-Show hub information, the message of the day or your share limits.	Show hub information, the message of the day or your share limits.
+Show hub information, your session or live hub statistics.	Show hub information, your session or live hub statistics.
+motd shows the message of the day. limits shows your share limits.	motd shows the message of the day. limits shows your share limits.
+session shows your connection details. chat shows current chat restrictions.	session shows your connection details. chat shows current chat restrictions.
+capacity shows reserved and available slots. peaks shows records since hub startup.	capacity shows reserved and available slots. peaks shows records since hub startup.
 No message of the day is configured.	No message of the day is configured.
 Role	Role
 Declared share	Declared share
 Minimum share	Minimum share
 Maximum share	Maximum share
 No limit	No limit
+Connection protocol	Connection protocol
+Session duration	Session duration
+Client	Client
+Declared files	Declared files
+Declared slots	Declared slots
+Public chat	Public chat
+Private chat	Private chat
+Action messages enabled	Action messages enabled
+Maximum chat message size	Maximum chat message size
+Restricted for this account	Restricted for this account
+Disabled by hub	Disabled by hub
+Muted for this session	Muted for this session
+Available	Available
+Hub user slots reserved	Hub user slots reserved
+Role slots reserved	Role slots reserved
+Available slots for your role	Available slots for your role
+Online users	Online users
+Peak online users	Peak online users
+Peak share	Peak share
+Total declared files	Total declared files
 Show the operating system, CPU count, memory and uptime.	Show the operating system, CPU count, memory and uptime.
 List or edit WebAdmin settings.	List or edit WebAdmin settings.
 List or edit numbered directory registration entries and their limit.	List or edit numbered directory registration entries and their limit.
@@ -208,7 +231,11 @@ Message action not found.	Message action not found.
 Message actions are read-only.	Message actions are read-only.
 Message action deleted.	Message action deleted.
 Message action saved.	Message action saved.
-Use !messages list, get <command>, add <JSON>, set <JSON>, delete <command>, or help.	Use !messages list, get <command>, add <JSON>, set <JSON>, delete <command>, or help.
+Use !messages list, get <command>, add <JSON>, set <JSON>, delete <command>, preview <command> [arguments], or help.	Use !messages list, get <command>, add <JSON>, set <JSON>, delete <command>, preview <command> [arguments], or help.
+Use !messages preview <command> [arguments] to render an action privately.	Use !messages preview <command> [arguments] to render an action privately.
+Use !messages preview <command> [arguments].	Use !messages preview <command> [arguments].
+Message preview	Message preview
+Message preview is unavailable.	Message preview is unavailable.
 You cannot use this message command.	You cannot use this message command.
 You cannot broadcast this message.	You cannot broadcast this message.
 Message source file is unavailable.	Message source file is unavailable.

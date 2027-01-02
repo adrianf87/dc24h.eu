@@ -9,8 +9,8 @@ using logging::JsonCategory;
 namespace login_detail {
 constexpr HubCommandInfo hub_commands[]{
     {HubCommand::help, "!help", "!help [command]", "Show the commands you can use or help for one command."},
-    {HubCommand::messages, "!messages", "!messages [list | get | add | set | delete | help]", "Manage the hub message actions."},
-    {HubCommand::hubinfo, "!hubinfo", hubinfo_usage, "Show hub information, the message of the day or your share limits."},
+    {HubCommand::messages, "!messages", "!messages [list | get | add | set | delete | preview | help]", "Manage the hub message actions."},
+    {HubCommand::hubinfo, "!hubinfo", hubinfo_usage, "Show hub information, your session or live hub statistics."},
     {HubCommand::sysinfo, "!sysinfo", "!sysinfo", "Show the operating system, CPU count, memory and uptime."},
     {HubCommand::webadmin, "!webadmin", "!webadmin [get config | get <key> | set <key> [value]]", "List or edit WebAdmin settings."},
     {HubCommand::hublist, "!hublist", admin::hublist_usage, "List or edit numbered directory registration entries and their limit."},
@@ -192,7 +192,13 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
     for (const auto& entry : hub_commands) {
         if ((name != entry.name && name != entry.name.substr(1)) || !command_visible(entry.command, role, limits)) { continue; }
         reply.append("\n").append(entry.usage).append("\n").append(t(entry.summary));
-        if (entry.command == HubCommand::webadmin) {
+        if (entry.command == HubCommand::hubinfo) {
+            reply.append("\n").append(t("motd shows the message of the day. limits shows your share limits."))
+                .append("\n").append(t("session shows your connection details. chat shows current chat restrictions."))
+                .append("\n").append(t("capacity shows reserved and available slots. peaks shows records since hub startup."));
+        } else if (entry.command == HubCommand::messages) {
+            reply.append("\n").append(t("Use !messages preview <command> [arguments] to render an action privately."));
+        } else if (entry.command == HubCommand::webadmin) {
             reply.append("\n").append(t("!webadmin get config lists editable settings and their current values."))
                 .append(" ").append(t("Use !webadmin get <key> to read one value."))
                 .append(" ").append(t("Use !webadmin set <key> <value> to save it. Omit the value to clear an optional setting."))

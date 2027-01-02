@@ -33,13 +33,36 @@ No	Nie
 No data	Brak danych
 Enter commands in the hub's main chat or send ! commands to the bot in a private message.	Wpisz polecenie w głównym czacie huba lub wyślij polecenie z ! do bota w prywatnej wiadomości.
 Show the commands you can use or help for one command.	Pokaż dostępne polecenia lub pomoc do wskazanego polecenia.
-Show hub information, the message of the day or your share limits.	Pokaż informacje o hubie, wiadomość dnia lub swoje limity udostępniania.
+Show hub information, your session or live hub statistics.	Pokaż informacje o hubie, własnej sesji lub bieżące statystyki.
+motd shows the message of the day. limits shows your share limits.	motd pokazuje wiadomość dnia. limits pokazuje Twoje limity udostępniania.
+session shows your connection details. chat shows current chat restrictions.	session pokazuje dane Twojego połączenia. chat pokazuje bieżące ograniczenia czatu.
+capacity shows reserved and available slots. peaks shows records since hub startup.	capacity pokazuje zajęte i wolne miejsca. peaks pokazuje rekordy od uruchomienia huba.
 No message of the day is configured.	Nie ustawiono wiadomości dnia.
 Role	Rola
 Declared share	Zadeklarowany udział
 Minimum share	Minimalny udział
 Maximum share	Maksymalny udział
 No limit	Bez limitu
+Connection protocol	Protokół połączenia
+Session duration	Czas trwania sesji
+Client	Klient
+Declared files	Zadeklarowane pliki
+Declared slots	Zadeklarowane sloty transferu
+Public chat	Czat publiczny
+Private chat	Czat prywatny
+Action messages enabled	Wiadomości akcji włączone
+Maximum chat message size	Maksymalny rozmiar wiadomości
+Restricted for this account	Ograniczony dla tego konta
+Disabled by hub	Wyłączony przez hub
+Muted for this session	Wyciszony dla tej sesji
+Available	Dostępny
+Hub user slots reserved	Zajęte miejsca na hubie
+Role slots reserved	Zajęte miejsca dla Twojej roli
+Available slots for your role	Wolne miejsca dla Twojej roli
+Online users	Użytkownicy online
+Peak online users	Rekord liczby użytkowników online
+Peak share	Rekord łącznego udziału
+Total declared files	Łączna liczba zadeklarowanych plików
 Show the operating system, CPU count, memory and uptime.	Pokaż system operacyjny, liczbę procesorów, pamięć i czas działania.
 List or edit WebAdmin settings.	Wyświetl lub zmień ustawienia WebAdmin.
 List or edit numbered directory registration entries and their limit.	Wyświetl lub zmień numerowane wpisy rejestracji huba oraz ich limit.
@@ -208,7 +231,11 @@ Message action not found.	Nie znaleziono reguły wiadomości.
 Message actions are read-only.	Reguły wiadomości są dostępne tylko do odczytu.
 Message action deleted.	Usunięto regułę wiadomości.
 Message action saved.	Zapisano regułę wiadomości.
-Use !messages list, get <command>, add <JSON>, set <JSON>, delete <command>, or help.	Użyj !messages z argumentem list, get <komenda>, add <JSON>, set <JSON>, delete <komenda> lub help.
+Use !messages list, get <command>, add <JSON>, set <JSON>, delete <command>, preview <command> [arguments], or help.	Użyj !messages z argumentem list, get <komenda>, add <JSON>, set <JSON>, delete <komenda>, preview <komenda> [argumenty] lub help.
+Use !messages preview <command> [arguments] to render an action privately.	Użyj !messages preview <komenda> [argumenty], aby zobaczyć prywatny podgląd reguły.
+Use !messages preview <command> [arguments].	Użyj !messages preview <komenda> [argumenty].
+Message preview	Podgląd wiadomości
+Message preview is unavailable.	Podgląd wiadomości jest niedostępny.
 You cannot use this message command.	Nie masz uprawnień do tej komendy.
 You cannot broadcast this message.	Nie masz uprawnień do rozesłania tej wiadomości.
 Message source file is unavailable.	Plik źródłowy wiadomości jest niedostępny.

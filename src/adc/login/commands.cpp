@@ -86,45 +86,7 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
             return;
         }
         if (command == HubCommand::hubinfo) {
-            const auto& profile = limits_.hub_profile;
-            if (input == "motd") {
-                if (!motd_message_) {
-                    notify("No message of the day is configured.");
-                    return;
-                }
-                const auto& text = motd_message_->message().parameters.front();
-                if (auto reply = bot_ ? bot_->private_message(sender.session.sid(), text) : std::nullopt) {
-                    (void)enqueue_prepared(sender, std::move(reply->message), std::move(reply->wire), Completion::observe);
-                } else {
-                    (void)enqueue_shared(sender, motd_message_);
-                }
-                return;
-            }
-            if (input == "limits") {
-                const auto range = profile.share_limits.effective(role);
-                const auto declared = sender.lifecycle.user()->profile().data().shared_bytes.value_or(0);
-                const auto bytes = [](std::int64_t size) { return std::to_string(size) + " B"; };
-                const auto bound = [&](std::int64_t size) {
-                    return size ? bytes(size) : std::string(profile.message("No limit"));
-                };
-                notify(message_field(profile, "Role", profile.message(accounts::role_key(role))) + '\n' +
-                    message_field(profile, "Declared share", bytes(declared)) + '\n' +
-                    message_field(profile, "Minimum share", bound(range.minimum)) + '\n' +
-                    message_field(profile, "Maximum share", bound(range.maximum)));
-                return;
-            }
-            if (has_arguments) {
-                notify(hubinfo_usage);
-                return;
-            }
-            const auto stats = hublist_statistics(now);
-            const auto text = message_field(profile, "Hub", profile.name) + '\n' + message_field(profile, "Description", profile.description) +
-                '\n' + message_field(profile, "Topic", profile.topic) + '\n' +
-                message_field(profile, "Software", "dc24h.eu " + std::string(dc24h::version)) + '\n' +
-                message_field(profile, "Uptime", format_uptime(std::chrono::seconds(stats.uptime), profile)) + '\n' +
-                message_field(profile, "Users", std::to_string(stats.users) + " / " + std::to_string(stats.maximum_users)) + '\n' +
-                message_field(profile, "Share", format_share(stats.shared_bytes));
-            notify(text);
+            reply_hub_info(sender, input, role, now);
             return;
         }
         if (command == HubCommand::banlist) {
@@ -149,12 +111,118 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
         }
         if (!limits_.hub_commands) {
             notify("Hub administration unavailable");
-        } else if (!limits_.hub_commands->submit(std::make_shared<admin::HubCommandJob>(*actor, command, input))) {
+            return;
+        }
+        if (command == HubCommand::messages && has_arguments) {
+            auto arguments = input.substr(first_argument);
+            if (take_word(arguments) == "preview") {
+                preview_message_action(sender, arguments, now);
+                return;
+            }
+        }
+        if (!limits_.hub_commands->submit(std::make_shared<admin::HubCommandJob>(*actor, command, input))) {
             notify("The hub is processing another Owner command");
         }
     } catch (const std::bad_alloc&) {
         (void)sessions_.force_close(sender.lifecycle.id(), users::CloseCause::internal_error, now);
     }
+}
+
+void LoginHub::reply_hub_info(Peer& peer, std::string_view topic, accounts::Role role, users::TimePoint now) {
+    const auto& profile = limits_.hub_profile;
+    const auto field = [&](std::string_view label, std::string_view value) { return message_field(profile, label, value); };
+    const auto t = [&](std::string_view key) { return profile.message(key); };
+    const auto notify = [&](std::string_view text) { (void)reply_to_command(peer, text); };
+    const auto bytes = [](std::int64_t size) { return std::to_string(size) + " B"; };
+
+    if (topic == "motd") {
+        if (!motd_message_) {
+            notify("No message of the day is configured.");
+            return;
+        }
+        const auto& text = motd_message_->message().parameters.front();
+        if (auto reply = bot_ ? bot_->private_message(peer.session.sid(), text) : std::nullopt) {
+            (void)enqueue_prepared(peer, std::move(reply->message), std::move(reply->wire), Completion::observe);
+        } else {
+            (void)enqueue_shared(peer, motd_message_);
+        }
+        return;
+    }
+    if (topic == "limits") {
+        const auto range = profile.share_limits.effective(role);
+        const auto declared = peer.lifecycle.user()->profile().data().shared_bytes.value_or(0);
+        const auto bound = [&](std::int64_t size) { return size ? bytes(size) : std::string(t("No limit")); };
+        notify(field("Role", t(accounts::role_key(role))) + '\n' + field("Declared share", bytes(declared)) + '\n' +
+            field("Minimum share", bound(range.minimum)) + '\n' + field("Maximum share", bound(range.maximum)));
+        return;
+    }
+    if (topic == "session") {
+        const auto& user = *peer.lifecycle.user();
+        const auto& data = user.profile().data();
+        const auto ready = *peer.lifecycle.timeline().ready;
+        const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::max(now, ready) - ready);
+        const bool encrypted = peer.lifecycle.transport() == users::Transport::adcs;
+        const auto tls = peer.tls_version.empty() ? t(encrypted ? "No data" : "No") : std::string_view(peer.tls_version);
+        const auto number = [&](std::optional<std::int64_t> value) {
+            return value ? std::to_string(*value) : std::string(t("No data"));
+        };
+        auto client = data.application;
+        if (!client.empty() && !data.version.empty()) { client += ' '; }
+        client += data.version;
+        notify(field("Username", user.identity().nickname()) + '\n' + field("Role", t(accounts::role_key(role))) + '\n' +
+            field("Connection protocol", encrypted ? "ADCS" : "ADC") + '\n' +
+            field("Hub TLS", tls) + '\n' +
+            field("Session duration", format_uptime(elapsed, profile)) + '\n' +
+            field("Client", client.empty() ? t("No data") : std::string_view(client)) + '\n' +
+            field("Declared files", number(data.shared_files)) + '\n' + field("Declared slots", number(data.slots)));
+        return;
+    }
+    if (topic == "chat") {
+        const auto state = [&](bans::Feature feature, bool enabled, bool muted) {
+            if (feature_restricted(peer, feature)) { return t("Restricted for this account"); }
+            if (!enabled) { return t("Disabled by hub"); }
+            return muted ? t("Muted for this session") : t("Available");
+        };
+        const auto& policy = limits_.chat;
+        const auto mute = peer.lifecycle.chat_mute();
+        notify(field("Public chat", state(bans::Feature::public_chat, policy.public_enabled, mute.public_chat)) + '\n' +
+            field("Private chat", state(bans::Feature::private_chat, policy.private_enabled, mute.private_chat)) + '\n' +
+            field("Action messages enabled", t(policy.actions_enabled ? "Yes" : "No")) + '\n' +
+            field("Maximum chat message size", bytes(static_cast<std::int64_t>(policy.max_text_bytes))));
+        return;
+    }
+    if (topic == "capacity") {
+        const auto usage = sessions_.capacity_usage();
+        const auto role_slots = usage.by_rank[security::role_rank(role).value_or(0)];
+        const auto counts = [](const users::CapacityUsage::Slots& slots) {
+            return std::to_string(slots.reserved) + " / " + std::to_string(slots.maximum);
+        };
+        const auto available = std::min({usage.sessions.available(), usage.global.available(), role_slots.available()});
+        notify(field("Role", t(accounts::role_key(role))) + '\n' +
+            field("Hub user slots reserved", counts(usage.global)) + '\n' +
+            field("Role slots reserved", counts(role_slots)) + '\n' +
+            field("Available slots for your role", std::to_string(available)));
+        return;
+    }
+    if (topic == "peaks") {
+        const auto totals = sessions_.ready_share_totals();
+        notify(field("Online users", std::to_string(sessions_.counts().ready)) + '\n' +
+            field("Peak online users", std::to_string(message_action_user_peak_)) + '\n' +
+            field("Share", format_share(totals.bytes)) + '\n' +
+            field("Peak share", format_share(message_action_share_peak_)) + '\n' +
+            field("Total declared files", std::to_string(totals.files)));
+        return;
+    }
+    if (!topic.empty()) {
+        notify(hubinfo_usage);
+        return;
+    }
+    const auto stats = hublist_statistics(now);
+    notify(field("Hub", profile.name) + '\n' + field("Description", profile.description) + '\n' +
+        field("Topic", profile.topic) + '\n' + field("Software", "dc24h.eu " + std::string(dc24h::version)) + '\n' +
+        field("Uptime", format_uptime(std::chrono::seconds(stats.uptime), profile)) + '\n' +
+        field("Users", std::to_string(stats.users) + " / " + std::to_string(stats.maximum_users)) + '\n' +
+        field("Share", format_share(stats.shared_bytes)));
 }
 
 std::optional<PreparedFrame> LoginHub::CommandBot::private_message(std::string_view target, std::string_view text) const {
@@ -172,8 +240,11 @@ std::optional<PreparedFrame> LoginHub::CommandBot::private_message(std::string_v
 }
 
 bool LoginHub::reply_to_command(Peer& peer, std::string_view text, OutputPolicy policy) {
+    return send_command_reply(peer, limits_.hub_profile.message(text), policy);
+}
+
+bool LoginHub::send_command_reply(Peer& peer, std::string_view text, OutputPolicy policy) {
     if (!peer.lifecycle.ready()) { return false; }
-    text = limits_.hub_profile.message(text);
     if (!bot_) {
         const auto prepared = make_hub_message(text);
         const auto* frame = std::get_if<SharedHubMessageFrame>(&prepared);

@@ -10,6 +10,10 @@ Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Polecenia `!` możesz 
 | `!hubinfo` | Nazwa, opis, temat, wersja, czas pracy, liczba użytkowników i łączna wielkość deklarowanych udziałów. Dostępne dla każdego. | `GET /stage4/v1/hub/status` udostępnia profil i metryki huba. |
 | `!hubinfo motd` | Pokazuje aktualną wiadomość dnia w prywatnej odpowiedzi. Dostępne dla każdego. | Polecenie działa na czacie huba. |
 | `!hubinfo limits` | Pokazuje Twoją rolę, zadeklarowany udział oraz obowiązujące limity udostępniania w bajtach. Dostępne dla każdego. | Polecenie działa na czacie huba. |
+| `!hubinfo session` | Pokazuje dane Twojej sesji, w tym protokół, wersję TLS, czas połączenia, klienta oraz zadeklarowane pliki i sloty transferu. Dostępne dla każdego. | Polecenie działa na czacie huba. |
+| `!hubinfo chat` | Pokazuje, czy Twoja sesja może wysyłać wiadomości publiczne i prywatne, czy hub zezwala na wiadomości typu `/me` oraz jaki jest limit rozmiaru wiadomości. Dostępne dla każdego. | Polecenie działa na czacie huba. |
+| `!hubinfo capacity` | Pokazuje zajęte miejsca na hubie i dla Twojej roli oraz liczbę wolnych miejsc wynikającą z limitu sesji, limitu huba i limitu roli. Dostępne dla każdego. | Polecenie działa na czacie huba. |
+| `!hubinfo peaks` | Pokazuje obecną i rekordową liczbę użytkowników online oraz wielkość deklarowanego udziału, a także bieżącą liczbę plików. Rekordy są liczone od uruchomienia instancji. Dostępne dla każdego. | Polecenie działa na czacie huba. |
 | `!sysinfo` | System, jądro, architektura, liczba procesorów logicznych, RAM, czas pracy systemu i pamięć procesu. Tylko Owner. | `GET /stage4/v1/hub/status` udostępnia metryki procesu huba. Dane systemu są dostępne przez polecenie na czacie. |
 | `!webadmin get config` lub `!webadmin` | Bieżące wartości ustawień WebAdmin dostępnych do edycji. Tylko Owner. | `GET /stage4/v1/hub/status`, operacje `hublist.status` `certificates.status` i `session.idle.get` oraz `GET /stage4/v1/tls/renewal`. |
 | `!webadmin get <klucz>` | Odczyt pojedynczego ustawienia. Tylko Owner. | Te same odczyty co dla `!webadmin get config`. |
@@ -51,7 +55,10 @@ Otwórz **Ustawienia → Reguły wiadomości** w WebAdminie po zalogowaniu. Osob
 | `!messages add <JSON>` | Tworzy definicję |
 | `!messages set <JSON>` | Aktualizuje definicję przypisaną do komendy |
 | `!messages delete +rules` | Usuwa definicję |
+| `!messages preview +rules [argumenty]` | Pokazuje Ownerowi prywatny podgląd reguły z podstawionymi zmiennymi |
 | `!messages help` | Wyświetla pomoc dotyczącą flag i zmiennych |
+
+Podgląd używa danych sesji Ownera i przykładowych argumentów z polecenia. W regułach rozsyłanych do wielu użytkowników obowiązują te same zasady ukrywania danych co przy publikacji. Podgląd nie zmienia konfiguracji, harmonogramu ani czasu oczekiwania między ogłoszeniami.
 
 Nazwa komendy zaczyna się od **+** lub **!** i zawiera od 1 do 31 liter ASCII, cyfr, podkreśleń lub łączników. Wielkość liter nie ma znaczenia. Najniższa i najwyższa ranga wyznaczają zakres zarówno dla wywołującego, jak i dla odbiorców. Komendy z harmonogramem mogą uruchamiać ręcznie operatorzy i wyższe rangi mieszczące się w tym zakresie. Komendę można również wysłać do bota w wiadomości prywatnej.
 

@@ -267,8 +267,10 @@ private:
     void poll_scheduled_kicks();
     void route_hub_command(Id id, const Message& message, admin::HubCommand command, users::TimePoint now,
                            bool plain_bot_message);
+    void reply_hub_info(Peer& peer, std::string_view topic, accounts::Role role, users::TimePoint now);
     [[nodiscard]] bool addressed_to_bot(const Message& message) const noexcept;
     bool reply_to_command(Peer& peer, std::string_view text, OutputPolicy policy = OutputPolicy::ordinary);
+    bool send_command_reply(Peer& peer, std::string_view text, OutputPolicy policy = OutputPolicy::ordinary);
     std::size_t reply_to_command_chunk(Peer& peer, std::string_view text);
     admin::MuteError mute(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now, Peer* reply_to);
     admin::MuteError mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now, Peer* reply_to);
@@ -278,6 +280,9 @@ private:
     void observe_message_statistics() noexcept;
     void run_message_actions(unsigned event, Peer& peer, std::string_view input, users::TimePoint now);
     void route_message_action(const hub::MessageActionSource& source, Peer& peer, std::string_view input, users::TimePoint now);
+    void preview_message_action(Peer& peer, std::string_view input, users::TimePoint now);
+    [[nodiscard]] std::string render_message_action(const hub::MessageActionSource& source, const Peer* actor,
+        std::string_view input, users::TimePoint now) const;
     void publish_message_action(const hub::MessageActionSource& source, Peer* actor, std::string_view input, users::TimePoint now);
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
     void relay(Peer& source, const std::shared_ptr<const PreparedFrame>& frame, bool include_source);
