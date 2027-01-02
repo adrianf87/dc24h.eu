@@ -99,15 +99,17 @@ struct Peer {
     security::NegotiationBudget login;
     security::FrameLimiter frames;
     security::FrameDeadline partial;
+    network::ClientQueue::Link modified;
+    std::optional<PeerDeadlines::iterator> deadline;
     std::uint64_t invalid{}, keepalives{}, received_frames{}, sent_frames{}, account_id{};
     std::uint64_t received_bytes{}, sent_bytes{}, wire_received{}, wire_sent{}, handshake_calls{};
 
-    Peer(Socket socket, std::string ip, unsigned port, std::string endpoint, Clock::time_point now,
+    Peer(Id id, Socket socket, std::string ip, unsigned port, std::string endpoint, Clock::time_point now,
          const security::Limits& limits, const adcs::Context* context)
         : socket(std::move(socket)), ip(std::move(ip)), port(port), endpoint(std::move(endpoint)), handshake(context != nullptr),
           accepted(now), last(now), bytes(limits.input_per_connection),
           login(limits.max_login_bytes, limits.max_login_frames),
-          frames(limits.max_frames_per_second, limits.frame_burst) {
+          frames(limits.max_frames_per_second, limits.frame_burst), modified{id} {
         if (context) { tls.emplace(*context); }
     }
     ~Peer() { OPENSSL_cleanse(input.data(), input.size()); }

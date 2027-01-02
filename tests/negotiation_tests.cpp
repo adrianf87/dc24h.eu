@@ -109,9 +109,13 @@ void windows_completion_deadlines() {
     const Clock::time_point start{};
     const auto forever = Clock::time_point::max();
     dc24h::windows::TransportDeadlines times{start, start, forever, forever, {}, {}, false, true, true};
+    require(times.next(limits, 10min) == start + limits.tls_handshake_timeout, "TLS handshake deadline was not scheduled");
+    require(times.next(limits, 2s) == start + 2s && times.expired(start + 2s, limits, 2s) == Deadline::handshake,
+        "Shorter idle deadline did not limit the handshake");
     require(times.expired(start + limits.tls_handshake_timeout - 1ms, limits) == Deadline::none, "Early TLS completion rejected");
     require(times.expired(start + limits.tls_handshake_timeout, limits) == Deadline::handshake, "Late TLS completion accepted");
     times.handshake = false;
+    require(times.next(limits, 10min) == start + limits.login_timeout, "Login deadline was not scheduled");
     require(times.expired(start + limits.login_timeout - 1ms, limits) == Deadline::none, "Early login completion rejected");
     require(times.expired(start + limits.login_timeout, limits) == Deadline::login, "Late login completion accepted");
     times.output = start + limits.login_timeout;
@@ -119,9 +123,11 @@ void windows_completion_deadlines() {
     times.partial = times.output;
     require(times.expired(times.partial, limits) == Deadline::partial, "Partial frame timeout lost its terminal cause");
     times.closing = start + limits.login_timeout;
+    require(times.next(limits, 10min) == *times.closing + limits.close_timeout, "Close did not replace negotiation deadlines");
     require(times.expired(*times.closing + limits.close_timeout - 1ms, limits) == Deadline::none, "Graceful terminal output discarded at login deadline");
     require(times.expired(*times.closing + limits.close_timeout, limits) == Deadline::terminal, "Terminal deadline restarted by late completion");
     times.immediate = true;
+    require(times.next(limits, 10min) == Clock::time_point::min(), "Forced close did not schedule immediate work");
     require(times.expired(*times.closing, limits) == Deadline::immediate, "Forced close retried pending output");
 
     times = {start, start, forever, forever, {}, start + 1s, false, false, false};
@@ -130,15 +136,18 @@ void windows_completion_deadlines() {
     times.last = eof_deadline - 1ms;
     times.output = times.last + limits.output_timeout;
     times.closing = times.last;
+    require(times.next(limits, 10min) == eof_deadline, "TCP half-close deadline was replaced by a later deadline");
     require(times.expired(eof_deadline, limits) == Deadline::terminal, "Output progress or protocol close extended the TCP half-close deadline");
 
     times = {start, start, forever, forever, {}, {}, false, false, false};
     require(times.expired(start + 1s, limits, 2s) == Deadline::none, "Windows rejected a ready session before configured idle expiry");
     require(times.expired(start + 2s, limits, 2s) == Deadline::idle, "Windows ignored configured idle expiry");
     require(times.expired(start + 20min, limits, 0s) == Deadline::none, "Windows expired a ready session with idle expiry disabled");
+    require(times.next(limits, 0s) == forever, "Idle ready session without expiry has scheduled work");
     times.negotiating = true;
     auto extended = limits;
     extended.login_timeout = 20min;
+    require(times.next(extended, 0s) == start + 10min, "Negotiation fallback idle deadline was not scheduled");
     require(times.expired(start + 10min, extended, 0s) == Deadline::idle, "Windows disabled idle expiry during negotiation");
 }
 }

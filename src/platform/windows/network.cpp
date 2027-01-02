@@ -1,6 +1,7 @@
 #include "hub.hpp"
 #include "deadlines.hpp"
 #include "dc24h/api/server.hpp"
+#include "../../network/client_queue.hpp"
 #include "../../network/connection_diagnostics.hpp"
 #include "../../network/endpoint.hpp"
 #include "../../network/maxmind_location.hpp"
@@ -39,10 +40,12 @@ using Id = adc::LoginHub::Id;
 using Io = adcs::IoStatus;
 using Event = logging::ConnectionEvent;
 using Cause = users::CloseCause;
+using PeerDeadlines = std::multimap<Clock::time_point, Id>;
 
 #include "network_tcp_peers.inc"
 
 class Reactor {
+    using Peers = std::map<Id, Peer>;
     const Settings& settings;
     const security::Limits& limits;
     logging::Logger& logger;
@@ -55,13 +58,15 @@ class Reactor {
     network::MaxMindLocation maxmind;
     std::shared_ptr<admin::LiveHubCommands> owner_commands;
     std::shared_ptr<const hub::Profile> active_profile;
+    network::ClientQueue modified;
+    PeerDeadlines deadlines;
+    Peers peers;
     adc::LoginHub hub;
     std::shared_ptr<const hublist::Settings> active_hublist;
     std::shared_ptr<const network::LiveSettings> active_preferences;
     std::chrono::seconds idle_timeout;
     security::PeerLimiter limiter;
     security::TokenBucket attempts, starts, work;
-    std::map<Id, Peer> peers;
     users::SessionIds session_ids;
     Totals counts;
     bans::RefreshStatistics ban_refresh;
@@ -79,7 +84,8 @@ public:
         : settings(s), limits(s.limits), logger(sink), maxmind(s.maxmind_directory),
           owner_commands(s.database.enabled && s.login.authentication ? std::make_shared<admin::LiveHubCommands>() : nullptr),
           active_profile(s.editable_profile ? s.editable_profile->get() : std::make_shared<const hub::Profile>(s.login.hub_profile)),
-          hub(with_location(s.login, maxmind, owner_commands, *active_profile), &sink),
+          hub(with_location(s.login, maxmind, owner_commands, *active_profile), &sink,
+              [this](users::SessionId id) noexcept { mark_modified(id.value()); }),
           active_hublist(s.editable_hublist ? s.editable_hublist->get() : s.login.hublist),
           idle_timeout(s.idle_timeout),
           limiter(limits, std::min(s.login.connections, hub.sessions().capacity())),
@@ -99,10 +105,13 @@ public:
     ~Reactor() {
         // A cancelled operation can still deliver a completion. Keep all buffers
         // and OVERLAPPED records alive until Windows has returned ownership.
-        for (auto& [id, peer] : peers) { peer.socket.close(); }
-        while (std::any_of(peers.begin(), peers.end(), [](const auto& entry) {
-            return entry.second.reading || entry.second.writing;
-        })) { complete(INFINITE); }
+        for (auto it = peers.begin(); it != peers.end();) {
+            const auto entry = it++;
+            clear_schedule(entry->second);
+            entry->second.socket.close();
+            reap_closed(entry);
+        }
+        while (!peers.empty()) { complete(INFINITE); }
     }
 
     std::optional<RestartRequest> serve(std::stop_token outer_stop, const std::function<void()>& ready,
@@ -198,7 +207,7 @@ public:
             live_kick.apply(hub, stop);
             if (auto preferences = std::atomic_load(&owner_updates.preferences); preferences && preferences != active_preferences) {
                 hub.update_chat(preferences->chat_policy, preferences->welcome, preferences->motd);
-                idle_timeout = preferences->idle_timeout;
+                set_idle_timeout(preferences->idle_timeout);
                 active_preferences = std::move(preferences);
             }
 #endif
@@ -234,7 +243,7 @@ public:
                 next_status = now + 100ms;
             }
             // Bound accept/deadline/SCM latency even when no read completes.
-            for (int i = 0; i < 64 && complete(i ? 0 : 20); ++i) {}
+            for (int i = 0; i < 64 && complete(i ? 0 : completion_wait()); ++i) {}
         }
         {
             std::lock_guard lock(status.mutex);
@@ -249,17 +258,21 @@ public:
         const auto stopped = Clock::now();
         shutdown_started = stopped;
         for (auto& [id, peer] : peers) {
-            if (peer.alive()) { hub.close(id, adc::CloseReason::shutdown, stopped); }
+            if (peer.alive()) {
+                hub.close(id, adc::CloseReason::shutdown, stopped);
+                modified.push(peer.modified);
+            }
         }
         const auto deadline = stopped + 2s;
         while (!peers.empty() && Clock::now() < deadline) {
             advance_peers();
             if (!peers.empty()) {
-                for (int count = 0; count < 64 && complete(count ? 0 : 20); ++count) {}
+                for (int count = 0; count < 64 && complete(count ? 0 : completion_wait()); ++count) {}
             }
         }
-        for (auto& [id, peer] : peers) {
-            if (peer.alive()) { disconnect(id, peer); }
+        for (auto it = peers.begin(); it != peers.end();) {
+            const auto entry = it++;
+            if (entry->second.alive()) { disconnect(entry); }
         }
 #ifdef DC24H_WINDOWS_DATABASE
         if (owner_worker.joinable()) { owner_worker.join(); }
@@ -281,6 +294,8 @@ private:
 #endif
 
 #include "network_peer_events.inc"
+
+#include "network_schedule.inc"
 
 #include "network_transport_io.inc"
 

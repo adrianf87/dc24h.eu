@@ -3,6 +3,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
@@ -179,6 +180,28 @@ async function exerciseAdcOwner(db: Connection, accountId: string) {
 
     const profilePath = join(directory, "stage4-live", "profile.txt");
     writeFileSync(profilePath, readFileSync(profilePath, "utf8").replace(/^topic=Live topic$/m, "topic=Reloaded topic"));
+    const protocolPath = join(directory, "stage4-live.ini");
+    const protocol = readFileSync(protocolPath, "utf8");
+    const shorterIdle = protocol.replace(/^(\[network\]\r?\n)/m, "$1idle_timeout = 2\n");
+    assert.notEqual(shorterIdle, protocol);
+    const idle = connect(16123, "127.0.0.1");
+    const keepalive = setInterval(() => client.socket.write("\n"), 300);
+    try {
+      await once(idle, "connect");
+      idle.resume();
+      await pause(2300);
+      assert.equal(idle.destroyed, false);
+      const expired = expectSocketClose(idle).catch(error => {
+        throw new Error("Idle ADC connection survived the reloaded timeout", { cause: error });
+      });
+      writeFileSync(protocolPath, shorterIdle);
+      const [reloaded] = await Promise.all([command("!reload"), expired]);
+      assert.match(reloaded, /Hub\\sconfiguration\\sreloaded/);
+    } finally {
+      clearInterval(keepalive);
+      writeFileSync(protocolPath, protocol);
+      idle.destroy();
+    }
     assert.match(await command("!reload"), /Hub\\sconfiguration\\sreloaded/);
     const closed = expectSocketClose(client.socket);
     const [restart] = await Promise.all([command("!restart"), closed]);

@@ -16,8 +16,8 @@ struct TcpServer::Reactor {
     const std::size_t listener_count;
     std::shared_ptr<const LiveSettings>& active_settings;
     std::shared_ptr<const bans::Directory>& current_bans;
-    tcp_detail::ClientQueue& modified;
-    tcp_detail::ClientQueue& buffered;
+    ClientQueue& modified;
+    ClientQueue& buffered;
     tcp_detail::Deadlines& deadlines;
     adc::LoginHub& login;
     security::PeerLimiter& peer_limiter;

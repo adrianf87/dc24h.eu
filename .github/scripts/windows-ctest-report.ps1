@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $expected = @('security.unit', 'security.negotiation')
 if ($Suite -eq 'Native') {
-    $expected += 'adc.identity', 'adc.authentication', 'adc.login', 'logging.windows', 'maxmind.platform'
+    $expected += 'adc.identity', 'adc.authentication', 'adc.login', 'database.policy_polling.windows', 'logging.windows', 'maxmind.platform'
 }
 
 $report = [Xml.XmlDocument]::new()
@@ -23,8 +23,11 @@ try {
 }
 
 $root = $report.SelectSingleNode('/testsuite')
-if (!$root -or $root.GetAttribute('tests') -cne [string]$expected.Count -or
-    $root.GetAttribute('failures') -cne '0' -or $root.GetAttribute('disabled') -cne '0' -or
+if (!$root) { throw "Missing CTest testsuite in $Path" }
+if ($root.GetAttribute('tests') -cne [string]$expected.Count) {
+    throw "Expected $($expected.Count) $Suite CTest cases in $Path, got $($root.GetAttribute('tests'))"
+}
+if ($root.GetAttribute('failures') -cne '0' -or $root.GetAttribute('disabled') -cne '0' -or
     $root.GetAttribute('skipped') -cne '0') {
     throw "Failed or incomplete CTest suite in $Path"
 }

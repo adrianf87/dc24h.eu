@@ -1,14 +1,3 @@
-    void advance_peers() {
-        for (auto it = peers.begin(); it != peers.end();) {
-            auto& [id, peer] = *it;
-            if (peer.alive() && (!check_deadline(id, peer, Clock::now()) || !advance(id, peer))) {
-                disconnect(id, peer);
-            }
-            if (!peer.alive() && !peer.reading && !peer.writing) { it = peers.erase(it); }
-            else { ++it; }
-        }
-    }
-
     void pause_accepting(std::string_view reason, int error) {
         accept_cooldown = Clock::now() + 1s;
         admission_capacity.pause(error == WSAEMFILE ? users::AdmissionPause::descriptors : users::AdmissionPause::resources);
@@ -130,18 +119,21 @@
             if (tls) { (void)starts.admit(now); }
             auto admitted = peers.end();
             try {
-                admitted = peers.try_emplace(id, std::move(client), peer_ip, remote_port, endpoint, now, limits, tls).first;
+                admitted = peers.try_emplace(id, id, std::move(client), peer_ip, remote_port, endpoint, now, limits, tls).first;
             } catch (const std::runtime_error&) {
                 reject("tls_initialization_failed");
                 return;
             }
             try {
+                admitted->second.deadline = deadlines.emplace(Clock::time_point::max(), id);
                 hub.connect(id, ip, tls ? users::Transport::adcs : users::Transport::adc, now);
             } catch (...) {
+                clear_schedule(admitted->second);
                 peers.erase(admitted);
                 throw;
             }
             reservation.committed = true;
+            modified.push(admitted->second.modified);
             log_connection(Event::accepted, id, admitted->second);
             ++counts.accepted;
             counts.peak = std::max(counts.peak, std::size_t(counts.accepted - counts.closed));
@@ -151,7 +143,9 @@
         }
     }
 
-    void disconnect(Id id, Peer& peer) {
+    void disconnect(Peers::iterator entry) {
+        const auto id = entry->first;
+        auto& peer = entry->second;
         const auto session_cause = hub.session_model(id).terminal_cause();
         // After the final TCP reply has drained, retain the ADC close cause.
         const auto cause = peer.failure && !peer.tcp_send_closed ? *peer.failure : session_cause.value_or(Cause::peer_closed);
@@ -162,8 +156,10 @@
         if (const auto error = peer.decoder.finish()) { log_invalid(id, peer, remaining, *error); }
         log_connection(peer.diagnostic_event.value_or(network::connection_event(cause)), id, peer, cause);
         peer.socket.close();
+        clear_schedule(peer);
         if (peer.handshake) { limiter.release_tls_handshake(peer.ip); }
         limiter.release(peer.ip, peer.negotiating);
+        reap_closed(entry);
         hub.disconnect(id, !draining && cause != Cause::shutdown, cause, Clock::now());
         ++counts.closed;
     }
@@ -219,7 +215,9 @@
         const bool ok = GetQueuedCompletionStatus(port.get(), &size, &id, &operation, timeout);
         const auto error = ok ? 0 : static_cast<int>(GetLastError());
         if (!operation) { return false; }
-        auto& peer = peers.at(id);
+        const auto entry = peers.find(id);
+        if (entry == peers.end()) { throw std::logic_error("Unknown IOCP completion"); }
+        auto& peer = entry->second;
         const bool read = operation == &peer.rx;
         (read ? peer.reading : peer.writing) = false;
         // Count completed I/O even if the session deadline or a close prevents
@@ -240,13 +238,17 @@
             peer.sent_bytes += application_bytes;
             if (frame_sent) { ++peer.sent_frames; }
         }
-        if (!peer.alive()) { return true; }
+        if (!peer.alive()) {
+            reap_closed(entry);
+            return true;
+        }
         const auto now = Clock::now();
         // Check before consuming a completion that could publish login readiness.
-        if (!check_deadline(id, peer, now)) { disconnect(id, peer); return true; }
+        if (!check_deadline(id, peer, now)) { disconnect(entry); return true; }
         if (!ok || (!read && !size)) {
             peer.fail(read ? Cause::tcp_read_error : Cause::write_error, error);
-            disconnect(id, peer);
+            disconnect(entry);
+            return true;
         }
         else if (read) {
             peer.received = size;
@@ -281,6 +283,7 @@
                 }
             }
         }
+        modified.push(peer.modified);
         return true;
     }
 
@@ -296,12 +299,8 @@
 
     bool check_deadline(Id id, Peer& peer, Clock::time_point now) {
         const auto& session = hub.session_model(id);
-        const auto deadline = TransportDeadlines{peer.accepted, peer.last, peer.output_deadline, peer.partial.next(),
-            session.timeline().closing, peer.eof, session.immediate(), peer.handshake, peer.negotiating}
-            .expired(now, limits, idle_timeout);
-        if (shutdown_started && peer.notify_sent_at && now >= std::max(*shutdown_started, *peer.notify_sent_at) + 250ms) {
-            return false;
-        }
+        const auto deadline = peer_deadlines(session, peer).expired(now, limits, idle_timeout);
+        if (now >= shutdown_notice_deadline(peer)) { return false; }
         switch (deadline) {
         case Deadline::none: return true;
         case Deadline::immediate: return false;
