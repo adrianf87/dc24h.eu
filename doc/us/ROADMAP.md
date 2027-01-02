@@ -1,5 +1,7 @@
 # Roadmap
 
+The 1.0 design covers ADC/ADCS extensions, community features, live operations, abuse prevention, and distribution. [Hub 1.0 development design](HUB_1_0_DESIGN.md)
+
 **beta-0.3.1–beta-0.3.3 Stage I:** Branch `beta-0.3.1-12-full` currently reports `beta-0.3.3` and contains portable CI, strict local-adapter JSON handling and buffer scrubbing, plus ASan/UBSan and npm dependency gates. Subsequent beta-0.3.4–beta-0.3.12 steps remain future work. No public access before MFA.
 
 **beta-0.2.7–beta-0.2.12 Finish (one branch):** [Combined release plan](BETA.md) reconciles High Starter branding and CI documentation, tests simultaneous session revocation/eviction and recovery, bounds private API calls and buffers, rejects invalid response media types and cross-site Fetch Metadata at the remote Apache boundary, and pins the final `beta-0.2.12` metadata. The current local-only read-only scope is preserved. A later Internet-facing gateway with MFA is a separate design/release, not part of this patch.

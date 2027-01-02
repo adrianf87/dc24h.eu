@@ -11,6 +11,7 @@ Enter commands in the main chat of an ADC or ADCS client. Send any `!` command d
 | `!hubinfo motd` | Show the current message of the day privately. Available to everyone. | Available in hub chat. |
 | `!hubinfo limits` | Show your role, declared share and effective minimum and maximum share in bytes. Available to everyone. | Available in hub chat. |
 | `!hubinfo session` | Show your protocol, TLS version, session duration, client and declared files and transfer slots. Available to everyone. | Available in hub chat. |
+| `!hubinfo network` | Privately shows the observed TCP address, IP family, ADC/ADCS transport, client TCP mode, advertised UDP port, and available search reply path from accepted INF. External reachability is unverified. | This command runs in hub chat. |
 | `!hubinfo chat` | Show whether your session can send public and private messages, whether the hub enables `/me` messages and the message size limit. Available to everyone. | Available in hub chat. |
 | `!hubinfo capacity` | Show hub and role slot reservations and headroom under the session, hub and role limits. Available to everyone. | Available in hub chat. |
 | `!hubinfo peaks` | Show current and peak online users and declared share, plus the current declared file count. Peaks are tracked since the instance started. Available to everyone. | Available in hub chat. |

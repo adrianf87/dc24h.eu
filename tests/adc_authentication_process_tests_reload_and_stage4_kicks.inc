@@ -8,10 +8,13 @@ void owner_reload(const Suite& suite) {
     guest.login("CommandsGuest", 81);
     const auto guest_help = guest.command("!help");
     includes(guest_help, R"(!help\s[command])");
-    constexpr auto hubinfo_usage = R"(!hubinfo\s[motd\s|\slimits\s|\ssession\s|\schat\s|\scapacity\s|\speaks\s|\snotices])";
+    constexpr auto hubinfo_usage = R"(!hubinfo\s[motd\s|\slimits\s|\ssession\s|\snetwork\s|\schat\s|\scapacity\s|\speaks\s|\snotices])";
     includes(guest_help, hubinfo_usage);
     excludes(guest_help, {"!webadmin", "!restart", "!reload", "!sysinfo", "+kick"});
     includes(guest.command("!hubinfo"), R"(Hub:\sOriginal)");
+    const auto network = guest.command("!hubinfo network");
+    includes(network, R"(Observed\sIP:\s127.0.0.1\nAddress\sfamily:\sIPv4\nConnection\sprotocol:\sADC)");
+    includes(network, R"(Search\sreply\spath:\sThrough\sthe\shub\nExternal\sreachability:\sUnverified)");
     expect_equal(guest.command("!hubinfo motd"), R"(No\smessage\sof\sthe\sday\sis\sconfigured.)");
     expect_equal(guest.command("!hubinfo limits extra"), hubinfo_usage);
     for (const auto* action : {"!restart", "!reload", "!sysinfo"}) {

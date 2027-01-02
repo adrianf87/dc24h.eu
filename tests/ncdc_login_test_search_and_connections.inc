@@ -42,6 +42,7 @@ void LoginScenario::search() {
     const auto routed = read();
     require(routed.starts_with("BSCH " + replacement_sid_ + ' ') || routed.starts_with("FSCH " + replacement_sid_ + ' '),
             "Observer did not receive ncdc search");
+    require(field(routed, "KY").empty(), "Observer without SUDP received an SUDP key");
     if (tth) {
         require(field(routed, "TR") == test_tth, "Observer received a different ncdc TTH");
         require(!std::regex_search(routed, std::regex(" (?:AN|NO|EX|GE|LE|EQ|TY)")),

@@ -145,3 +145,55 @@ void inf_diagnostics() {
     hub.receive(4, parse("BINF " + v6 + " I62001:db8::2"));
     expect(4, "246", "I62001:db8::1");
 }
+
+void private_network_diagnostics() {
+    LoginLimits limits;
+    limits.command_bot = true;
+    limits.welcome_text.reset();
+    LoginHub hub(limits);
+
+    const auto v4 = handshake(hub, 1, "192.0.2.10");
+    auto info4 = identity(v4, 1, "ActiveIPv4");
+    info4.parameters.insert(info4.parameters.end(), {"SUTCP4,UDP4", "U4411"});
+    hub.receive(1, info4);
+    drain(hub, 1);
+
+    const auto v6 = handshake(hub, 2, "2001:db8::1", dc24h::users::Transport::adcs);
+    auto info6 = identity(v6, 2, "IPv6");
+    info6.parameters[3] = "I6::";
+    info6.parameters.insert(info6.parameters.end(), {"SUUDP6", "U6511"});
+    hub.receive(2, info6);
+    drain(hub, 1);
+    drain(hub, 2);
+    require(hub.ready(1) && hub.ready(2), "Network diagnostic login fixtures did not reach ready state");
+
+    const auto check = [&](LoginHub::Id id, const std::string& sid,
+                           std::initializer_list<std::string_view> expected) {
+        const auto frames = drain(hub, id);
+        require(frames.size() == 1, "Expected one private network diagnostic");
+        const auto reply = parse(std::string_view(frames.front()).substr(0, frames.front().size() - 1));
+        require(reply.type == MessageType::direct && reply.source == "7777" && reply.target == sid,
+                "Network diagnostic destination was not private");
+        for (const auto field : expected) {
+            require(reply.parameters[0].find(field) != std::string::npos, "Missing or incorrect network diagnostic field");
+        }
+        require(hub.output(id == 1 ? 2 : 1).empty(), "Network diagnostic reached another user");
+    };
+    hub.receive(1, parse("BMSG " + v4 + R"( !hubinfo\snetwork)"));
+    check(1, v4, {"Observed IP: 192.0.2.10", "Address family: IPv4", "Connection protocol: ADC",
+                  "Client TCP mode: Active", "Declared UDP port: 411", "Search reply path: UDP 411",
+                  "External reachability: Unverified"});
+    hub.receive(2, parse("DMSG " + v6 + R"( 7777 !hubinfo\snetwork)"));
+    check(2, v6, {"Observed IP: 2001:db8::1", "Address family: IPv6", "Connection protocol: ADCS",
+                  "Client TCP mode: Passive", "Declared UDP port: 511", "Search reply path: UDP 511"});
+
+    hub.receive(2, parse("BINF " + v6 + " I6 SU"));
+    drain(hub, 1);
+    drain(hub, 2);
+    hub.receive(2, parse("BMSG " + v6 + R"( !hubinfo\snetwork)"));
+    check(2, v6, {"Observed IP: 2001:db8::1", "Client TCP mode: Passive",
+                  "Declared UDP port: 511", "Search reply path: Through the hub"});
+
+    hub.receive(1, parse("BMSG " + v4 + R"( !hubinfo\snetwork\sIPv6)"));
+    check(1, v4, {"!hubinfo [motd | limits | session | network"});
+}

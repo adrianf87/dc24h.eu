@@ -18,11 +18,11 @@ także po reconnect.
 
 | Klucz INI w `[authentication]` | Domyślnie | Zakres | Znaczenie |
 | --- | --- | --- | --- |
-| `attempts_per_ip` | 20 | 1–100000 | Początkowy zapas i średnia liczba prób IP na okno |
+| `attempts_per_ip` | 20 | 1–100000 | Początkowy zapas i średnia liczba prób na okno dla adresu IPv4 lub prefiksu IPv6 /64 |
 | `attempts_per_account` | 10 | 1–100000 | Wspólny zapas i średnia liczba prób konta na okno |
 | `attempts_per_second` | 128 | 1–100000 | Globalny zapas i średnia liczba prób huba na sekundę |
 | `attempt_window_seconds` | 60 | 1–3600 | Horyzont odnawiania i przechowywania dla IP/konta |
-| `max_tracked_attempt_ips` | 4096 | 1–65536 | Maksymalna liczba adresów w pamięci |
+| `max_tracked_attempt_ips` | 4096 | 1–65536 | Maksymalna liczba kluczy IPv4 i prefiksów IPv6 /64 w pamięci |
 | `max_tracked_attempt_accounts` | 4096 | 1–65536 | Maksymalna liczba zaufanych ID kont w pamięci |
 
 To algorytm token bucket, a nie stałe lub ścisłe przesuwne okno. Budżet początkowo
@@ -81,8 +81,9 @@ danych poszczególnych kont.
 
 `security::AuthenticationLimiter` przechowuje osobne mapy IP/kont w jednym wątku
 reaktora. Adres numeryczny jest raz zamieniany na klucz binarny o stałym rozmiarze:
-warianty zapisu IPv6 są równe, a IPv4-mapped IPv6 dzieli klucz z IPv4. Port i pola
-INF klienta nie wybierają budżetu. Bez DNS i nagłówków proxy. ID konta pochodzi
+warianty zapisu IPv6 są równe, a IPv4-mapped IPv6 dzieli klucz z IPv4.
+Budżet adresowy grupuje połączenia IPv6 według prefiksu /64. Bany CIDR korzystają
+z pełnego adresu. Port i pola INF klienta nie wybierają budżetu. Bez DNS i nagłówków proxy. ID konta pochodzi
 z zaufanej decyzji wymagającej hasła, nigdy z dowolnego nicka lub numeru klienta.
 
 Każda mapa ma niezależny limit. Odmowa globalna nie tworzy wpisu IP; niepoprawne
@@ -100,7 +101,7 @@ jest ograniczany do ostatniego; rachunki odnowienia nie przepełniają się nawe
 na skrajach obsługiwanego zegara.
 
 Stan jest lokalny dla procesu i przeżywa rozłączenie, ale nie restart ani nowy
-LoginHub. Liczniki klastra, trwałe bany, agregacja prefiksów IP, adaptacyjne opóźnienia,
+LoginHub. Liczniki klastra, trwałe bany, adaptacyjne opóźnienia,
 MFA/CAPTCHA, zewnętrzne rozpoznawanie proxy i limity przyszłego publicznego API
 zarządzania pozostają poza etapem. Wspólny limit konta może opóźnić poprawne
 logowanie podczas ukierunkowanego ataku rozproszonego; nie wyłącza konta w bazie.

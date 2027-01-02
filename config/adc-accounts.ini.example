@@ -24,6 +24,7 @@ enabled = on
 key_file = /etc/dc24h/adc.key
 require_tls = on
 max_accounts = 1024
+# Shared by one IPv4 address or one IPv6 /64 prefix.
 attempts_per_ip = 20
 attempts_per_account = 10
 attempts_per_second = 128

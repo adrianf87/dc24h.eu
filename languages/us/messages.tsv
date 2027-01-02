@@ -54,6 +54,15 @@ Declared share	Declared share
 Minimum share	Minimum share
 Maximum share	Maximum share
 No limit	No limit
+network shows the address and search reply path for your session.	network shows the address and search reply path for your session.
+Observed IP	Observed IP
+Address family	Address family
+Client TCP mode	Client TCP mode
+Declared UDP port	Declared UDP port
+Search reply path	Search reply path
+Through the hub	Through the hub
+External reachability	External reachability
+Unverified	Unverified
 Connection protocol	Connection protocol
 Session duration	Session duration
 Client	Client
@@ -188,6 +197,7 @@ Search recipient unavailable	Search recipient unavailable
 Search token already active	Search token already active
 Active search limit reached	Active search limit reached
 Invalid search query	Invalid search query
+SUDP search requires ADCS	SUDP search requires ADCS
 Private message recipient unavailable	Private message recipient unavailable
 Public chat is muted	Public chat is muted
 Private chat is muted	Private chat is muted

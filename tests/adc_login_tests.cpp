@@ -275,12 +275,15 @@ void scheduled_announcement_window() {
         .flags = inline_text | broadcast, .interval_seconds = 10, .schedule_window = parse_message_schedule_window("08:00-09:00@SA")};
     limits.hub_profile.message_actions = std::make_shared<const MessageActions>(MessageActions{{rule.command, {rule, {}}}});
     LoginHub hub(limits);
+    const auto first_poll = dc24h::users::Clock::now();
+    const auto start = first_poll + dc24h::users::Clock::duration{1};
+    const auto wall = midnight + 8h - 20s;
+    // The steady clock may advance while a coarser wall clock shows the same sample.
+    hub.poll_message_actions(first_poll, wall);
     const auto sid = handshake(hub, 1);
     hub.receive(1, identity(sid, 1, "First"));
     drain(hub, 1);
     const auto& rule_source = limits.hub_profile.message_actions->at(rule.command);
-    const auto start = dc24h::users::Clock::now();
-    const auto wall = midnight + 8h - 20s;
     hub.poll_message_actions(start, wall);
     require(hub.message_action_status(rule_source, start, wall).next_run == 20s,
         "Status did not report the first permitted send time");
@@ -468,6 +471,7 @@ int main() {
         updated_roster_limits(); nickname_update_policy();
         snapshot_roster(); nickname_reuse_during_welcome(); late_nickname_reuse_during_welcome(); closing_member(); global_output_pressure();
         presence_reclaims_multiple_backlogs(); localized_greeting_boundary(); command_bot_roster(); inf_diagnostics();
+        private_network_diagnostics();
         localized_announcements();
         scheduled_announcement_window();
         announcement_delivery_failures();

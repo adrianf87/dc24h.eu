@@ -19,11 +19,11 @@ budget is shared across IPs and ADC/ADCS listeners, including reconnects.
 
 | INI key in `[authentication]` | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `attempts_per_ip` | 20 | 1–100000 | Source-IP initial burst and average attempts per configured window |
+| `attempts_per_ip` | 20 | 1–100000 | Initial burst and average attempts per window for one IPv4 address or IPv6 /64 |
 | `attempts_per_account` | 10 | 1–100000 | Known account's shared burst and average attempts per window |
 | `attempts_per_second` | 128 | 1–100000 | Hub-wide initial burst and average attempts per second |
 | `attempt_window_seconds` | 60 | 1–3600 | Refill/retention horizon for IP and account buckets |
-| `max_tracked_attempt_ips` | 4096 | 1–65536 | Maximum source-address entries |
+| `max_tracked_attempt_ips` | 4096 | 1–65536 | Maximum IPv4 address and IPv6 /64 entries |
 | `max_tracked_attempt_accounts` | 4096 | 1–65536 | Maximum trusted account-ID entries |
 
 These are token buckets, not fixed or strict rolling windows. They begin full
@@ -86,6 +86,7 @@ published through HTTP or WebAdmin.
 `security::AuthenticationLimiter` owns separate IP/account maps in one reactor
 thread. Numeric addresses are parsed once into fixed-size binary keys: IPv6
 spelling variants compare equal, and IPv4-mapped IPv6 uses the same key as IPv4.
+The address budget groups native IPv6 by /64. CIDR bans use the full address.
 Ports and client INF/address claims cannot choose a bucket. No DNS or proxy-header
 identity is used. Accounts are numeric IDs from the trusted password preparation,
 not arbitrary client nicknames or guessed numeric fields.
@@ -106,7 +107,7 @@ refill arithmetic saturates safely across the supported clock horizon.
 
 State is process-local and intentionally survives connection cleanup, but not a
 hub restart or a new LoginHub instance. Cluster-wide counters, persistent bans,
-IP-prefix aggregation, adaptive delays, MFA/CAPTCHA, external proxy attribution
+adaptive delays, MFA/CAPTCHA, external proxy attribution
 and throttling of future public management APIs are outside this stage. Shared
 account throttling can delay legitimate login under a targeted distributed
 attack; it never disables the stored account. Deployment limits should reflect

@@ -85,9 +85,15 @@ std::chrono::seconds remaining_seconds(users::TimePoint point, users::TimePoint 
 std::chrono::seconds next_message_run(const hub::MessageAction& rule, users::TimePoint due, users::TimePoint now,
                                      std::chrono::system_clock::time_point wall_now) noexcept {
     const auto remaining = std::max(due, now) - now;
-    if (!rule.schedule_window) { return std::chrono::ceil<std::chrono::seconds>(remaining); }
-    const auto proposed = wall_now + std::chrono::duration_cast<std::chrono::system_clock::duration>(remaining);
-    return std::chrono::ceil<std::chrono::seconds>(remaining + rule.schedule_window->wait_at(proposed));
+    if (rule.schedule_window) {
+        const auto proposed = wall_now + std::chrono::duration_cast<std::chrono::system_clock::duration>(remaining);
+        const auto wait = rule.schedule_window->wait_at(proposed);
+        if (wait > std::chrono::system_clock::duration::zero()) {
+            // Use one clock's precision for the delay to an exact wall-clock opening.
+            return std::chrono::ceil<std::chrono::seconds>(proposed + wait - wall_now);
+        }
+    }
+    return std::chrono::ceil<std::chrono::seconds>(remaining);
 }
 
 MessageActionTrigger event_trigger(hub::MessageActionFlag event) noexcept {

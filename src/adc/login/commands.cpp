@@ -1,6 +1,7 @@
 #include "output.hpp"
 #include "commands.hpp"
 #include "welcome.hpp"
+#include "dc24h/search/connectivity.hpp"
 
 namespace dc24h::adc {
 using namespace login_detail;
@@ -189,6 +190,22 @@ void LoginHub::reply_hub_info(Peer& peer, std::string_view topic, accounts::Role
             field("Session duration", format_uptime(elapsed, profile)) + '\n' +
             field("Client", client.empty() ? t("No data") : std::string_view(client)) + '\n' +
             field("Declared files", number(data.shared_files)) + '\n' + field("Declared slots", number(data.slots)));
+        return;
+    }
+    if (topic == "network") {
+        const auto& user_profile = peer.lifecycle.user()->profile();
+        const auto paths = search::reply_paths(user_profile);
+        const bool ipv4 = peer.peer_address.bytes().front() == 4;
+        const auto& endpoint = ipv4 ? paths.udp4 : paths.udp6;
+        const auto port = peer.session.info()->integer(ipv4 ? "U4" : "U6");
+        const auto declared = port && *port > 0 ? std::to_string(*port) : std::string(t("No data"));
+        const auto reply_path = endpoint ? "UDP " + std::to_string(endpoint->port) : std::string(t("Through the hub"));
+        const bool tcp_active = ipv4 ? paths.tcp4 : paths.tcp6;
+        notify(field("Observed IP", peer.numeric_address) + '\n' + field("Address family", ipv4 ? "IPv4" : "IPv6") + '\n' +
+            field("Connection protocol", peer.lifecycle.transport() == users::Transport::adcs ? "ADCS" : "ADC") + '\n' +
+            field("Client TCP mode", t(tcp_active ? "Active" : "Passive")) + '\n' +
+            field("Declared UDP port", declared) + '\n' + field("Search reply path", reply_path) + '\n' +
+            field("External reachability", t("Unverified")));
         return;
     }
     if (topic == "chat") {

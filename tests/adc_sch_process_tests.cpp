@@ -153,6 +153,66 @@ void validation_recovery_and_privacy(const std::string& binary, const std::strin
     expect_private_values_absent(fixture.hub.status().dump(), {"SchPrivateSecret", "PrivateSchToken", test_tth});
     expect_private_values_absent(fixture.hub.stop(), {"SchPrivateSecret", "PrivateSchToken", "GEbad", test_tth, fixture.hub.secret});
 }
+void sudp_transport_boundary(const std::string& binary, const std::string& openssl) {
+    SearchFixture fixture(binary, openssl, true);
+    auto secure = fixture.hub.connect(true);
+    secure->login("SecureRecipient", 3);
+    const auto& source = fixture.source;
+    const auto& plain = fixture.observer;
+    expect_prefix(*source, "BINF " + secure->sid + ' ');
+    expect_prefix(*plain, "BINF " + secure->sid + ' ');
+
+    const auto presence = [&](const std::unique_ptr<AdcPeer>& peer, const std::string& fields) {
+        const auto update = "BINF " + peer->sid + ' ' + fields;
+        peer->send(update);
+        for (auto* receiver : {source.get(), plain.get(), secure.get()}) {
+            expect_line(*receiver, update);
+        }
+    };
+    // ncdc can send KY over ADCS without announcing SUDP in SUP or INF.
+    presence(plain, "SUSUD1,SUDP");
+
+    const std::string fixture_key = "JBSWY3DPEHPK3PXPJBSWY3DPEA";
+    const auto search = "BSCH " + source->sid + " ANPrivateSearch";
+    plain->send("BSCH " + plain->sid + " ANPrivateSearch KY" + fixture_key);
+    expect_line(*plain, R"(ISTA 125 SUDP\ssearch\srequires\sADCS FCBSCH)");
+
+    const auto direct = [&](const AdcPeer& recipient) {
+        return "DSCH " + source->sid + ' ' + recipient.sid + " ANPrivateSearch";
+    };
+    for (auto* peer : {plain.get(), secure.get()}) {
+        source->send(direct(*peer) + " KY" + fixture_key);
+        expect_line(*peer, direct(*peer));
+    }
+    presence(secure, "SUSUD1");
+
+    source->send(search + " KY" + fixture_key);
+    expect_line(*secure, search + " KY" + fixture_key);
+    expect_line(*plain, search);
+    expect_line(*source, search);
+
+    source->send(direct(*secure) + " KY" + fixture_key);
+    expect_line(*secure, direct(*secure) + " KY" + fixture_key);
+    const auto required = "FSCH " + source->sid + " +SUD1 ANPrivateSearch KY" + fixture_key;
+    source->send(required);
+    expect_line(*secure, required);
+
+    // Every receiver sees the next ordinary frame in order. A plaintext peer
+    // must not see the feature broadcast, even when it claims support.
+    const auto base = "BSCH " + source->sid + " ANOrdinarySearch";
+    source->send(base);
+    for (auto* receiver : {source.get(), plain.get(), secure.get()}) {
+        expect_line(*receiver, base);
+    }
+
+    for (const auto& parameters : {std::string("KYshort"), "KY" + fixture_key + " KY" + fixture_key,
+                                   "KY" + fixture_key.substr(0, 25) + 'B'}) {
+        source->send("BSCH " + source->sid + " ANPrivateSearch " + parameters);
+        expect_line(*source, R"(ISTA 100 Invalid\ssearch\squery FCBSCH)");
+    }
+    expect_private_values_absent(fixture.hub.status().dump(), {fixture_key, "PrivateSearch"});
+    expect_private_values_absent(fixture.hub.stop(), {fixture_key, "PrivateSearch"});
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -165,6 +225,7 @@ int main(int argc, char** argv) {
             std::cout << (encrypted ? "ADCS" : "ADC") << " search validation" << std::endl;
             validation_recovery_and_privacy(argv[1], argv[2], encrypted);
         }
+        sudp_transport_boundary(argv[1], argv[2]);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

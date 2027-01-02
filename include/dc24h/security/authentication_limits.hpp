@@ -22,6 +22,7 @@ public:
     [[nodiscard]] const std::array<unsigned char,17>& bytes() const noexcept { return bytes_; }
 private:
     friend struct AuthenticationAddressHash;
+    friend class AuthenticationLimiter;
     explicit AuthenticationAddress(std::array<unsigned char,17> bytes) noexcept : bytes_(bytes) {}
     std::array<unsigned char,17> bytes_;
 };
@@ -35,6 +36,7 @@ class AuthenticationLimiter final {
 public:
     using Clock = std::chrono::steady_clock;
     explicit AuthenticationLimiter(AuthenticationLimits limits = {});
+    // The address budget is shared per IPv4 address or IPv6 /64.
     [[nodiscard]] bool admit_ip(AuthenticationAddress peer, Clock::time_point now);
     [[nodiscard]] bool admit_account(std::uint64_t account, Clock::time_point now);
     [[nodiscard]] std::size_t tracked_ips() const noexcept { return ips_.size(); }

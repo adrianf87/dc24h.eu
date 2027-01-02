@@ -30,13 +30,16 @@ public:
         },admission_);
     }
     [[nodiscard]] const SharedSearchFrame& frame() const noexcept { return frame_; }
+    [[nodiscard]] const SharedSearchFrame& unkeyed_frame() const noexcept { return unkeyed_frame_; }
 private:
     friend class SearchRouter;
     struct Attempt { bool started{false}; };
-    RoutedSearch(std::variant<search::Plan,search::ActivePlan> admission, SharedSearchFrame frame, std::shared_ptr<Attempt> attempt)
-        : admission_(std::move(admission)), frame_(std::move(frame)), attempt_(std::move(attempt)) {}
+    RoutedSearch(std::variant<search::Plan,search::ActivePlan> admission, SharedSearchFrame frame,
+                 SharedSearchFrame unkeyed_frame, std::shared_ptr<Attempt> attempt)
+        : admission_(std::move(admission)), frame_(std::move(frame)), unkeyed_frame_(std::move(unkeyed_frame)),
+          attempt_(std::move(attempt)) {}
     std::variant<search::Plan,search::ActivePlan> admission_;
-    SharedSearchFrame frame_;
+    SharedSearchFrame frame_, unkeyed_frame_;
     std::shared_ptr<Attempt> attempt_;
 };
 using SearchDispatch = std::variant<search::DispatchReport,SearchRoutingError>;

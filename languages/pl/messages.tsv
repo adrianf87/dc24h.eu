@@ -54,6 +54,15 @@ Declared share	Zadeklarowany udział
 Minimum share	Minimalny udział
 Maximum share	Maksymalny udział
 No limit	Bez limitu
+network shows the address and search reply path for your session.	network pokazuje adres i trasę wyników wyszukiwania dla Twojej sesji.
+Observed IP	Adres IP widziany przez hub
+Address family	Rodzina adresów
+Client TCP mode	Tryb TCP klienta
+Declared UDP port	Zadeklarowany port UDP
+Search reply path	Trasa wyników wyszukiwania
+Through the hub	Przez hub
+External reachability	Osiągalność z zewnątrz
+Unverified	Niezweryfikowana
 Connection protocol	Protokół połączenia
 Session duration	Czas trwania sesji
 Client	Klient
@@ -188,6 +197,7 @@ Search recipient unavailable	Odbiorca wyszukiwania jest niedostępny
 Search token already active	Token wyszukiwania jest już aktywny
 Active search limit reached	Osiągnięto limit aktywnych wyszukiwań
 Invalid search query	Nieprawidłowe zapytanie wyszukiwania
+SUDP search requires ADCS	Wyszukiwanie SUDP wymaga ADCS
 Private message recipient unavailable	Odbiorca wiadomości prywatnej jest niedostępny
 Public chat is muted	Czat publiczny jest wyciszony
 Private chat is muted	Czat prywatny jest wyciszony

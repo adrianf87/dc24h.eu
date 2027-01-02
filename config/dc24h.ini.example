@@ -241,6 +241,7 @@ max_accounts = 1024
 require_tls = on
 
 # Authentication attempt token buckets (shared by ADC/ADCS and reconnects).
+# Shared by one IPv4 address or one IPv6 /64 prefix.
 attempts_per_ip = 20
 attempts_per_account = 10
 attempts_per_second = 128

@@ -195,6 +195,7 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
         if (entry.command == HubCommand::hubinfo) {
             reply.append("\n").append(t("motd shows the message of the day. limits shows your share limits."))
                 .append("\n").append(t("session shows your connection details. chat shows current chat restrictions."))
+                .append("\n").append(t("network shows the address and search reply path for your session."))
                 .append("\n").append(t("capacity shows reserved and available slots. peaks shows records since hub startup."))
                 .append("\n").append(t("notices [list | on [command] | off [command] | preview <command> | snooze <minutes> | reset] controls optional announcements for this session."));
         } else if (entry.command == HubCommand::messages) {
