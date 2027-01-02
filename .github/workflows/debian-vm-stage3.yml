@@ -69,7 +69,7 @@ jobs:
     name: Debian QEMU/KVM - Stage III Integration
     needs: integration
     if: ${{ always() }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require every guest integration job to succeed

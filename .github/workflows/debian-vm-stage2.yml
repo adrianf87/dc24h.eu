@@ -70,7 +70,7 @@ jobs:
     name: Debian QEMU/KVM - Stage II C++ Compatibility
     needs: compatibility
     if: ${{ always() }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require every matrix job to pass
