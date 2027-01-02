@@ -49,11 +49,7 @@ void restore_unit_state(const Strings& enabled) {
         args.insert(args.end(), enabled.begin(), enabled.end());
         run(std::move(args));
     }
-    const fs::path profile("/etc/apparmor.d/usr.bin.msmtp");
-    if (fs::is_regular_file(profile) && fs::is_directory("/sys/kernel/security/apparmor") &&
-        !exists_entry("/etc/apparmor.d/disable/usr.bin.msmtp") && has_tool("apparmor_parser")) {
-        run({"apparmor_parser", "-r", profile});
-    }
+    reload_msmtp_profile();
 }
 
 void verify_destination(const std::string& path, const Json& indexed) {
@@ -86,51 +82,7 @@ Json file_checks(std::set<std::string> paths, const Json& retire, const Json& in
 }
 } // namespace
 
-std::set<std::string> inventory_paths(const Json& manifest) {
-    std::set<std::string> result;
-    for (const auto& file : manifest) {
-        require(result.insert(file.at("installed_path").get<std::string>()).second, "Duplicate inventory destination");
-    }
-    return result;
-}
-
-Json index_inventory(const Json& inventory) {
-    Json result = Json::object();
-    for (const auto& file : inventory) {
-        const auto path = file.at("installed_path").get<std::string>();
-        require(!result.contains(path), "Duplicate paths in previous inventory");
-        result[path] = file;
-    }
-    return result;
-}
-
-void verify_destinations(const std::set<std::string>& paths, const Json& indexed) {
-    for (const auto& path : paths) {
-        verify_destination(path, indexed);
-    }
-}
-
-void remove_retired_files(const Json& planned, const Json& indexed) {
-    for (const auto& entry : planned.at("retire")) {
-        const auto path = entry.get<std::string>();
-        if (exists_entry(path)) {
-            require(fs::remove(verify_managed_file(indexed.at(path))), "Cannot remove retired file: " + path);
-        }
-    }
-}
-
-FileSnapshot snapshot(const fs::path& folder, const Strings& paths, bool installed) {
-    const auto saved = upgrade::snapshot_files(folder, paths, installed);
-    return {saved.at(0).get<std::string>(), saved.at(1).get<std::string>()};
-}
-
-void recovery_journal(const fs::path& folder, std::string_view phase, const Json& fields) {
-    try {
-        journal(folder, phase, fields);
-    } catch (const std::exception&) {
-        std::cerr << "Cannot update recovery journal: " << phase << '\n';
-    }
-}
+#include "install_upgrade_file_inventory.inc"
 
 void run_offline_upgrade(const fs::path& source, const fs::path& support, const OfflineUpgrade& options) {
     require_install_host("Upgrade requires root on Debian/Ubuntu.");
@@ -158,13 +110,13 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
     const auto& commit = metadata.at("git_commit");
     clean_source(source, commit);
     const auto manifest = read_upgrade_manifest(source);
-    const auto production = upgrade::local_client(db.socket);
-    verify_installation(*production, name, id);
-    const auto current = current_release(*production, name);
+    const auto source_database = upgrade::local_client(db.socket, check_interrupted);
+    verify_installation(*source_database, name, id);
+    const auto current = current_release(*source_database, name);
     require(current.at("installation_id") == id, "Current release identity mismatch");
     require_upgrade_path(manifest, {{"version", current.at("hub_version")},
         {"native", current.at("native_migration_version")}, {"webadmin", current.at("webadmin_migration_version")}});
-    const auto old = current_inventory(*production, name);
+    const auto old = current_inventory(*source_database, name);
     const auto node = settings.node / "bin/node";
     auto planned = inventory_paths(planned_manifest(source, node));
     const auto units = release_services(source).at("units").get<Strings>();
@@ -190,21 +142,21 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
     const auto scratch = upgrade::local_client(options.scratch_socket);
     const InstallLock lock;
     check_stopped();
-    production->idle();
-    auto schemas = production->schemas();
+    source_database->idle();
+    auto schemas = source_database->schemas();
     for (const auto& item : {name, std::string("mysql"), std::string("information_schema"),
                             std::string("performance_schema"), std::string("sys")}) {
         schemas.erase(item);
     }
     require(schemas.empty(), "Production MariaDB is not dedicated to dc24h");
-    upgrade::assert_scratch(*production, *scratch, name, true);
-    require_unchanged(*production, name, current, old, *record_bytes);
+    upgrade::assert_scratch(*source_database, *scratch, name, true);
+    require_unchanged(*source_database, name, current, old, *record_bytes);
     validate_node(settings.node);
     const auto [uid, gid] = hub_identity();
     require(read_owned(paths.hub_state / "database.password", 0600, uid, gid) == db.password,
             "Hub SQL password differs from existing installation");
     check_install_endpoints(source, settings, paths);
-    const auto owners = production->sql(
+    const auto owners = source_database->sql(
         "SELECT CONVERT(name USING utf8mb4) FROM dc24h_accounts WHERE role='owner' ORDER BY BINARY name;", name);
     Strings expected{settings.webadmin_owner, settings.hub_owner};
     std::ranges::sort(expected);
@@ -213,7 +165,7 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
     upgrade::validate_npm_tree(old, options.allow_legacy_inventory);
     verify_destinations(changes.at("retire").get<std::set<std::string>>(), indexed);
 
-    ensure_directory(backup_directory, 0700);
+    ensure_backup_directory();
     const auto folder = make_private_directory(backup_directory, name + "-upgrade-");
     sync_directory(backup_directory);
     std::cout << "Private upgrade recovery bundle: " << folder.string() << std::endl;
@@ -223,24 +175,25 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
     prepare_stage4_release(source, build.path, settings.node);
     clean_source(source, commit);
     check_stopped();
-    production->idle();
+    source_database->idle();
     const auto old_sql = folder / "original.sql";
-    const auto old_hash = production->dump(name, old_sql);
+    const auto old_hash = source_database->dump(name, old_sql);
     const auto tracked_paths = recovery_paths(saved_home);
     const auto files = snapshot(folder, tracked_paths);
-    const auto grants = upgrade::capture_grants(*production, name, id, db.user);
+    const auto grants = upgrade::capture_grants(*source_database, name, id, db.user);
     const auto grants_path = folder / "grants.json";
     publish(grants_path, grants.dump() + '\n');
     const auto grants_hash = digest(grants_path);
     journal(folder, "backed-up", {{"original_sha256", old_hash}, {"files_sha256", files.hash}, {"grants_sha256", grants_hash}});
 
     const auto migrate = [&] {
-        upgrade::assert_scratch(*production, *scratch, name, false);
+        upgrade::assert_scratch(*source_database, *scratch, name, false);
         const auto initializer = source / stage4_webadmin_bundle_directory(source) / "stage4-init.mjs";
         run({node, initializer, "--upgrade-schema", options.scratch_socket,
-            name, id, (build.path / "dc24h").string(), source.string(), production->info().at("datadir").get<std::string>()});
+            name, id, (build.path / "dc24h").string(), source.string(),
+            source_database->info().at("datadir").get<std::string>()});
     };
-    const auto prepared = upgrade::rebuild_database(*production, *scratch, name, folder, migrate, old_sql, old_hash);
+    const auto prepared = upgrade::rebuild_database(*source_database, *scratch, name, folder, migrate, old_sql, old_hash);
     journal(folder, "qualified", {{"prepared_sha256", prepared.prepared_hash}, {"data_sha256", prepared.data_hash}});
     if (options.mode == UpgradeMode::prepare) {
         std::cout << "Restore and clean-schema rehearsal completed; production unchanged.\n";
@@ -248,15 +201,15 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
     }
     clean_source(source, commit);
     check_stopped();
-    production->idle();
-    require_unchanged(*production, name, current, old, *record_bytes);
+    source_database->idle();
+    require_unchanged(*source_database, name, current, old, *record_bytes);
     const auto original_data = digest(folder / "original-data.sql");
-    require(production->dump(name, folder / "before-switch-data.sql", "data") == original_data,
+    require(source_database->dump(name, folder / "before-switch-data.sql", "data") == original_data,
             "Source data changed after backup");
     require(digest(files.archive) == files.hash && digest(old_sql) == old_hash &&
             digest(prepared.prepared) == prepared.prepared_hash && digest(grants_path) == grants_hash,
             "Recovery bundle changed");
-    require(upgrade::capture_grants(*production, name, id, db.user) == grants, "SQL grants changed after backup");
+    require(upgrade::capture_grants(*source_database, name, id, db.user) == grants, "SQL grants changed after backup");
     const auto archive_size = fs::file_size(files.archive);
     for (const auto& path : tracked_paths) {
         if (fs::exists(path)) {
@@ -265,6 +218,7 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
     }
     run({"tar", "--acls", "--xattrs", "--numeric-owner", "-C", "/", "-df", files.archive});
     const auto enabled = enabled_units();
+    const auto production = upgrade::local_client(db.socket);
     bool files_changed = false;
     bool db_changed = false;
     try {
@@ -285,15 +239,17 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
         remove_retired_files(plan_files(old, new_paths, services), indexed);
         clean_source(source, commit);
         check_stopped();
-        production->idle();
-        verify_installation(*production, name, id);
-        require(production->dump(name, folder / "last-source-data.sql", "data") == original_data,
+        source_database->idle();
+        verify_installation(*source_database, name, id);
+        require(source_database->dump(name, folder / "last-source-data.sql", "data") == original_data,
                 "Source changed before cutover");
         check_interrupted();
         journal(folder, "rebuilding-database", Json::object());
         db_changed = true;
         production->drop(name);
         production->restore(prepared.prepared, prepared.prepared_hash);
+        check_interrupted();
+        // Let verification close its database session before rollback can begin.
         verify_installation(*production, name, id);
         require(production->dump(name, folder / "installed-data.sql", "data") == prepared.data_hash,
                 "Restored production data differs from qualified scratch data");

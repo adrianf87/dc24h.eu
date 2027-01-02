@@ -22,7 +22,9 @@ test("TLS activation requires an active Owner session and CSRF, with only fixed 
     allowed: async () => allow,
     isCsrf: (purpose: string, value: string, supplied: string) =>
       purpose === "session" && value === token && supplied === csrf,
-    touch: async () => 1800,
+    touch: async (value: string, identity: typeof good.identity) =>
+      value === token && active?.identity.id === identity.id && active.identity.revision === identity.revision &&
+      active.identity.role === identity.role ? 1800 : null,
   } as unknown as Stage4Store;
   const backend: ReturnType<typeof publicBackend> = {
     ...publicBackend({ socket: "/fixture/not-used.sock", token: "" }),

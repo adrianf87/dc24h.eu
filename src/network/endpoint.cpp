@@ -5,6 +5,20 @@
 
 namespace dc24h::network::tcp_detail {
 
+std::string format_endpoint(std::string_view address, std::uint16_t port) {
+    std::string result;
+    if (address.find(':') != std::string_view::npos) {
+        result = '[';
+        result += address;
+        result += ']';
+    } else {
+        result = address;
+    }
+    result += ':';
+    result += std::to_string(port);
+    return result;
+}
+
 sockaddr_storage socket_address(const Endpoint& endpoint, SocketLength& size) {
     if (endpoint.address.find('\0') != std::string::npos) {
         throw std::invalid_argument("Listener address must not contain NUL bytes");

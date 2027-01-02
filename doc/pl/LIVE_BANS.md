@@ -35,6 +35,8 @@
   wygaśnięciu wskazanego bana konta. Wyjątek sieciowy Ownera dotyczy
   jednej reguły IP i wymaga uwierzytelnienia wskazanego konta przez ADCS.
   Pozostałe pasujące bany nadal uczestniczą w decyzji o dostępie.
+  Po wygaśnięciu wyjątku hub ponownie sprawdza istniejące sesje według
+  ostatniej pełnej polityki. Działa to również podczas awarii odczytu banów.
 
 Nowe komendy ADC i ADCS obejmują `+warn`, `!kickcheck`, `!kickconfirm`,
 `!kicklater`, `!kickcancel`, `!kickwatch`, `+kickpause` i `!modstatus`.
@@ -49,6 +51,7 @@ Rozszerzenie istniejącej usługi banów MariaDB, z migracją 0012 i rozszerzeni
 - Od Build 88 przy włączonej bazie oddzielny wątek odczytu SQL sprawdza listę banów mniej więcej co sekundę. Zmiana budzi reaktor sieciowy, który zamyka pasujące sesje aktywne lub oczekujące i blokuje nowe połączenia. Po cofnięciu lub wygaśnięciu bana klient może połączyć się ponownie.
 - Awaria odświeżania pozostawia ostatni poprawny katalog i zapisuje stałe ostrzeżenie w logu. Nowy ban może nie zostać zastosowany do czasu odzyskania SQL. Nie ponawiamy zapisów.
 - Przy włączonej bazie `GET /api/v1/status` zawiera agregat `ban_refresh`: enabled, degraded, reads, failures, applied, sessions_closed, last_success_at (UTC Unix, 0 przed pierwszym poprawnym odczytem w tle). Liczniki są ciągami dziesiętnymi i zerują się przy restarcie. To stan odświeżania, nie potwierdzenie konkretnego bana.
+- Stan `database.ban_scheduler` dotyczy zaplanowanych banów. Harmonogram może zgłaszać awarię, gdy katalog aktywnych banów nadal się odświeża. Hub rejestruje `ban_scheduler_unavailable` i `ban_scheduler_recovered` przy zmianie stanu.
 - Od Build 88 odpowiedzi API serwisowego i Stage IV dotyczące banów zawierają `restart_required: false`. Udany zapis potwierdza zatwierdzenie transakcji w bazie. Stan odświeżania działającego huba jest widoczny w `ban_refresh`.
 - `+kick` nadal działa na żywo. Dodano prywatny `POST /api/v1/stage4/kick`, dostępny przez uwierzytelniony WebAdmin. Wymaga sesji Owner/Administrator, tokena CSRF, potwierdzenia KICK, identyfikatora instancji procesu i numeru sesji docelowej. Reaktor ponownie sprawdza hierarchię i nie pozwala wyrzucić własnego konta ani równorzędnej/wyższej roli. Żądanie oczekuje w pojedynczym ograniczonym slocie, bez SQL w reaktorze. Instalator dodaje SELECT dla `dc24h_account_credentials`, `dc24h_emails`, `dc24h_sessions` oraz SELECT/INSERT/UPDATE dla `dc24h_bans` i `dc24h_audit_events`; starsza instalacja wymaga aktualizacji uprawnień.
 

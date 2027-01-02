@@ -36,6 +36,10 @@ std::optional<unsigned> prefix_length(std::string_view text,unsigned maximum_pre
     if(error!=std::errc{}||end!=text.data()+text.size()||prefix>maximum_prefix){return {};}
     return prefix;
 }
+bool format_network_address(const NetworkKey& key, char (&output)[INET6_ADDRSTRLEN]) noexcept {
+    const bool v4 = key[0] == 4;
+    return inet_ntop(v4 ? AF_INET : AF_INET6, key.data() + (v4 ? 13 : 1), output, sizeof(output)) != nullptr;
+}
 std::optional<std::string> canonical_network(std::string_view text){
     const auto slash=text.find('/');
     const auto numeric=text.substr(0,slash);
@@ -48,8 +52,7 @@ std::optional<std::string> canonical_network(std::string_view text){
     if(!prefix){return {};}
     const auto key=network_key(*address,*prefix);
     char output[INET6_ADDRSTRLEN]{};
-    const bool v4=key[0]==4;
-    if(!inet_ntop(v4?AF_INET:AF_INET6,key.data()+(v4?13:1),output,sizeof(output))){return {};}
+    if (!format_network_address(key, output)) { return {}; }
     auto result=std::string(output);
     if(*prefix!=max_prefix){result+="/"+std::to_string(*prefix);}
     return result;
@@ -136,8 +139,18 @@ bool narrower_address(std::string_view current, std::string_view replacement) {
     const auto old_width = prefix_length(current.substr(current_slash + 1), bits);
     const auto new_width = candidate_slash == std::string_view::npos ? std::optional{bits} :
         prefix_length(replacement.substr(candidate_slash + 1), bits);
-    return old_width && new_width && *new_width > *old_width &&
-        Directory({{Kind::ip, std::string(current), {}}}).ip(replacement.substr(0, candidate_slash), 0).has_value();
+    if (!old_width || !new_width || *new_width <= *old_width) { return false; }
+
+    // The overlap scan needs a single prefix comparison per candidate. Keep
+    // the same canonical-record check as Directory without building an index.
+    const auto numeric = current.substr(0, current_slash);
+    const auto address = security::AuthenticationAddress::parse(numeric);
+    if (!address) { fail(ErrorKind::invalid_record); }
+    const auto network = network_key(*address, *old_width);
+    char output[INET6_ADDRSTRLEN]{};
+    if (!format_network_address(network, output) || numeric != output) { fail(ErrorKind::invalid_record); }
+    const auto candidate = security::AuthenticationAddress::parse(replacement.substr(0, candidate_slash));
+    return candidate && network_key(*candidate, *old_width) == network;
 }
 void validate(const Record& r){
     const auto subject=canonical_subject(r.kind,r.subject);
@@ -236,6 +249,14 @@ bool Directory::maybe_excepted(const security::AuthenticationAddress& address, T
         return exception.ends_at > now && rule != ip_records_.end() && rule->second.matches(address,now);
     });
 }
+bool Directory::ip_exception_expired_since(Timestamp previous, Timestamp now) const noexcept {
+    return std::ranges::any_of(exceptions_, [&](const IpException& exception) {
+        if (exception.ends_at <= previous || exception.ends_at > now) { return false; }
+        const auto rule = ip_records_.find(exception.ban_id);
+        return rule != ip_records_.end() && active(rule->second.expiry, now).has_value();
+    });
+}
+
 std::optional<Decision> Directory::ip_for_account(const security::AuthenticationAddress& address,
     std::optional<std::uint64_t> account_id, Timestamp now) const noexcept {
     if (!account_id || exceptions_.empty()) { return ip(address, now); }

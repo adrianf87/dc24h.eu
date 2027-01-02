@@ -18,10 +18,13 @@ if(NOT TARGET dc24h_private_files)
     set_target_properties(dc24h_private_files PROPERTIES CXX_EXTENSIONS OFF)
 endif()
 
-add_library(dc24h_stage4_bridge STATIC webadmin_bridge.cpp bridge_http.cpp maxminddb.cpp maxmind_archive.cpp maxmind_files_posix.cpp)
+add_library(dc24h_maxmind_files STATIC maxmind_files_posix.cpp)
+target_link_libraries(dc24h_maxmind_files PRIVATE dc24h_private_files)
+
+add_library(dc24h_stage4_bridge STATIC webadmin_bridge.cpp bridge_http.cpp maxminddb.cpp maxmind_archive.cpp)
 target_include_directories(dc24h_stage4_bridge PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(dc24h_stage4_bridge PUBLIC nlohmann_json::nlohmann_json dc24h_private_files
-    PRIVATE CURL::libcurl LibArchive::LibArchive ZLIB::ZLIB MaxMindDB::MaxMindDB OpenSSL::Crypto Threads::Threads)
+    PRIVATE dc24h_maxmind_files CURL::libcurl LibArchive::LibArchive ZLIB::ZLIB MaxMindDB::MaxMindDB OpenSSL::Crypto Threads::Threads)
 add_executable(dc24h-stage4-webadmin-bridge bridge_main.cpp)
 target_link_libraries(dc24h-stage4-webadmin-bridge PRIVATE dc24h_stage4_bridge)
 
@@ -31,7 +34,7 @@ target_link_libraries(dc24h_stage4_preflight PUBLIC nlohmann_json::nlohmann_json
 add_executable(dc24h-stage4-vps-preflight ../../../scripts/stage4_vps_preflight.cpp ../command.cpp)
 target_link_libraries(dc24h-stage4-vps-preflight PRIVATE dc24h_stage4_preflight)
 
-foreach(target dc24h_stage4_bridge dc24h-stage4-webadmin-bridge dc24h_stage4_preflight dc24h-stage4-vps-preflight)
+foreach(target dc24h_maxmind_files dc24h_stage4_bridge dc24h-stage4-webadmin-bridge dc24h_stage4_preflight dc24h-stage4-vps-preflight)
     target_compile_features(${target} PUBLIC cxx_std_20)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")

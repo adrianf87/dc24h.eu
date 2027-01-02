@@ -25,15 +25,22 @@ const std::map<std::string, Libraries> sanitizers{
     {"thread", {"libtsan.so.0", "libtsan.so.2"}}
 };
 
-Libraries needed_entries(const fs::path& binary, const std::string& readelf, bool bullseye) {
+enum class RuntimeProfile { gnu, clang, bullseye };
+
+bool static_sanitizer(RuntimeProfile profile, std::string_view mode) {
+    return profile != RuntimeProfile::gnu && (mode == "address" || mode == "undefined");
+}
+
+Libraries needed_entries(const fs::path& binary, const std::string& readelf, const std::string& expected_runpath) {
     const auto result = capture({readelf, "-d", binary.string()}, 5s, {}, {"LC_ALL=C"});
     require(result.status == 0, "Cannot read dynamic section of " + binary.filename().string());
     const auto runpath = result.out.find("(RUNPATH)");
-    const auto exact_bullseye_path = runpath != result.out.npos &&
+    const auto exact_path = runpath != result.out.npos &&
+        result.out.find("(RUNPATH)", runpath + 1) == result.out.npos &&
         result.out.substr(runpath, result.out.find('\n', runpath) - runpath)
-            .ends_with("Library runpath: [/opt/dc24h-bullseye/lib]");
+            .ends_with("Library runpath: [" + expected_runpath + "]");
     require(result.out.find("(RPATH)") == result.out.npos &&
-            (bullseye ? exact_bullseye_path : runpath == result.out.npos),
+            (expected_runpath.empty() ? runpath == result.out.npos : exact_path),
             binary.filename().string() + " has an unexpected runtime search path");
     const std::regex needed(R"(\(NEEDED\)\s+Shared library: \[([^\]]+)\])");
     Libraries libraries;
@@ -44,7 +51,8 @@ Libraries needed_entries(const fs::path& binary, const std::string& readelf, boo
 }
 
 bool check_libraries(std::string_view name, const Libraries& needed, bool with_database,
-                     const std::string& mode, std::ostream& errors, bool bullseye = false) {
+                     const std::string& mode, std::ostream& errors, RuntimeProfile profile = RuntimeProfile::gnu,
+                     const std::string& clang_tsan_soname = {}) {
     auto required = product;
     if (with_database) { required.insert("libmariadb.so.3"); }
     if (name == "dc24h") {
@@ -58,10 +66,13 @@ bool check_libraries(std::string_view name, const Libraries& needed, bool with_d
     }
     auto allowed = required;
     allowed.insert(runtime.begin(), runtime.end());
-    if (bullseye) {
+    if (profile == RuntimeProfile::bullseye) {
         allowed.insert(bullseye_runtime.begin(), bullseye_runtime.end());
-        // The statically linked Clang runtimes use these glibc components on Bullseye.
-        if (mode == "address" || mode == "undefined") { allowed.insert("libresolv.so.2"); }
+    }
+    const bool sanitizer_is_static = static_sanitizer(profile, mode);
+    if (sanitizer_is_static) {
+        // The static Clang runtimes can use these glibc components.
+        allowed.insert("libresolv.so.2");
         if (mode == "undefined") { allowed.insert("ld-linux-x86-64.so.2"); }
     }
     const auto selected_utf8 = std::count_if(utf8proc.begin(), utf8proc.end(), [&](const auto& library) {
@@ -76,19 +87,26 @@ bool check_libraries(std::string_view name, const Libraries& needed, bool with_d
         errors << "DC24H_SANITIZER must be address, undefined, thread, or empty\n";
         return false;
     }
+    const bool uses_clang_tsan = mode == "thread" && profile != RuntimeProfile::gnu;
+    if (uses_clang_tsan) {
+        if (clang_tsan_soname.empty() || !needed.contains(clang_tsan_soname)) {
+            errors << name << " is missing the configured Clang ThreadSanitizer runtime\n";
+            return false;
+        }
+        allowed.insert(clang_tsan_soname);
+    }
     for (const auto& [sanitizer, libraries] : sanitizers) {
         const auto count = std::count_if(libraries.begin(), libraries.end(), [&](const auto& library) {
             return needed.contains(library);
         });
-        if (sanitizer == mode) {
-            // The Debian 11 Clang driver links its sanitizer runtime into the executable.
-            if (count != (bullseye ? 0 : 1)) {
+        if (sanitizer == mode && !sanitizer_is_static && !uses_clang_tsan) {
+            if (count != 1) {
                 errors << name << " must link exactly one " << mode << " sanitizer runtime\n";
                 return false;
             }
             allowed.insert(libraries.begin(), libraries.end());
         } else if (count != 0) {
-            errors << name << " links an unselected " << sanitizer << " sanitizer runtime\n";
+            errors << name << " links an unexpected shared " << sanitizer << " sanitizer runtime\n";
             return false;
         }
     }
@@ -102,7 +120,7 @@ bool check_libraries(std::string_view name, const Libraries& needed, bool with_d
 }
 
 void check_clang_sanitizer(const fs::path& binary, const std::string& readelf, const std::string& mode) {
-    const std::map<std::string, std::string> symbols{{"address", "__asan_init"}, {"thread", "__tsan_init"},
+    const std::map<std::string, std::string> symbols{{"address", "__asan_init"},
         {"undefined", "__ubsan_handle_type_mismatch_v1_abort"}};
     const auto result = capture({readelf, "--syms", "--wide", binary.string()}, 10s, {}, {"LC_ALL=C"});
     require(result.status == 0, "Cannot read Clang sanitizer symbols");
@@ -122,12 +140,12 @@ void check_policy_regressions() {
             }
             const auto check = [&](std::string_view label, bool expected, const std::string& mode = "",
                                    std::initializer_list<std::string> add = {}, const std::string& remove = "",
-                                   bool bullseye = false) {
+                                   RuntimeProfile profile = RuntimeProfile::gnu, const std::string& clang_tsan_soname = "") {
                 auto fixture = normal;
                 fixture.erase(remove);
                 fixture.insert(add);
                 std::ostringstream errors;
-                require(check_libraries(name, fixture, true, mode, errors, bullseye) == expected,
+                require(check_libraries(name, fixture, true, mode, errors, profile, clang_tsan_soname) == expected,
                         "Dependency policy regression for " + std::string(name) + ": " + std::string(label));
             };
             check("required libraries", true);
@@ -150,12 +168,25 @@ void check_policy_regressions() {
             check("selected TSan 2", true, "thread", {"libtsan.so.2"});
             check("missing selected sanitizer", false, "undefined");
             check("foreign sanitizer", false, "undefined", {"libubsan.so.1", "libasan.so.8"});
-            check("Bullseye ASan resolver", true, "address", {"libresolv.so.2"}, "", true);
-            check("Bullseye UBSan loader and resolver", true, "undefined", {"ld-linux-x86-64.so.2", "libresolv.so.2"}, "", true);
-            check("Bullseye release resolver", false, "", {"libresolv.so.2"}, "", true);
-            check("Bullseye release loader", false, "", {"ld-linux-x86-64.so.2"}, "", true);
-            check("unexpected Bullseye ASan dependency", false, "address", {"ld-linux-x86-64.so.2"}, "", true);
-            check("unexpected Bullseye thread dependency", false, "thread", {"libresolv.so.2"}, "", true);
+            const auto* clang_tsan = "libclang_rt.tsan-x86_64.so";
+            check("Clang shared TSan in a GNU TSan build", false, "thread", {"libtsan.so.2", clang_tsan});
+            for (const auto profile : {RuntimeProfile::clang, RuntimeProfile::bullseye}) {
+                check("Clang shared TSan", true, "thread", {clang_tsan}, "", profile, clang_tsan);
+                check("missing Clang shared TSan", false, "thread", {}, "", profile, clang_tsan);
+                check("Clang shared TSan from another build", false, "thread",
+                      {"libclang_rt.tsan.so"}, "", profile, clang_tsan);
+                check("Clang shared TSan with a second thread runtime", false, "thread",
+                      {clang_tsan, "libtsan.so.2"}, "", profile, clang_tsan);
+                check("Clang shared TSan in a release build", false, "", {clang_tsan}, "", profile, clang_tsan);
+                check("static ASan resolver", true, "address", {"libresolv.so.2"}, "", profile);
+                check("static UBSan loader and resolver", true, "undefined",
+                      {"ld-linux-x86-64.so.2", "libresolv.so.2"}, "", profile);
+                check("shared ASan in a static build", false, "address", {"libasan.so.8"}, "", profile);
+                check("shared UBSan in a static build", false, "undefined", {"libubsan.so.1"}, "", profile);
+                check("Clang release resolver", false, "", {"libresolv.so.2"}, "", profile);
+                check("Clang release loader", false, "", {"ld-linux-x86-64.so.2"}, "", profile);
+                check("unexpected static ASan dependency", false, "address", {"ld-linux-x86-64.so.2"}, "", profile);
+            }
         }
     }
 }
@@ -224,13 +255,26 @@ int main(int argc, char** argv) {
         const auto* sanitizer = std::getenv("DC24H_SANITIZER");
         const std::string mode = sanitizer ? sanitizer : "";
         const bool bullseye = os_release_value("ID") == "debian" && os_release_value("VERSION_ID") == "11";
+#if defined(__clang__)
+        constexpr auto default_profile = RuntimeProfile::clang;
+#else
+        constexpr auto default_profile = RuntimeProfile::gnu;
+#endif
+        const auto profile = bullseye ? RuntimeProfile::bullseye : default_profile;
+        const fs::path clang_tsan = mode == "thread" ? DC24H_CLANG_TSAN_RUNTIME : "";
+        const auto clang_tsan_soname = clang_tsan.filename().string();
+        auto expected_runpath = clang_tsan.parent_path().string();
+        if (bullseye) {
+            if (!expected_runpath.empty()) { expected_runpath += ':'; }
+            expected_runpath += "/opt/dc24h-bullseye/lib";
+        }
         bool valid = true;
         for (int index = 6; index < argc; ++index) {
             const process_test::fs::path binary = argv[index];
             process_test::require(process_test::fs::is_regular_file(binary), "Missing audited binary: " + binary.filename().string());
-            valid = check_libraries(binary.filename().string(), needed_entries(binary, argv[4], bullseye),
-                                    DC24H_ENABLE_DATABASE, mode, std::cerr, bullseye) && valid;
-            if (bullseye && !mode.empty()) {
+            valid = check_libraries(binary.filename().string(), needed_entries(binary, argv[4], expected_runpath),
+                                    DC24H_ENABLE_DATABASE, mode, std::cerr, profile, clang_tsan_soname) && valid;
+            if (static_sanitizer(profile, mode)) {
                 check_clang_sanitizer(binary, argv[4], mode);
             }
         }

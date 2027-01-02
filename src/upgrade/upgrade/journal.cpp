@@ -30,7 +30,7 @@ public:
 
     void publish(const fs::path& target, std::string_view data) const {
         write_all(output_.get(), data);
-        require(::fsync(output_.get()) == 0 && ::rename(path_.c_str(), target.c_str()) == 0,
+        require(sync_file(output_.get()) && ::rename(path_.c_str(), target.c_str()) == 0,
                 "Cannot publish upgrade journal");
     }
 
@@ -38,9 +38,8 @@ private:
     std::string path_;
     FileDescriptor output_;
 };
-} // namespace
 
-void journal(const fs::path& folder, std::string_view phase, const Json& fields) {
+Json read_journal(const fs::path& folder) {
     const auto target = folder / "upgrade.json";
     Json data = Json::object();
     if (present(target)) {
@@ -48,13 +47,32 @@ void journal(const fs::path& folder, std::string_view phase, const Json& fields)
         require(previous.good(), "Cannot read upgrade journal");
         previous >> data;
     }
-    require(data.is_object() && fields.is_object(), "Invalid upgrade journal");
-    data.update(fields);
+    require(data.is_object(), "Invalid upgrade journal");
+    return data;
+}
+
+void write_journal(const fs::path& folder, std::string_view phase, Json& data) {
     data["phase"] = phase;
     const TemporaryJournal temporary(folder);
-    temporary.publish(target, data.dump(2) + '\n');
-    const FileDescriptor directory(::open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    require(directory && ::fsync(directory.get()) == 0, "Cannot sync upgrade journal directory");
+    temporary.publish(folder / "upgrade.json", data.dump(2) + '\n');
+    const FileDescriptor directory(::open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    require(directory && sync_file(directory.get()), "Cannot sync upgrade journal directory");
+}
+} // namespace
+
+void journal(const fs::path& folder, std::string_view phase, const Json& fields) {
+    auto data = read_journal(folder);
+    require(fields.is_object(), "Invalid upgrade journal fields");
+    data.update(fields);
+    write_journal(folder, phase, data);
+}
+
+void upgrade_detail::journal_quarantine(const fs::path& folder, const fs::path& target) {
+    auto data = read_journal(folder);
+    auto& quarantine = data["quarantine"];
+    require(quarantine.is_array() || quarantine.is_null(), "Invalid upgrade quarantine journal");
+    quarantine.push_back(target.string());
+    write_journal(folder, "rollback-files", data);
 }
 
 } // namespace dc24h::upgrade

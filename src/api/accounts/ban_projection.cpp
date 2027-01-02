@@ -1,5 +1,7 @@
 #include "internal.hpp"
 
+#include <algorithm>
+
 namespace dc24h::api::accounts_detail {
 using namespace accounts;
 
@@ -10,9 +12,11 @@ std::string ban_record_json(const bans::Record& r){
 }
 
 std::string ban_write_response(const bans::Record& record) {
-    const auto now = bans::Directory::now();
+    // A wall-clock correction can put the response clock before a committed ban event.
+    const auto observed_at = std::max({bans::Directory::now(), record.created_at,
+        record.revoked_at.value_or(record.created_at)});
     return response(200, "{\"maintenance\":true,\"restart_required\":false,\"observed_at\":" +
-        std::to_string(now) + ",\"ban\":" + ban_record_json(record) + "}");
+        std::to_string(observed_at) + ",\"ban\":" + ban_record_json(record) + "}");
 }
 
 } // namespace dc24h::api::accounts_detail

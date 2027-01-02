@@ -14,6 +14,7 @@ namespace dc24h::upgrade {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
 using Strings = std::vector<std::string>;
+using InterruptionCheck = std::function<void()>;
 
 class Error : public std::runtime_error {
 public:
@@ -29,7 +30,8 @@ Json plan_files(const Json& old, const std::set<std::string>& new_paths, const S
 Json describe_installation_files(const Json& entries);
 void validate_npm_tree(const Json& previous_inventory, bool allow_legacy);
 void journal(const fs::path& folder, std::string_view phase, const Json& fields);
-Json snapshot_files(const fs::path& folder, const Strings& paths, bool require_installation);
+Json snapshot_files(const fs::path& folder, const Strings& paths, bool require_installation,
+                    const InterruptionCheck& check = {});
 void restore_files(const fs::path& folder, const fs::path& archive, const std::string& expected, const Strings& paths);
 void remove_managed_units(const Strings& units, const Json& indexed, const Strings& target_units,
                           const std::function<fs::path(const Json&)>& verify,

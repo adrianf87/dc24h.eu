@@ -85,6 +85,9 @@ ssh_quiet_keygen: true
 ssh_deletekeys: true
 apt:
   preserve_sources_list: true
+  # This disposable guest installs signed dependencies explicitly during CI.
+  conf: |
+    APT::Periodic::Enable "0";
 runcmd:
   - [touch, /run/dc24h-cloud-init-complete]
 users:
@@ -173,6 +176,10 @@ test "$(id -u)" != 0
 sudo -n true
 test "$(ps -p 1 -o comm=)" = systemd
 sudo -n /usr/sbin/sshd -T | grep -Fx 'passwordauthentication no'
+if [[ "$(apt-config shell periodic APT::Periodic::Enable)" != "periodic='0'" ]]; then
+  echo "Disposable Debian guest still has periodic APT transactions enabled" >&2
+  exit 1
+fi
 echo "Cloud-init provisioning checks passed"
 CLOUD_CHECK
 

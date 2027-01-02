@@ -6,7 +6,8 @@ int main(int argc, char** argv) {
     return test_main([&] {
         require(argc == 2, "Expected the project source directory");
         SourceChecks sources(argv[1]);
-        sources.check("CMakeLists.txt", {R"(set(DC24H_VERSION "0.9.20-rc.2+build.96"))", "beta.04.stage1"});
+        sources.check("CMakeLists.txt", {R"(set(DC24H_VERSION "0.9.20-rc.2+build.96"))"});
+        sources.check("cmake/ReleaseTests.cmake", {"beta.04.stage1"});
         sources.check("webadmin/src/lib/status.ts", {R"(WEBADMIN_VERSION = "0.9.20-rc.2+build.96")"});
         sources.check(".github/workflows/build.yml",
             {"feature/stage4-webadmin-dedicated-service", "ubuntu-22.04", "ctest --test-dir",
@@ -28,7 +29,8 @@ int main(int argc, char** argv) {
             {"DC24H_REMOTE_AUDIT_FILE", "openRemoteAuditStore", "strictAudit: true",
              "auditHealthy", "monitor.signal(\"audit_loss\", now)", "setInterval(auditHealthy, 15_000)",
              R"(app.listen(port, "127.0.0.1")"});
-        sources.check("webadmin/server/remote-gateway.ts",
+        sources.check_group({"webadmin/server/remote-gateway.ts", "webadmin/server/remote-gateway-state.ts",
+            "webadmin/server/remote-gateway-login.ts"},
             {R"(new Set(["challenge", "login", "session", "summary", "logout", "passkey/devices", ...passkeyPost]))",
              "const clearAuthority", "options.strictAudit && (!mfaLogged || !loginLogged)"},
             {"child_process"});

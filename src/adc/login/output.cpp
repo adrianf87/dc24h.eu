@@ -26,17 +26,29 @@ std::string_view status_description(std::string_view code) noexcept {
 }
 } // namespace
 
+std::shared_ptr<const PreparedFrame> login_detail::prepare_presence_frame(const Message& message) {
+    try {
+        auto encoded = serialize(message);
+        auto* wire = std::get_if<std::string>(&encoded);
+        if (!wire) { throw std::logic_error("Invalid locally generated ADC presence"); }
+        return std::make_shared<const PreparedFrame>(PreparedFrame{message, std::move(*wire)});
+    } catch (const std::bad_alloc&) {
+        // Keep the original message available to each recipient's queue.
+        return {};
+    }
+}
+
 void LoginHub::discard_output(Peer& peer, bool keep_front) noexcept {
     peer.welcome_notices.reset();
     std::size_t remaining = 0;
     if (keep_front && !peer.output.empty()) {
         const auto& front = peer.output.front();
         // TLS may pin an exposed buffer before sending any bytes.
-        const bool exposed = front.checked || peer.offset != 0;
-        // Cancel untouched chat, search traffic and pending login confirmations.
+        const bool exposed = front.pinned || peer.offset != 0;
+        // Cancel untouched chat, searches, connection requests and pending login confirmations.
         const auto command = front.message().kind;
         const bool cancel_unexposed = command == Command::msg || command == Command::sch || command == Command::res ||
-            front.completion == Completion::own_inf;
+            command == Command::ctm || command == Command::rcm || front.completion == Completion::own_inf;
         if (exposed || !cancel_unexposed) {
             remaining = front.wire().size();
         }
@@ -121,6 +133,11 @@ bool LoginHub::enqueue(Peer& peer, Message message, Completion completion, Outpu
     return enqueue_prepared(peer, std::move(message), std::move(*wire), completion, policy);
 }
 
+bool LoginHub::enqueue_presence(Peer& peer, const Message& message, const std::shared_ptr<const PreparedFrame>& frame) {
+    return frame ? enqueue_shared(peer, frame, OutputPolicy::presence)
+                 : enqueue(peer, message, Completion::observe, OutputPolicy::presence);
+}
+
 Message LoginHub::localized_status(StatusCode code, std::string_view text, std::optional<std::string_view> command) const {
     return make_status(code, limits_.hub_profile.message(text), command);
 }
@@ -203,7 +220,12 @@ std::string_view LoginHub::output_for_write(Id id) {
             return {};
         }
     }
+    frame.pinned = true;
     return frame.wire().substr(peer.offset);
+}
+void LoginHub::release_unwritten_output(Id id) {
+    auto& peer = *peers_.at(id);
+    if (!peer.output.empty()) { peer.output.front().pinned = false; }
 }
 bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) {
     auto& peer = *peers_.at(id);

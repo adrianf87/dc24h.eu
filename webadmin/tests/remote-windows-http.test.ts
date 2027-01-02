@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, X509Certificate } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { get } from "node:https";
 import type { RequestOptions } from "node:https";
@@ -59,14 +59,49 @@ test("Windows Remote WebAdmin serves only its checksummed Vite dependency tree",
 });
 
 test("Windows Remote WebAdmin requires trusted HTTPS, exact SNI and Host on the loopback frontend", async t => {
-  if (spawnSync("openssl", ["version"]).status !== 0) return t.skip("OpenSSL fixture generator unavailable");
+  const openssl = process.env.DC24H_TEST_OPENSSL || "openssl";
+  const version = spawnSync(openssl, ["version"]);
+  if (version.status !== 0 && !process.env.DC24H_TEST_OPENSSL) return t.skip("OpenSSL fixture generator unavailable");
+  assert.equal(version.status, 0, "Configured OpenSSL fixture generator unavailable");
   const directory = mkdtempSync(join(tmpdir(), "dc24h-remote-https-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(join(directory, "fixture.cnf"), `[req]
+prompt = no
+distinguished_name = subject
+[subject]
+CN = localhost
+[ca]
+default_ca = fixture
+[fixture]
+database = index.txt
+serial = serial.txt
+new_certs_dir = .
+default_md = sha256
+policy = name_policy
+x509_extensions = leaf
+[name_policy]
+commonName = supplied
+[leaf]
+basicConstraints = critical,CA:false
+subjectAltName = DNS:localhost
+extendedKeyUsage = serverAuth
+`);
+  writeFileSync(join(directory, "index.txt"), "");
+  writeFileSync(join(directory, "serial.txt"), "01\n");
+  const generate = (args: string[]) => execFileSync(openssl, args, { cwd: directory, stdio: "pipe", windowsHide: true });
+  generate(["req", "-new", "-newkey", "rsa:2048", "-nodes", "-config", "fixture.cnf", "-keyout", "tls.key", "-out", "tls.csr"]);
+  // Avoid a just-generated notBefore at the boundary between the generator and runtime clocks.
+  const now = Date.now();
+  const hour = 60 * 60 * 1000;
+  const utc = (time: number) => new Date(time).toISOString().slice(0, 19).replace(/[-T:]/g, "") + "Z";
+  generate(["ca", "-selfsign", "-batch", "-notext", "-config", "fixture.cnf", "-keyfile", "tls.key",
+    "-startdate", utc(now - hour), "-enddate", utc(now + 24 * hour), "-in", "tls.csr", "-out", "tls.crt"]);
   const cert = join(directory, "tls.crt"), key = join(directory, "tls.key");
-  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-days", "1",
-    "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert],
-  { stdio: "ignore", windowsHide: true });
   const certificate = readFileSync(cert, "utf8"), origin = "https://localhost:8443";
+  const identity = new X509Certificate(certificate);
+  assert.equal(identity.subjectAltName, "DNS:localhost");
+  assert.ok(Date.parse(identity.validFrom) <= now - hour && now < Date.parse(identity.validTo),
+    `Unexpected fixture validity ${identity.validFrom} to ${identity.validTo} at ${new Date(now).toISOString()}`);
   const app = remoteWindowsHttps({ origin, certificate, key: readFileSync(key, "utf8") },
     new Map([["/remote.html", Buffer.from("remote-ui")]]), (_req, res) => res.writeHead(204).end());
   t.after(() => { app.closeAllConnections(); app.close(); });

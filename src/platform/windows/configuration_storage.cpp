@@ -41,13 +41,16 @@ bool unchanged(const BY_HANDLE_FILE_INFORMATION& a, const BY_HANDLE_FILE_INFORMA
 }
 } // namespace
 
-void persist_live_file(const std::string& filename, std::string_view bytes) {
+void persist_live_file(const std::string& filename, std::string_view bytes, std::string_view expected) {
     const auto path = resolved_ini_path(filename).lexically_normal();
     if (bytes.size() > max_file_bytes) { storage_error(); }
     const auto directory = windows::open_local(path.parent_path(), true, true);
     auto current = windows::open_local(path, false, true);
     const auto before = current->information;
     if (before.nFileSizeHigh || before.nFileSizeLow > max_file_bytes) { storage_error(); }
+    if (windows::read_file(*current, static_cast<DWORD>(max_file_bytes), true) != expected) {
+        throw StaleReview();
+    }
 
     const auto temporary = temporary_file(path.parent_path());
     windows::Handle output(CreateFileW(temporary.c_str(), GENERIC_WRITE | WRITE_DAC, 0, nullptr,

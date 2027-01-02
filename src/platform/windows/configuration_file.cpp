@@ -24,9 +24,11 @@ std::string read_file(const std::string& filename, bool allow_missing) {
     return data;
 }
 
-Settings load_ini(const std::string& filename, bool hublist_only) {
+LoadedIni load_ini(const std::string& filename, bool hublist_only) {
     const auto path = resolved_ini_path(filename);
-    return parse_file_data(path, read_file(path_text_utf8(path)), hublist_only);
+    auto file_bytes = read_file(path_text_utf8(path));
+    auto settings = parse_file_data(path, file_bytes, hublist_only);
+    return {std::move(settings), std::move(file_bytes)};
 }
 
 } // namespace dc24h::configuration::detail

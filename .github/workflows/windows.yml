@@ -53,25 +53,13 @@ jobs:
         run: |
           ctest --test-dir build-msvc -C Release --output-on-failure --no-tests=error --output-junit msvc.xml
           if ($LASTEXITCODE) { throw 'MSVC test failure' }
-          [xml]$report = Get-Content -Raw build-msvc/msvc.xml
-          $passed = @($report.testsuite.testcase | Where-Object status -eq 'run' | ForEach-Object name)
-          if ($passed.Count -ne 2 -or 'security.unit' -notin $passed -or 'security.negotiation' -notin $passed) {
-            throw 'Incomplete portable test report'
-          }
+          ./.github/scripts/windows-ctest-report.ps1 -Path build-msvc/msvc.xml -Suite Portable
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
       - name: Install WebAdmin dependencies
         working-directory: webadmin
-        run: |
-          for ($attempt = 1; $attempt -le 2; $attempt++) {
-            npm ci --include=optional --no-audit --no-fund
-            if ($LASTEXITCODE) { throw 'WebAdmin dependency installation failed' }
-            node --input-type=module --eval "await import('rolldown')"
-            if ($LASTEXITCODE -eq 0) { break }
-            if ($attempt -eq 2) { throw 'Rolldown failed to load after a clean dependency reinstall' }
-            Write-Warning 'Rolldown failed to load. Reinstalling from the same package lock once.'
-          }
+        run: ../.github/scripts/windows-webadmin-deps.ps1
       - name: Build React, Vite and service bundles
         working-directory: webadmin
         run: |
@@ -101,8 +89,7 @@ jobs:
       - name: Build the Build 95 WebAdmin payload
         working-directory: windows-build95/webadmin
         run: |
-          npm ci --no-audit --no-fund
-          if ($LASTEXITCODE) { throw 'Build 95 WebAdmin dependency installation failed' }
+          ../../.github/scripts/windows-webadmin-deps.ps1
           foreach ($script in 'build', 'build:windows', 'build:windows-stage4', 'build:stage4:ui', 'build:windows-remote') {
             npm run $script
             if ($LASTEXITCODE) { throw "Build 95 script failed: $script" }
@@ -133,9 +120,11 @@ jobs:
           g++ --version
           cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC24H_ENABLE_DATABASE=ON
           cmake --build build-win --parallel 4
-          ctest --test-dir build-win --output-on-failure --no-tests=error
+          ctest --test-dir build-win --output-on-failure --no-tests=error --output-junit native.xml
           cmake -S . -B build-no-db -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC24H_ENABLE_DATABASE=OFF
           cmake --build build-no-db --parallel 4 --target dc24h dc24h-service-controller dc24h-maxmind
+      - name: Verify native Windows CTest results
+        run: ./.github/scripts/windows-ctest-report.ps1 -Path build-win/native.xml -Suite Native
       - name: Build the Build 95 package for upgrade testing
         shell: msys2 {0}
         run: |

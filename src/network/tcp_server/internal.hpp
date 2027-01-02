@@ -6,6 +6,7 @@
 #include "dc24h/adc/login.hpp"
 #include "dc24h/adcs/tls.hpp"
 #include "../client_interest.hpp"
+#include "../client_queue.hpp"
 #include "../maxmind_location.hpp"
 
 #include <arpa/inet.h>
@@ -20,13 +21,13 @@
 #include <cerrno>
 #include <charconv>
 #include <chrono>
-#include <condition_variable>
 #include <exception>
 #include <limits>
 #include <map>
 #include <memory>
 #include <new>
 #include <optional>
+#include <semaphore>
 #include <stdexcept>
 #include <system_error>
 #include <unordered_map>
@@ -52,45 +53,6 @@ inline constexpr int epoll_batch = 64;
 inline constexpr int tls_batch = 16;
 inline constexpr int scheduler_batch = 128;
 inline constexpr int accept_batch = 64;
-
-// Inline links keep one queue entry per client and allow constant-time removal
-// on disconnect, including when a token has not reached the front yet.
-class ClientQueue final {
-public:
-    struct Link {
-        std::uint64_t token{};
-        Link* next{};
-        Link* previous{};
-    };
-
-    ClientQueue() noexcept { end_.next = end_.previous = &end_; }
-    ClientQueue(const ClientQueue&) = delete;
-    ClientQueue& operator=(const ClientQueue&) = delete;
-
-    void push(Link& link) noexcept {
-        if (link.next) { return; }
-        link.next = &end_;
-        link.previous = end_.previous;
-        link.previous->next = &link;
-        end_.previous = &link;
-    }
-    static void erase(Link& link) noexcept {
-        if (!link.next) { return; }
-        link.previous->next = link.next;
-        link.next->previous = link.previous;
-        link.next = link.previous = nullptr;
-    }
-    [[nodiscard]] bool empty() const noexcept { return end_.next == &end_; }
-    [[nodiscard]] std::optional<std::uint64_t> pop() noexcept {
-        if (empty()) { return std::nullopt; }
-        auto& link = *end_.next;
-        erase(link);
-        return link.token;
-    }
-
-private:
-    Link end_;
-};
 
 using Deadlines = std::multimap<Clock::time_point, std::uint64_t>;
 inline constexpr auto no_deadline = Clock::time_point::max();
@@ -187,8 +149,9 @@ void log_adc_input(logging::Logger& logger, std::string_view event, std::uint64_
 namespace dc24h::network {
 struct TcpServer::ModerationJob {
     std::function<void(adc::LoginHub&)> action;
+    const tcp_detail::Clock::time_point deadline{tcp_detail::Clock::now() + std::chrono::milliseconds(1500)};
     std::mutex mutex;
-    std::condition_variable done;
+    std::binary_semaphore done{0};
     bool completed{false};
     bool cancelled{false};
     explicit ModerationJob(std::function<void(adc::LoginHub&)> operation) : action(std::move(operation)) {}

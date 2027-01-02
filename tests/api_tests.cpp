@@ -247,176 +247,8 @@ void dashboard_contract() {
     require(json.find("password") == std::string::npos);
     require(json.find("nickname") == std::string::npos);
 }
-void lifecycle() {
-    char name[] = "/tmp/dc24h-api-unit-XXXXXX";
-    require(::mkdtemp(name) != nullptr);
-    const auto dir = std::filesystem::path(name);
-    struct Cleanup { std::filesystem::path dir; ~Cleanup() { std::filesystem::remove_all(dir); } } cleanup{dir};
-    const auto token = dir / "admin.token";
-    { std::ofstream stream(token); stream << std::string(64, 'a') << '\n'; }
-    require(::chmod(token.c_str(), 0600) == 0);
-    Options options{true, (dir / "admin.sock").string(), token.string(), 16, 1};
-    validate(options);
-    for (const auto n : {0U, 129U}) { auto bad = options; bad.max_connections = n; rejects([&] { validate(bad); }); }
-    for (const auto n : {0U, 31U}) { auto bad = options; bad.request_timeout = n; rejects([&] { validate(bad); }); }
-    { auto bad = options; bad.socket_path = "relative.sock"; rejects([&] { validate(bad); }); }
-    dc24h::logging::Logger logger;
-    sockaddr_un address{};
-    address.sun_family = AF_UNIX;
-    std::memcpy(address.sun_path, options.socket_path.c_str(), options.socket_path.size() + 1);
-    const auto connect = [&] {
-        dc24h::storage::FileDescriptor peer(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
-        require(bool(peer));
-        const timeval timeout{3, 0};
-        require(::setsockopt(peer.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
-        require(::connect(peer.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0);
-        return peer;
-    };
-    const auto send_request = [](int peer, std::string_view path) {
-        const auto wire = "GET " + std::string(path) + " HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " +
-            std::string(64, 'a') + "\r\n\r\n";
-        require(::send(peer, wire.data(), wire.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(wire.size()));
-    };
-    const auto read_reply = [](int peer) {
-        std::string reply;
-        std::array<char, 512> bytes{};
-        for (ssize_t received; (received = ::recv(peer, bytes.data(), bytes.size(), 0)) > 0;) {
-            reply.append(bytes.data(), static_cast<std::size_t>(received));
-        }
-        return reply;
-    };
-    constexpr std::int64_t sample_time = 1'700'000'000'000;
-    std::atomic<int> readiness{};
-    const auto status = [&] {
-        const auto stage = readiness.load();
-        Snapshot state;
-        state.core_running = state.listeners_started = stage != 0;
-        state.listeners_ready = stage == 1 || stage == 3;
-        state.accept_cooldown = stage == 2;
-        state.accept_pauses = stage >= 2 ? 1 : 0;
-        if (stage != 0) {
-            state.observed_unix_ms = sample_time;
-            state.observed_at = std::chrono::steady_clock::now() - std::chrono::seconds(2);
-            state.observed_uptime_ms = 1250;
-        }
-        if (stage == 2) {
-            state.search.values[6] = std::numeric_limits<std::uint64_t>::max();
-            state.search.values[7] = 9'007'199'254'740'991;
-            state.search.values[8] = 9'007'199'254'740'992;
-        }
-        return state;
-    };
-    {
-        Server never_started(logger, options, status, [] {});
-        require(!std::filesystem::exists(options.socket_path));
-    }
-    {
-        Server server(logger, options, status, [] {});
-        server.start();
-        struct stat state{};
-        require(::lstat(options.socket_path.c_str(), &state) == 0 && S_ISSOCK(state.st_mode));
-        require((state.st_mode & 0777) == 0600);
-        rejects([&] { server.start(); });
-        const auto request = [&](std::string_view path) {
-            const auto peer = connect();
-            send_request(peer.get(), path);
-            return read_reply(peer.get());
-        };
-        require(request("/api/v1/ready").find("{\"error\":\"not_ready\"}") != std::string::npos);
-        const auto starting = request("/api/v1/status");
-        require(starting.starts_with("HTTP/1.1 200 "));
-        require(starting.find("\"observation\":") == std::string::npos);
-        require(starting.find("\"observation_age_ms\":") == std::string::npos);
-        require(starting.find("\"observation_uptime_ms\":") == std::string::npos);
-        require(starting.find("\"statistics_exact\":") == std::string::npos);
-        readiness = 1;
-        require(request("/api/v1/ready").starts_with("HTTP/1.1 200 "));
-        readiness = 2;
-        require(request("/api/v1/ready").starts_with("HTTP/1.1 503 "));
-        require(request("/api/v1/health").starts_with("HTTP/1.1 200 "));
-        const auto cooldown = request("/api/v1/status");
-        require(cooldown.find("\"observed_unix_ms\":" + std::to_string(sample_time)) != std::string::npos);
-        require(cooldown.find("\"observation_uptime_ms\":1250") != std::string::npos);
-        require(cooldown.find("\"query_queued\":18446744073709551615") != std::string::npos);
-        require(cooldown.find("\"statistics_exact\":{\"query_queued\":\"18446744073709551615\","
-                              "\"query_refused\":\"9007199254740992\"}") != std::string::npos);
-        const auto age = cooldown.find("\"observation_age_ms\":");
-        require(age != std::string::npos);
-        require(std::stoull(cooldown.substr(age + std::string_view("\"observation_age_ms\":").size())) >= 2000);
-        require(cooldown.find("\"listeners_started\":true,\"accepting\":false,\"accept_cooldown\":true,") != std::string::npos);
-        require(cooldown.find("\"accept_pauses\":1") != std::string::npos);
-        readiness = 3;
-        require(request("/api/v1/ready").starts_with("HTTP/1.1 200 "));
-        Server rival(logger, options, status, [] {});
-        rejects([&] { rival.start(); });
-        require(std::filesystem::exists(options.socket_path));
-    }
-    require(!std::filesystem::exists(options.socket_path));
-    {
-        std::stop_source shutdown;
-        std::atomic<unsigned> directory_reads{};
-        Server server(logger, options, status, [] {}, {}, [&] {
-            if (++directory_reads == 2) { shutdown.request_stop(); }
-            return dc24h::users::PresenceDirectory{};
-        }, {}, {}, {}, {}, {}, shutdown.get_token());
-        server.start();
-        const auto request_users = [&] {
-            const auto peer = connect();
-            send_request(peer.get(), "/api/v1/users");
-            return read_reply(peer.get());
-        };
-        require(request_users().starts_with("HTTP/1.1 200 "));
-        for (int attempt = 0; attempt < 2; ++attempt) {
-            const auto reply = request_users();
-            require(reply.starts_with("HTTP/1.1 503 "));
-            require(reply.ends_with("{\"error\":\"shutting_down\"}\n"));
-        }
-        require(directory_reads.load() == 2);
-    }
-    {
-        using namespace std::chrono_literals;
-        auto slow_options = options;
-        slow_options.request_timeout = 3;
-        std::promise<void> handler_entered;
-        auto entered = handler_entered.get_future();
-        Server server(logger, slow_options, [&] {
-            handler_entered.set_value();
-            std::this_thread::sleep_for(650ms);
-            return Snapshot{};
-        }, [] {});
-        server.start();
-        // The worker accepts this peer first. Its headers arrive while
-        // the second peer's authenticated handler is occupying the worker.
-        const auto waiting = connect();
-        const auto busy = connect();
-        send_request(busy.get(), "/api/v1/status");
-        require(entered.wait_for(2s) == std::future_status::ready);
-        send_request(waiting.get(), "/api/v1/health");
-        require(read_reply(busy.get()).starts_with("HTTP/1.1 200 "));
-        require(read_reply(waiting.get()).starts_with("HTTP/1.1 200 "));
-    }
-    // Shutdown must preserve a replacement at the same pathname.
-    {
-        Server server(logger, options, status, [] {}); server.start();
-        std::filesystem::rename(options.socket_path, dir / "moved.sock");
-        { std::ofstream replacement(options.socket_path); replacement << "KEEP"; }
-    }
-    require(std::filesystem::is_regular_file(options.socket_path));
-    std::filesystem::remove(options.socket_path);
-    // The standalone maintenance service can opt out of automatic recovery.
-    std::atomic<bool> stopped{false};
-    {
-        Server server(logger, options, []() -> Snapshot { throw std::runtime_error("PRIVATE_CALLBACK"); },
-                      [&] { stopped.store(true); });
-        server.start();
-        const auto peer = connect();
-        send_request(peer.get(), "/api/v1/status");
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        while (!stopped.load() && std::chrono::steady_clock::now() < deadline) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
-        require(server.failed() && stopped.load());
-    }
-    require(!std::filesystem::exists(options.socket_path));
-}
+#include "api_tests_lifecycle_and_database.inc"
+
 void users_contract() {
     dc24h::users::PresenceDirectory empty;
     require(users_json(empty) == "{\"schema\":1,\"truncated\":false,\"users\":[]}\n");
@@ -488,6 +320,13 @@ void users_contract() {
 }
 }
 int main() {
-    try { parser(); dashboard_contract(); users_contract(); lifecycle(); std::cout << "API parser, authentication, dashboard, users and lifecycle OK\n"; }
+    try {
+        parser();
+        dashboard_contract();
+        database_observations();
+        users_contract();
+        lifecycle();
+        std::cout << "API parser, authentication, dashboard, users and lifecycle OK\n";
+    }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

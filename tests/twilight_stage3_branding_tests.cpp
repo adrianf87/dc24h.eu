@@ -10,18 +10,19 @@ int main(int argc, char** argv) {
         sources.check("src/main.cpp", {R"(std::cout << "dc24h.eu ")"});
         sources.check("src/main/hub.cpp", {R"(std::string("Starting dc24h.eu "))"});
         for (const std::string language : {"us", "pl"}) {
-            sources.check("languages/" + language + "/messages.hpp",
-                          {"dc24h.eu", "dc24h [--language us|pl] --help | --version"});
+            sources.check("languages/" + language + "/messages.hpp", {"dc24h.eu"});
+            sources.check("languages/" + language + "/cli_help.hpp", {"dc24h [--language us|pl] --help | --version"});
         }
         for (const std::string name : {"dc24h", "dc24h-control", "dc24h-remote-gateway"}) {
             sources.check("config/" + name + ".service.example", {"Description=dc24h.eu"});
         }
         sources.check("src/api/server/status.cpp", {R"(\"name\":\"dc24h.eu\")", R"(\"product_id\":\"dc24h\")"});
-        const auto status = sources.check("webadmin/src/lib/status.ts",
+        const auto status = sources.check_group({"webadmin/src/lib/status.ts", "webadmin/src/lib/status-contract.ts",
+            "webadmin/src/lib/status-snapshot.ts"},
             {"server.product_id === PRODUCT_ID && server.name === PRODUCT_NAME"});
         sources.expect(count_text(status, "!hasStatusIdentity(root, server)") == 2,
                        "WebAdmin status parsers must both enforce the exact product identity");
-        sources.check("webadmin/tests/status.test.ts", {"assert.throws(() => parseSnapshot(candidate)"});
+        sources.check("webadmin/tests/status-local.cases.ts", {"assert.throws(() => parseSnapshot(candidate)"});
 
         for (const std::string file : {"apache2-webadmin-https.conf.example", "apache2-webadmin-https-proxy.conf.example"}) {
             sources.check("config/" + file, {"ServerName dc24h.eu"}, {"ServerName dc24h.eu-twilight"});

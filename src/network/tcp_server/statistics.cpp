@@ -12,10 +12,11 @@ std::optional<hublist::Statistics> TcpServer::hublist_statistics(
 }
 
 void TcpServer::note_ban_refresh(bool success) noexcept {
-    auto& counter=success?ban_reads_:ban_failures_;
-    if(counter.load()!=std::numeric_limits<std::uint64_t>::max()){counter.fetch_add(1);}
-    if(success){ban_last_success_.store(bans::Directory::now());}
-    ban_degraded_.store(!success);
+    const std::lock_guard lock(snapshot_mu_);
+    auto& counter = success ? ban_reads_ : ban_failures_;
+    if (counter != std::numeric_limits<std::uint64_t>::max()) { ++counter; }
+    if (success) { ban_last_success_ = bans::Directory::now(); }
+    ban_degraded_ = !success;
 }
 
 Statistics TcpServer::statistics() const noexcept {
@@ -23,12 +24,12 @@ Statistics TcpServer::statistics() const noexcept {
     {
         const std::lock_guard lock(snapshot_mu_);
         result = published_statistics_;
+        result.ban_refresh.degraded = ban_degraded_;
+        result.ban_refresh.reads = ban_reads_;
+        result.ban_refresh.failures = ban_failures_;
+        result.ban_refresh.last_success_at = ban_last_success_;
     }
     result.ban_refresh.enabled = bool(options_.bans);
-    result.ban_refresh.degraded = ban_degraded_.load();
-    result.ban_refresh.reads = ban_reads_.load();
-    result.ban_refresh.failures = ban_failures_.load();
-    result.ban_refresh.last_success_at = ban_last_success_.load();
     const auto listener_state = listener_state_.load();
     result.listeners_started = listener_state != ListenerState::inactive && !stop_.stop_requested();
     result.accepting = result.listeners_started && listener_state == ListenerState::accepting;

@@ -234,8 +234,7 @@ std::string Review::write_candidate(std::string_view revision,
     const auto new_revision = revision_for(updated);
     storage.check_primary(current.state);
     storage.persist_backup(current.text);
-    storage.check_primary(current.state);
-    storage.persist_primary(updated, current.state.st_mode);
+    storage.persist_primary(updated, current.state);
     return new_revision;
 }
 
@@ -253,8 +252,7 @@ std::string Review::restore_backup(std::string_view revision, IdleDisableAuthori
     const auto new_revision = revision_for(backup.text);
     storage.check_primary(current.state);
     storage.persist_undo(current.text);
-    storage.check_primary(current.state);
-    storage.persist_primary(backup.text, current.state.st_mode);
+    storage.persist_primary(backup.text, current.state);
     return new_revision;
 }
 

@@ -125,6 +125,8 @@ test("the directory hides old commands while reloading and expires when paused",
   await page.clock.setSystemTime(resumedEarly);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(panel).toContainText("+kick QuotedNick");
+  await page.clock.setSystemTime(resumedEarly - 10_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await page.clock.runFor(5_001);
   await expect(panel).toContainText("The user directory has expired");
   await refresh.click();
@@ -135,4 +137,44 @@ test("the directory hides old commands while reloading and expires when paused",
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await expect(panel).toContainText("The user directory has expired");
   await expect(panel.getByTestId("hub-user-row")).toHaveCount(0);
+});
+
+test("ready sessions can be filtered by nick, SID, role and transport through refresh", async ({ page }) => {
+  const guest = { ...directory.users[0], nickname: "Café", sid: "ABCD" };
+  const VIP = { ...guest, nickname: "CafeGuest", sid: "EFGH", session: "8", transport: "adcs", role: "vip" };
+  let users = [guest, VIP];
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: snapshot }));
+  await page.route("**/admin-api/v1/users", route =>
+    route.fulfill({ json: { ...directory, truncated: true, users } }));
+  await page.goto("/#users");
+
+  const panel = page.getByTestId("hub-users");
+  const rows = panel.getByTestId("hub-user-row");
+  const filters = panel.getByRole("group", { name: "Session filters" });
+  const query = filters.getByRole("searchbox", { name: "Filter by nickname or SID" });
+  const reset = filters.getByRole("button", { name: "Clear filters" });
+
+  await expect(rows).toHaveCount(2);
+  await page.getByRole("switch", { name: "Toggle automatic refresh" }).click();
+  await expect(reset).toBeDisabled();
+  await query.fill("  CAFE\u0301  ");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Café");
+  await query.fill("efgh");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("CafeGuest");
+  await filters.getByLabel("Transport").selectOption("adcs");
+  await filters.getByLabel("Role").selectOption("guest");
+  await expect(rows).toHaveCount(0);
+  await expect(panel.getByRole("status")).toContainText("No sessions in this directory match these filters.");
+  await expect(panel).toContainText("Some sessions are omitted");
+
+  users = [guest, { ...VIP, nickname: "CurrentGuest", role: "guest" }];
+  await page.getByRole("button", { name: "Refresh now" }).click();
+  await expect(query).toHaveValue("efgh");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("CurrentGuest");
+  await reset.click();
+  await expect(rows).toHaveCount(2);
+  await expect(panel.getByRole("status")).toContainText("Sessions shown 2 / 2");
 });

@@ -52,14 +52,15 @@ export function BansPanel({ csrf, live, prepared }: { csrf: string; live: boolea
   const [cooldown, setCooldown] = useState(false);
   const { now, observe } = useBanClock();
   const utcOptions = localUtcOptions(expiry);
-  const reasonBytes = new TextEncoder().encode(draft.reason).length;
+  const reason = draft.reason.normalize("NFC");
+  const reasonBytes = new TextEncoder().encode(reason).length;
 
   function load(after: string, state = filter) {
-    setCursor(after);
     setRefreshFailed(false);
     void activity.run(signal => request("bans.list", { after, state }, signal), page => {
       observe(page.observed_at);
       setRows(page);
+      setCursor(after);
     });
   }
 
@@ -108,13 +109,14 @@ export function BansPanel({ csrf, live, prepared }: { csrf: string; live: boolea
     observe(page ? page.observed_at : saved.observed_at);
     setPolicy(null);
     setSelected(page?.bans.find(ban => ban.id === saved.ban.id) ?? saved.ban);
-    if (page) setRows(page);
+    setRows(page);
     setRefreshFailed(page === null);
     last.remember(null);
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (activity.busy || last.current) return;
     let end: string;
     try { end = selected ? "permanent" : expiryField(new FormData(event.currentTarget)); }
     catch {
@@ -139,8 +141,7 @@ export function BansPanel({ csrf, live, prepared }: { csrf: string; live: boolea
       }
       last.remember(operation_id);
       let saved: PublicAdminResult<"bans.create">;
-      const fields = { ...draft, subject: preview?.subject ?? draft.subject, reason: draft.reason.normalize("NFC"),
-        expiry: end, operation_id };
+      const fields = { ...draft, subject: preview?.subject ?? draft.subject, reason, expiry: end, operation_id };
       try {
         if (selected) {
           saved = await request("bans.revoke", { id: selected.id, revision: selected.revision, operation_id }, signal);
@@ -151,7 +152,7 @@ export function BansPanel({ csrf, live, prepared }: { csrf: string; live: boolea
           saved = await request("bans.create", fields, signal);
         }
       } catch (error) {
-        if (error instanceof ApiError && error.status < 500) {
+        if (error instanceof ApiError && !error.outcomeUnknown && error.status >= 400 && error.status < 500) {
           last.remember(null);
           throw error;
         }
@@ -166,15 +167,22 @@ export function BansPanel({ csrf, live, prepared }: { csrf: string; live: boolea
 
   const remaining = selected ? remainingSeconds(selected, now) : null;
   const currentPolicy = selected && policy?.ban.id === selected.id && policy.ban.revision === selected.revision ? policy : null;
-  const confirmation = preview ? [preview.instance, preview.observed_at, preview.ready,
-    preview.logging_in, preview.staff, preview.sampled, preview.truncated].join("/") : selected?.revision;
+  const confirmation = selected ? ["revoke", selected.id, selected.revision].join("/") :
+    preview ? ["preview", preview.kind, preview.subject, preview.instance, preview.observed_at, preview.ready,
+      preview.logging_in, preview.staff, preview.sampled, preview.truncated].join("/") :
+      ["create", draft.kind, draft.subject, preset, cooldown].join("/");
 
   return <div className="operation-split">
     <section className="surface operation-card" aria-labelledby="ban-list-heading">
       <div className="api-heading">
         <h2 id="ban-list-heading">{local("Ban list", "Lista blokad")}</h2>
         <label className="inline-field">{t.bansFilter}<select value={filter} disabled={activity.busy} onChange={event => {
-          const state = event.target.value as BanFilter; setFilter(state); load("0", state);
+          const state = event.target.value as BanFilter;
+          setFilter(state);
+          setRows(null);
+          setSelected(null);
+          setCursor("0");
+          load("0", state);
         }}>{BAN_FILTERS.map(state => <option key={state} value={state}>{t[`bansFilter_${state}`]}</option>)}</select></label>
         <button type="button" disabled={activity.busy} onClick={() => load(cursor)}>{t.bansRefresh}</button>
         <button type="button" disabled={activity.busy} onClick={() =>

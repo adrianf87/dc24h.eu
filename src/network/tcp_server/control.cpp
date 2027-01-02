@@ -12,11 +12,28 @@ bool TcpServer::run_moderation(std::function<void(adc::LoginHub&)> action) {
         moderation_job_ = job;
     }
     wake_reactor();
-    std::unique_lock lock(job->mutex);
-    if (!job->done.wait_for(lock, std::chrono::milliseconds(1500), [&]{ return job->completed || job->cancelled; })) {
-        job->cancelled = true;
+    // The reactor signals once, even if it finishes before we start waiting.
+    // Avoid pthread_cond_clockwait, whose unlock GCC 11's TSAN cannot track.
+    while (!job->done.try_acquire_until(job->deadline)) {
+        if (Clock::now() >= job->deadline) { break; }
     }
+    // A callback already in progress may still hold references to the caller.
+    const std::lock_guard lock(job->mutex);
+    if (!job->completed) { job->cancelled = true; }
     return job->completed;
+}
+
+void TcpServer::cancel_moderation() noexcept {
+    std::shared_ptr<ModerationJob> job;
+    {
+        const std::lock_guard lock(moderation_mu_);
+        job = std::move(moderation_job_);
+    }
+    if (job) {
+        const std::lock_guard lock(job->mutex);
+        job->cancelled = true;
+        job->done.release();
+    }
 }
 
 void TcpServer::publish_bans(std::shared_ptr<const bans::Directory> policy) noexcept {

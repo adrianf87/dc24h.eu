@@ -37,6 +37,7 @@ void publish(const fs::path& path, std::string_view contents, mode_t mode = 0600
 void ensure_directory(const fs::path& path, mode_t mode, uid_t uid = 0, gid_t gid = 0);
 bool exists_entry(const fs::path& path);
 void sync_directory(const fs::path& path);
+void ensure_backup_directory();
 fs::path make_private_directory(const fs::path& parent, std::string_view prefix);
 std::string private_token();
 std::string utc_timestamp(const char* format);
@@ -60,6 +61,7 @@ private:
 struct CommandOptions {
     bool capture = false;
     bool quiet = false;
+    bool interruptible = true;
     std::string_view input;
     fs::path cwd;
     std::optional<mode_t> umask;

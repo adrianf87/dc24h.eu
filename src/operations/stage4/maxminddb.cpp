@@ -21,16 +21,42 @@ constexpr auto interval = 6 * 60 * 60;
 
 class Cancelled : public std::exception {};
 
-fs::path selected(const fs::path& root) {
+fs::path selected_path(const fs::path& root) {
     if (!private_directory(root)) {
         return {};
     }
     const auto name = files::read_current(root);
     if (!name) { return {}; }
-    if (!files::valid_generation_name(*name) || !private_directory(root / *name)) {
+    if (!files::valid_generation_name(*name)) {
         throw std::runtime_error("Unsafe MaxMind generation");
     }
     return root / *name;
+}
+
+json catalog_status(const fs::path& root) {
+    constexpr int maximum_attempts = 3;
+    for (int attempt = 1;; ++attempt) {
+        const auto current = selected_path(root);
+        if (current.empty()) { return json::array(); }
+        try {
+            if (private_directory(current)) {
+                json databases = json::array();
+                for (const auto& edition : editions) {
+                    const auto path = current / (std::string(edition.name) + ".mmdb");
+                    // Report only complete sets. A missing edition can be restored by the next check.
+                    if (fs::symlink_status(path).type() == fs::file_type::not_found) { break; }
+                    databases.push_back(metadata(path, edition));
+                }
+                if (databases.size() == editions.size()) { return databases; }
+            }
+        } catch (const std::exception&) {
+            // A separate maintenance process can publish while we read metadata.
+            if (attempt == maximum_attempts || selected_path(root) == current) { throw; }
+            continue;
+        }
+        if (selected_path(root) == current) { return json::array(); }
+        if (attempt == maximum_attempts) { throw std::runtime_error("MaxMind catalog changed during read"); }
+    }
 }
 
 bool valid_credentials(const std::string& account, const std::string& key) {
@@ -40,6 +66,13 @@ bool valid_credentials(const std::string& account, const std::string& key) {
 
 bool valid_time(const json& date) {
     return date.is_number_integer() && date > 0 && date <= maximum_epoch;
+}
+
+bool check_due(const json& settings) {
+    const auto now = std::time(nullptr);
+    const auto next = settings.at("next_check_at").get<std::int64_t>();
+    // A backwards wall-clock adjustment can leave the persisted schedule too far ahead.
+    return next <= now || next - now > interval;
 }
 
 } // namespace
@@ -79,20 +112,14 @@ json Databases::metadata_status() { return status(false); }
 
 json Databases::status(bool include_automatic) {
     std::lock_guard lock(catalog_);
-    const auto current = selected(root_);
-    json databases = json::array();
-    if (!current.empty()) {
-        for (const auto& edition : editions) {
-            databases.push_back(metadata(current / (std::string(edition.name) + ".mmdb"), edition));
-        }
-    }
+    auto databases = catalog_status(root_);
     json automatic{{"state", include_automatic ? "disabled" : "unavailable"},
         {"last_checked_at", nullptr}, {"next_check_at", nullptr}, {"result", nullptr}};
     if (include_automatic) {
         try {
             if (const auto value = settings(); !value.is_null()) {
                 automatic["state"] = value.at("revision") == running_ ? "running" :
-                    value.at("next_check_at") <= std::time(nullptr) ? "queued" : "enabled";
+                    check_due(value) ? "queued" : "enabled";
                 for (const auto* key : {"last_checked_at", "next_check_at", "result"}) {
                     automatic[key] = value.at(key);
                 }
@@ -140,7 +167,8 @@ json Databases::configure(const Fields& fields) {
 
 bool Databases::publish(const Prepare& prepare, const Check& check_locked) {
     create_root();
-    const auto current = selected(root_);
+    auto current = selected_path(root_);
+    if (!current.empty() && !private_directory(current)) { current.clear(); }
     for (const auto& entry : fs::directory_iterator(root_)) {
         if (entry.path() != current && fs::is_directory(entry.symlink_status()) &&
             files::valid_generation_name(entry.path().filename().string())) {
@@ -190,16 +218,16 @@ json Databases::install(const Read& read, std::size_t length, const Check& autho
     }
     const auto prepare = [&](const fs::path&, const fs::path& generation) {
         prepare_archives(read, length, generation);
-        authorize();
         return std::pair{true, true};
     };
-    (void)publish(prepare);
+    (void)publish(prepare, [&] { authorize(); });
     lock.unlock();
     wake();
     return status();
 }
 
 void Databases::check_updates(std::stop_token stop) {
+    if (stop.stop_requested()) { return; }
     std::unique_lock lock(installer_, std::try_to_lock);
     if (!lock.owns_lock()) {
         return;
@@ -208,7 +236,7 @@ void Databases::check_updates(std::stop_token stop) {
     {
         std::lock_guard catalog(catalog_);
         value = settings();
-        if (value.is_null() || value.at("next_check_at") > std::time(nullptr)) {
+        if (value.is_null() || !check_due(value)) {
             return;
         }
         running_ = value.at("revision").get<std::string>();
@@ -251,6 +279,8 @@ void Databases::check_updates(std::stop_token stop) {
         value["last_checked_at"] = finished;
         value["result"] = result;
         replace_private_file(root_ / "automatic.json", value.dump());
+        running_.clear();
+        return;
     } catch (const Cancelled&) {
         // The schedule changed or the bridge is shutting down.
     } catch (...) {

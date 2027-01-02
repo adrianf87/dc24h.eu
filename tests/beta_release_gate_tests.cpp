@@ -35,12 +35,20 @@ void check_upgrade(SourceChecks& sources, const std::string& version) {
                    "Windows must use a separate inventory and matching migration levels");
     sources.check(".github/workflows/windows.yml",
                   {"windows-2022", "windows-2025", "20348", "26100", "contents: read",
-                   "persist-credentials: false", "security.unit", "security.negotiation",
+                   "persist-credentials: false", "windows-ctest-report.ps1 -Path build-msvc/msvc.xml -Suite Portable",
+                   "windows-ctest-report.ps1 -Path build-win/native.xml -Suite Native",
                    "panel.spec.ts", "DC24H_ENABLE_DATABASE=OFF", "windows-native.ps1",
                    "path: windows-build95", "--build build-win95"});
     sources.check(".github/workflows/windows-2019-qualification.yml",
                   {"windows-2019-full-qualification-", "Verify complete exact-head evidence"});
-    sources.check(".github/scripts/windows-native.ps1", {"node --import tsx --test tests/remote-windows-http.test.ts"});
+    sources.check(".github/scripts/windows-vm-guest.ps1",
+                  {"-Path $msvcReport -Suite Portable", "-Path $nativeReport -Suite Native",
+                   "DC24H_ENABLE_DATABASE=OFF", "windows-native.ps1"});
+    sources.check(".github/scripts/windows-ctest-report.ps1",
+                  {"security.unit", "security.negotiation", "adc.identity", "adc.authentication",
+                   "adc.login", "logging.windows", "maxmind.platform"});
+    sources.check(".github/scripts/windows-native.ps1", {"windows-native-stage4.ps1"});
+    sources.check(".github/scripts/windows-native-stage4.ps1", {"node --import tsx --test tests/remote-windows-http.test.ts"});
     sources.expect(manifest.at("hub_migration") == 15 && sources.sql_file_count("database/migrations") == 32,
                    "Build 96 native migration level differs from its manifest");
     sources.expect(manifest.at("webadmin_migration") == 11 && sources.sql_file_count("database/stage4") == 11,
@@ -113,10 +121,17 @@ void check_apache_scope(SourceChecks& sources) {
                    "The static HTTPS preview must not proxy requests");
     const auto public_site = sources.check("config/apache2-webadmin-public.conf.example", {}, {"/remote/v1/", "127.0.0.1:4182"});
     const auto public_proxy = apache_directives(public_site, proxy);
-    sources.expect(public_proxy.size() == 2 && public_proxy[0] == "ProxyRequests Off" &&
-                   public_proxy[1].starts_with(R"(ProxyPassMatch "^(/stage4/v1/(?:)") &&
-                   public_proxy[1].ends_with(R"($" "http://127.0.0.1:4278$1")"),
+    sources.expect(public_proxy.size() == 3 && public_proxy[0] == "ProxyRequests Off" &&
+                   public_proxy[1] == R"(ProxyPassMatch "^(/stage4/v1/maxminddb)$" "http://127.0.0.1:4278$1")" &&
+                   public_proxy[2].starts_with(R"(ProxyPassMatch "^(/stage4/v1/(?:)") &&
+                   public_proxy[2].ends_with(R"(|maxminddb/automatic))$" "http://127.0.0.1:4278$1")"),
                    "The public Stage IV vhost must forward only its own namespace to its dedicated backend");
+    const std::vector<std::string> maxmind_workers{
+        R"(<Proxy "http://127.0.0.1:4278/stage4/v1/maxminddb/automatic">)", "ProxySet timeout=25", "</Proxy>",
+        R"(<Proxy "http://127.0.0.1:4278/stage4/v1/maxminddb">)", "ProxySet timeout=185", "</Proxy>",
+    };
+    sources.expect(apache_directives(public_site, {"<Proxy", "ProxySet", "</Proxy>"}) == maxmind_workers,
+                   "The MaxMindDB upload timeout must apply to its own Apache worker");
 }
 } // namespace
 
@@ -130,8 +145,11 @@ int main(int argc, char** argv) {
         sources.expect(dc24h::version == version && dc24h::release_name == release_name,
                        "The compiled native build identity differs from the release under review");
         sources.check("CMakeLists.txt", {"set(DC24H_VERSION \"" + version + "\")",
-            "add_beta_fixture_test(beta.baseline ", "add_test(NAME beta.release.gate COMMAND beta_release_gate_tests ",
-            "add_subdirectory(cmake/source-policy)", "add_test(NAME remote.pilot.preflight "});
+            "include(cmake/TestSupport.cmake)", "include(cmake/ReleaseTests.cmake)"});
+        sources.check("cmake/ReleaseTests.cmake", {"add_beta_fixture_test(beta.baseline ",
+            "add_test(NAME beta.release.gate COMMAND beta_release_gate_tests "});
+        sources.check("cmake/TestSupport.cmake", {"add_subdirectory(cmake/source-policy)",
+            "add_test(NAME remote.pilot.preflight "});
         sources.check("cmake/source-policy/CMakeLists.txt",
             {"add_dc24h_source_policy_test(remote_gateway_config_tests remote.gateway.config"});
         sources.check("webadmin/src/lib/status.ts", {"WEBADMIN_VERSION = \"" + version + '"',
@@ -145,7 +163,10 @@ int main(int argc, char** argv) {
              "npm audit --omit=dev --audit-level=high", "npm audit --include=dev --include=prod --audit-level=high",
              "sanitizer: [address, undefined]",
              "needs: [application, sanitizers, webadmin-static-preview]", R"(test "$STATIC_PREVIEW_RESULT" = success)"});
-        sources.check("webadmin/server/remote-gateway.ts",
+        sources.check_group({"webadmin/server/remote-gateway.ts", "webadmin/server/remote-gateway-types.ts",
+            "webadmin/server/remote-gateway-http.ts", "webadmin/server/remote-gateway-state.ts",
+            "webadmin/server/remote-gateway-login.ts", "webadmin/server/remote-gateway-passkeys.ts",
+            "webadmin/server/remote-gateway-session.ts"},
             {R"(new Set(["challenge", "login", "session", "summary", "logout", "passkey/devices", ...passkeyPost]))",
              "mfaVerified !== true"},
             {R"("/api/v1/management/configuration/write")", R"("/api/v1/management/hub/start")"});
@@ -154,7 +175,8 @@ int main(int argc, char** argv) {
              "remoteAuditRecord(event, now)"});
         sources.check("webadmin/server/windows-remote.ts",
             {R"(app.listen({ host: "127.0.0.1", port: 8443, exclusive: true)", "OWNER_REMOTE_WEBADMIN_ACTIVATION_GO"});
-        sources.check("webadmin/server/remote-mfa.ts", {"openPrivateLeaf", "0o600", "fsyncSync", "lastUsed", "timingSafeEqual"});
+        sources.check_group({"webadmin/server/remote-mfa.ts", "webadmin/server/remote-mfa-replay.ts"},
+            {"openPrivateLeaf", "0o600", "fsyncSync", "lastUsed", "timingSafeEqual"});
         sources.check("webadmin/server/remote-private-path.ts",
             {"flags | constants.O_NOFOLLOW", "constants.O_DIRECTORY | constants.O_NOFOLLOW"});
         sources.check("webadmin/server/remote-audit.ts",

@@ -30,7 +30,7 @@ In Build 84, the router checks the recipient and token before creating an owned 
 
 Preparation validates responder readiness and source SID ownership before invoking the [ADC RES parser](ADC_RES.md). Only DRES is supported. It resolves the target SID to a ready session lifetime; an absent, identified-only or closing recipient fails without fallback. A self-directed result is queued once. There is no broadcast, feature fanout, sender echo or automatic UDP forwarding.
 
-The checked original Message and wire data are owned by one immutable shared frame. Field order, unknown fields/repeats, numeric spellings, decoded opaque token and canonical root survive normal ADC escaping/serialization. FN/SI/SL/TO/TR semantics and byte/field limits remain those of alpha-0.5.8. Parsed file names remain virtual metadata; no file is opened, hashed or indexed.
+The checked original Message and wire data are owned by one immutable shared frame. The plan reads decoded TO from the retained frame during revalidation. Field order, unknown fields/repeats, numeric spellings, decoded opaque token and canonical root survive normal ADC escaping/serialization. FN/SI/SL/TO/TR semantics and byte/field limits remain those of alpha-0.5.8. The hub treats parsed file names as opaque metadata.
 
 ### Tokens and search windows
 

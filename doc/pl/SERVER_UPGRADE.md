@@ -178,6 +178,15 @@ Plan odczytuje bieżącą wersję i weryfikuje pliki, które aktualizacja ma zas
 4. Po udanej próbie docelowa baza jest usuwana i odtwarzana z przygotowanego dumpu czystego schematu i pełnych danych. Weryfikacja porównuje dane przed uruchomieniem bootstrapu, który odnawia uprawnienia. Identyfikator instalacji, konta Owner, klucze, dane i historia pozostają. Nowe SHA Git nawet przy tej samej etykiecie tworzy rekord upgrade. Nie włącza usług.
 5. Przy obsłużonym błędzie po rozpoczęciu wymiany próbuje przywrócić oryginalny SQL i archiwum, przenosi nieudaną instalację do prywatnej kwarantanny i odtwarza dokładnie zapisane granty trzech kont i sprawdza --database-status poprzedniego huba. Przerwanie procesu przez SIGKILL, brak zasilania lub nieudany rollback wymaga ręcznego odzyskania dopasowanej kopii; stan journal nie jest dowodem sprawności usług. Nie restartuj na częściowym stanie.
 
+Sygnały SIGINT i SIGTERM przerywają zapytania do źródłowej bazy, zrzuty SQL
+i polecenia archiwizacji plików podczas przygotowania. Instalator obsługuje
+przerwanie po zakończeniu trwającego polecenia zapisującego do bazy. Klient
+MariaDB ogranicza pojedyncze oczekiwanie na blokadę metadanych lub InnoDB
+do 30 sekund. Przed zapisem kopii instalator synchronizuje katalog nadrzędny
+miejsca odzyskiwania. Podczas wycofywania po porównaniu plików z archiwum
+synchronizuje systemy plików, na których odtworzył dane. Przed użyciem kopii po
+przerwaniu aktualizacji sprawdź dziennik i zapisane sumy.
+
 ## Ograniczenia kwalifikacji
 
 Implementacja nie została jeszcze sprawdzona na rzeczywistej parze MariaDB/systemd. Wymaga testów aktualizacji A/B, wymuszonej awarii w każdym kroku, sprawdzenia uprawnień, integralności plików oraz ADC/ADCS i WebAdmin po kontrolowanym restarcie. Nie wspiera automatycznej zmiany konfiguracji ani niestandardowego DDL; zachowanie złożonych grantów i recovery po awarii hosta wymaga osobnego testu. Wynik przygotowania offline nie jest zgodą na produkcję.

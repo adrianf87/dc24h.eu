@@ -133,6 +133,7 @@ inline constexpr Table tables[] = {
 void require_current(Connection& connection);
 std::uint64_t count_rows(Connection& connection, const Table& table);
 std::vector<Row> read_rows(Connection& connection, const Table& table, std::uint64_t expected);
+void lock_empty_table(Connection& connection, const Table& table);
 struct Destination;
 std::uint64_t write_tables(Destination& destination, Connection& connection);
 std::vector<std::vector<Row>> parse_body(std::string_view body);

@@ -22,6 +22,8 @@ public:
     [[nodiscard]] bool profile_editable() const noexcept { return full_profile_; }
     [[nodiscard]] std::vector<std::string> language_codes() const;
     void set_language(std::string_view code, std::string_view expected = {});
+    std::shared_ptr<const hub::Profile> set_role_welcome(accounts::Role role, std::string_view message,
+                                                         std::string_view expected);
     void update(hub::Profile profile);
     std::shared_ptr<const hub::Profile> edit(const std::function<void(hub::Profile&)>& change);
 private:
@@ -32,6 +34,7 @@ private:
     std::string default_language_;
     bool full_profile_{};
     std::mutex write_mutex_;
+    std::string file_bytes_;
     std::shared_ptr<const hub::Profile> current_;
 };
 }

@@ -270,13 +270,17 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
         at >= Number(entry.expires_at)) return null;
     return { token, identity: decode(entry) };
   }
-  async function touch(token: string) {
+  async function touch(token: string, identity: Identity) {
     return transaction(async db => {
       const idleSeconds = await lockSessionIdleSeconds(db);
       const at = now();
-      const updated = await db.execute("UPDATE dc24h_sessions SET seen_at=?,expires_at=? " +
-        "WHERE token=? AND seen_at<=? AND expires_at>?",
-        [at, at + idleSeconds * 1000, digest(token), at, at]) as { affectedRows: number };
+      const updated = await db.execute(
+        "UPDATE dc24h_sessions s JOIN dc24h_accounts a ON a.id=s.account_id " +
+        "JOIN dc24h_emails e ON e.account_id=a.id SET s.seen_at=?,s.expires_at=? " +
+        "WHERE s.token=? AND s.seen_at<=? AND s.expires_at>? AND a.id=? AND s.revision=a.revision " +
+        "AND a.revision=? AND a.role=? AND a.role<>'pinger' AND a.status='active' AND e.verified_at IS NOT NULL",
+        [at, at + idleSeconds * 1000, digest(token), at, at, identity.id, identity.revision, identity.role],
+      ) as { affectedRows: number };
       return updated.affectedRows === 1 ? idleSeconds : null;
     });
   }

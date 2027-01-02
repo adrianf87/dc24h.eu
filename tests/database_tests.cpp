@@ -1,8 +1,10 @@
 #include "dc24h/database/database.hpp"
+#include "../src/database/backup/destination.hpp"
 
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <cerrno>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -17,6 +19,10 @@ namespace {
 ino_t changed_inode{};
 const char* parent_to_move{};
 const char* moved_parent{};
+bool rename_flag_unsupported{};
+bool staging_removal_failed{};
+std::size_t directory_sync_calls{};
+bool directory_sync_failed{};
 
 ssize_t change_during_read(int fd, ssize_t count) {
     struct stat status{};
@@ -37,15 +43,56 @@ extern "C" ssize_t __wrap___read_chk(int fd, void* buffer, size_t size, size_t c
     return change_during_read(fd, __real___read_chk(fd, buffer, size, capacity));
 }
 
+extern "C" int __real_renameat2(int, const char*, int, const char*, unsigned int);
+extern "C" int __wrap_renameat2(int from, const char* source, int to, const char* destination, unsigned int flags) {
+    if (rename_flag_unsupported) {
+        rename_flag_unsupported = false;
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+    return __real_renameat2(from, source, to, destination, flags);
+}
+
+extern "C" int __real_unlinkat(int, const char*, int);
+extern "C" int __wrap_unlinkat(int dir, const char* name, int flags) {
+    if (staging_removal_failed && std::string_view(name).starts_with(".dc24h-backup-")) {
+        staging_removal_failed = false;
+        errno = EIO;
+        return -1;
+    }
+    return __real_unlinkat(dir, name, flags);
+}
+
+extern "C" int __real_fsync(int);
+extern "C" int __wrap_fsync(int fd) {
+    struct stat state{};
+    if (::fstat(fd, &state) == 0 && S_ISDIR(state.st_mode)) {
+        ++directory_sync_calls;
+        if (directory_sync_failed) {
+            directory_sync_failed = false;
+            errno = EIO;
+            return -1;
+        }
+    }
+    return __real_fsync(fd);
+}
+
 namespace {
 void require(bool condition, std::source_location location = std::source_location::current()) {
     if (!condition) { throw std::runtime_error("Database assertion failed at line " + std::to_string(location.line())); }
 }
-void rejects(const std::function<void()>& action, std::source_location location = std::source_location::current()) {
-    bool rejected = false;
-    try { action(); } catch (const std::exception&) { rejected = true; }
-    require(rejected, location);
+void rejects(const std::function<void()>& action, std::string_view diagnostic = {},
+             std::source_location location = std::source_location::current()) {
+    try { action(); }
+    catch (const std::exception& error) {
+        require(diagnostic.empty() || diagnostic == error.what(), location);
+        return;
+    }
+    require(false, location);
 }
+
+#include "database_tests_backup_publication.inc"
+
 void unit() {
     using namespace dc24h::database;
     Options options;
@@ -80,6 +127,7 @@ void unit() {
     require(::mkdtemp(path) != nullptr);
     const auto dir = std::filesystem::path(path);
     struct Cleanup { std::filesystem::path dir; ~Cleanup() { std::filesystem::remove_all(dir); } } cleanup{dir};
+    backup_publication(dir / "publication");
     const auto password = dir / "password";
     const auto write = [&](const std::string& content) {
         std::ofstream stream(password, std::ios::binary); stream << content; stream.close();
@@ -235,6 +283,15 @@ void integration(char* argv[]) {
     require(std::filesystem::file_size(snap) == preserved.size());
     connection.execute("DELETE FROM dc24h_account_credentials");
     connection.execute("DELETE FROM dc24h_accounts");
+    const auto drifted = dir / "backup-drifted.bk";
+    const auto redirects = "ALTER TABLE dc24h_moderation_redirects ";
+    require(connection.scalar("SELECT COUNT(*) FROM dc24h_moderation_redirects") == "0");
+    connection.execute(std::string(redirects) + "CHANGE COLUMN label drifted_label VARBINARY(64) NOT NULL");
+    rejects([&] { (void)backup(connection, drifted.string()); });
+    require(!std::filesystem::exists(drifted));
+    rejects([&] { (void)restore(connection, snap.string()); });
+    require(connection.scalar("SELECT COUNT(*) FROM dc24h_accounts") == "0");
+    connection.execute(std::string(redirects) + "CHANGE COLUMN drifted_label label VARBINARY(64) NOT NULL");
     auto damaged = preserved;
     damaged.back() = static_cast<char>(static_cast<unsigned char>(damaged.back()) ^ 0x01);
     const auto bad = dir / "backup-damaged.bk";

@@ -5,7 +5,6 @@ import {
   fstatSync,
   readSync,
   closeSync,
-  lstatSync,
   realpathSync,
 } from "node:fs";
 import { isAbsolute, dirname, relative, resolve } from "node:path";
@@ -18,6 +17,7 @@ import { accountMiddleware } from "./account-api.ts";
 import type { AccountNativeCall } from "./account-api.ts";
 import { InvalidPrivateApiResponse, readPrivateApiJson } from "./private-api-json.ts";
 import { MAX_WINDOWS_STATUS_BYTES, MAX_WINDOWS_USERS_BYTES, parseWindowsStatus, parseWindowsUsers } from "./windows-status.ts";
+import { configurationError, pinLocalSocket, socketIdentity, trustedDirectories } from "./local-api-socket.ts";
 
 interface Credentials {
   socket: string;
@@ -29,7 +29,6 @@ interface WindowsBridge {
   tokenFile: string;
 }
 
-const configurationError = () => new Error("Invalid local API adapter configuration");
 const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
 const previewBundle = /^\/assets\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:css|js)$/;
 const privateFileExtension = /\.(?:token|password|key|pem|p12|pfx|ini|conf|sql|log)(?:\.|$)/i;
@@ -38,38 +37,6 @@ const responseLimits = {
   "/admin-api/v1/status": MAX_STATUS_RESPONSE_BYTES,
   "/admin-api/v1/users": MAX_USERS_RESPONSE_BYTES,
 };
-
-function trustedDirectories(path: string, uid: bigint) {
-  // A root-owned sticky directory such as /tmp protects entries owned by
-  // either root or the adapter UID. Every component, including the private
-  // runtime directory below, has to meet the owner and mode checks.
-  for (let directory = path; ; directory = dirname(directory)) {
-    const stat = lstatSync(directory, { bigint: true });
-    const sticky = stat.uid === 0n && (stat.mode & 0o1000n) !== 0n;
-    if (!stat.isDirectory() || (stat.uid !== 0n && stat.uid !== uid) ||
-        ((stat.mode & 0o022n) !== 0n && !sticky)) {
-      throw configurationError();
-    }
-    if (dirname(directory) === directory) return;
-  }
-}
-
-function socketIdentity(socket: string) {
-  const uid = process.geteuid?.();
-  if (uid === undefined || !isAbsolute(socket) || resolve(socket) !== socket) {
-    throw configurationError();
-  }
-  const owner = BigInt(uid);
-  const directory = dirname(socket);
-  trustedDirectories(directory, owner);
-  const endpoint = lstatSync(socket, { bigint: true });
-  const parent = lstatSync(directory, { bigint: true });
-  if (!endpoint.isSocket() || endpoint.uid !== owner || endpoint.mode & 0o077n ||
-      !parent.isDirectory() || parent.uid !== owner || parent.mode & 0o077n) {
-    throw configurationError();
-  }
-  return [parent.dev, parent.ino, endpoint.dev, endpoint.ino, endpoint.ctimeNs].join(":");
-}
 
 export function credentials(env: NodeJS.ProcessEnv, webRoot?: string): Credentials | WindowsBridge | null {
   const socket = env.DC24H_API_SOCKET;
@@ -151,21 +118,15 @@ export function middleware(source: Credentials | WindowsBridge | null, administr
   if ((bridge && administration && !options.native) || (options.native && (!bridge || !administration || !options.origin)))
     throw configurationError();
   let active = 0;
-  let pinned: string | undefined;
+  let pinned: ReturnType<typeof pinLocalSocket> | undefined;
   try {
-    if (config) pinned = socketIdentity(config.socket);
+    if (config) pinned = pinLocalSocket(config.socket);
   } catch {
     throw configurationError();
   }
-  const socketIsCurrent = () => {
-    try {
-      return !!config && socketIdentity(config.socket) === pinned;
-    } catch {
-      return false;
-    }
-  };
+  const socketIsCurrent = () => pinned?.isCurrent() ?? false;
   const accounts = accountMiddleware(config, socketIsCurrent, options);
-  return (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+  const handle = (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const path = req.url;
     if (!path?.startsWith("/admin-api")) {
       next();
@@ -298,10 +259,12 @@ export function middleware(source: Credentials | WindowsBridge | null, administr
     upstream.on("error", () => fail(502, "api_unavailable"));
     upstream.end();
   };
+  return Object.assign(handle, { close: () => { pinned?.close(); } });
 }
 
 export function localApiPlugin(): Plugin {
   const administration = process.env.DC24H_DEV_ADMIN === "1";
+  let adapter: ReturnType<typeof middleware> | undefined;
   return {
     name: "dc24h-local-development-api",
     configureServer(server) {
@@ -313,7 +276,13 @@ export function localApiPlugin(): Plugin {
       if (config) {
         server.config.logger.warn("WebAdmin uses a trusted local machine. Other local users can reach the loopback adapter.");
       }
-      server.middlewares.use(middleware(config, administration));
+      adapter?.close();
+      adapter = middleware(config, administration);
+      server.middlewares.use(adapter);
+    },
+    closeBundle() {
+      adapter?.close();
+      adapter = undefined;
     },
     transformIndexHtml(html, context) {
       const mode = process.platform === "win32" && process.env.DC24H_API_BRIDGE ? "windows-read-only" : "read-only";

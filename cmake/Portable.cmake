@@ -1,6 +1,8 @@
 # The same limits implementation and CTest programs run on every toolchain.
 set(dc24h_root "${CMAKE_CURRENT_LIST_DIR}/..")
-add_library(dc24h_limits STATIC "${dc24h_root}/src/security/limits.cpp")
+add_library(dc24h_limits STATIC
+    "${dc24h_root}/src/security/limits.cpp"
+    "${dc24h_root}/src/security/traffic_limits.cpp")
 target_include_directories(dc24h_limits PUBLIC "${dc24h_root}/include")
 target_compile_features(dc24h_limits PUBLIC cxx_std_20)
 set_target_properties(dc24h_limits PROPERTIES CXX_EXTENSIONS OFF)

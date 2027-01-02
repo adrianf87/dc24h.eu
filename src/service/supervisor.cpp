@@ -83,21 +83,36 @@ public:
         }
         const auto argv = c_strings(program.command);
         const auto env = c_strings(program.environment);
-        const auto pid = ::fork();
-        if (pid < 0) {
-            throw std::runtime_error("Cannot start " + program.name);
+
+        // A stop can reach the child before it restores the default handlers.
+        sigset_t stop_signals{}, previous_mask{};
+        ::sigemptyset(&stop_signals);
+        ::sigaddset(&stop_signals, SIGTERM);
+        ::sigaddset(&stop_signals, SIGINT);
+        if (::sigprocmask(SIG_BLOCK, &stop_signals, &previous_mask) != 0) {
+            throw std::runtime_error("Cannot block stop signals during service start");
         }
+        const auto pid = ::fork();
         if (pid == 0) {
             ::signal(SIGTERM, SIG_DFL);
             ::signal(SIGINT, SIG_DFL);
             ::signal(SIGPIPE, SIG_DFL);
-            if (::chdir(program.directory.c_str()) != 0) {
+            if (::sigprocmask(SIG_SETMASK, &previous_mask, nullptr) != 0 ||
+                ::chdir(program.directory.c_str()) != 0) {
                 ::_exit(126);
             }
             ::execve(argv.front(), argv.data(), env.data());
             ::_exit(127);
         }
-        children_.push_back({std::move(program.name), pid});
+        if (pid > 0) {
+            children_.push_back({std::move(program.name), pid});
+        }
+        if (::sigprocmask(SIG_SETMASK, &previous_mask, nullptr) != 0) {
+            throw std::runtime_error("Cannot restore service stop signals after start");
+        }
+        if (pid < 0) {
+            throw std::runtime_error("Cannot start " + program.name);
+        }
         return pid;
     }
 

@@ -61,7 +61,7 @@ public:
     [[nodiscard]] bool active(const TokenHandle& handle, users::TimePoint now) noexcept;
     [[nodiscard]] bool cancel(const TokenHandle& handle) noexcept;
     std::size_t forget(users::SessionId owner) noexcept;
-    // Reap due records through the deadline index without scanning live owners.
+    // Reap due records in deadline order without looking up their keys again.
     std::size_t expire(users::TimePoint now) noexcept;
     std::size_t prune(users::TimePoint now) noexcept;
     // Stored entries, possibly awaiting cleanup after a session closes.
@@ -76,9 +76,14 @@ private:
         bool operator()(const Key& a, const View& b) const noexcept;
         bool operator()(const View& a, const Key& b) const noexcept;
     };
-    using Deadlines = std::multimap<users::TimePoint, const Key*>;
-    struct Entry { ActiveSearch search; Deadlines::iterator deadline; };
-    using Entries = std::map<Key, Entry, Less>;
+    struct Entry;
+    using Entries = std::map<Key, std::unique_ptr<Entry>, Less>;
+    struct Entry {
+        ActiveSearch search;
+        Entries::iterator position{};
+        Entry* previous{};
+        Entry* next{};
+    };
     // Both calls run on the owner thread. The owner and token have already
     // been validated and no registration can intervene between them.
     [[nodiscard]] std::variant<ActiveSearch, TokenError> admit(
@@ -97,6 +102,8 @@ private:
     std::optional<std::uint64_t> pruned_presence_revision_;
     const std::shared_ptr<const detail::TokenDomain> domain_{std::make_shared<const detail::TokenDomain>()};
     Entries entries_;
-    Deadlines deadlines_;
+    // The map owns entries. These links order them by nondecreasing expiry.
+    Entry* first_expiring_{};
+    Entry* last_expiring_{};
 };
 } // namespace dc24h::search

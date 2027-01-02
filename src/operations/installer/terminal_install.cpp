@@ -11,13 +11,13 @@
 namespace dc24h::installer {
 namespace {
 Json backup_existing_database(const DatabaseSettings& db) {
-    ensure_directory(backup_directory, 0700);
+    ensure_backup_directory();
     const WorkDirectory work(backup_directory, ".dc24h-preinstall-");
     const auto config = work.path / "client.cnf";
     const Json connection{{"config", config.string()}, {"name", db.name}, {"socket", db.socket},
                           {"host", db.host}, {"port", db.port}};
     web_database(Json::array({"configure", connection, db.user, db.password}));
-    const auto client = upgrade::schema_client(config, db.socket, db.host, db.port);
+    const auto client = upgrade::schema_client(config, db.socket, db.host, db.port, check_interrupted);
     const auto sql = work.path / "database.sql";
     const auto sha = client->dump(db.name, sql);
     const auto prefix = db.name + "-preinstall-" + utc_timestamp("%Y%m%d-%H%M%S");
@@ -125,6 +125,8 @@ void bootstrap(const fs::path& source, const Json& record, const InstallSettings
     const auto body = bootstrap_configuration(source, record, settings, options);
     CommandOptions execution;
     execution.input = body;
+    // Allow schema writes to finish before the installer handles interruption.
+    execution.interruptible = false;
     run({stage4_bootstrap, "--stdin"}, execution);
 }
 
@@ -135,6 +137,7 @@ Json database_operation(const std::string& mode, const DatabaseSettings& db, con
     CommandOptions options;
     options.capture = true;
     options.input = body;
+    options.interruptible = mode == "--inspect-db" || mode == "--export-users";
     return read_json(run({stage4_bootstrap, mode}, options));
 }
 

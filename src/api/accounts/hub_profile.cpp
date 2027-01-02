@@ -1,16 +1,55 @@
 #include "internal.hpp"
+#include "../webadmin/audit.hpp"
 
 namespace dc24h::api {
 using namespace accounts;
 using namespace accounts_detail;
 
+namespace {
+std::string role_welcome(const Request& request, configuration::HubProfile& profile, const database::Options& options) {
+    if (!options.enabled) { throw HttpError{404, "not_found"}; }
+    Fields fields;
+    form(request.body, fields);
+    const auto operation = fields.get("operation");
+    const bool writing = operation == "hub.welcome.set";
+    if (writing) {
+        fields.exact({"operation", "session_digest", "role", "message", "expected"});
+    } else {
+        fields.exact({"operation", "session_digest", "role"});
+        if (operation != "hub.welcome.get") { bad(); }
+    }
+    database::Connection connection(options);
+    const auto actor = stage4_actor(connection, fields.get("session_digest"), stage4_now());
+    if (!security::allows(actor.role, security::Permission::manage_configuration)) {
+        throw HttpError{403, "forbidden"};
+    }
+    const auto role = accounts::parse_role(fields.get("role"));
+    const auto index = role ? security::role_rank(*role) : std::nullopt;
+    if (!index) { bad(); }
+    std::shared_ptr<const hub::Profile> current;
+    if (writing) {
+        if (!profile.profile_editable()) { throw HttpError{403, "forbidden"}; }
+        webadmin_detail::write_hub_setting(connection, actor.account.id, [&] {
+            current = profile.set_role_welcome(*role, fields.get("message"), fields.get("expected"));
+        });
+    } else {
+        current = profile.get();
+    }
+    const auto& message = current->role_welcomes[*index];
+    return response(200, "{\"role\":" + json_string(accounts::role_key(*role)) +
+        ",\"message\":" + (message ? json_string(*message) : "null") +
+        ",\"editable\":" + (profile.profile_editable() ? "true}" : "false}"));
+}
+}
+
 AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> profile, database::Options options) {
     return [profile=std::move(profile), options=std::move(options)](const Request& request) {
         const bool language = request.target == stage4_hub_language_path;
+        const bool welcome = request.target == stage4_hub_welcome_path;
         const bool full = request.target == hub_profile_path || request.target == stage4_hub_profile_path;
         const bool share = request.target == hub_share_limits_path || request.target == stage4_hub_share_limits_path;
         const bool capacity = request.target == hub_user_limits_path || request.target == stage4_hub_user_limits_path;
-        const bool web = language || request.target == stage4_hub_name_path || request.target == stage4_hub_profile_path ||
+        const bool web = language || welcome || request.target == stage4_hub_name_path || request.target == stage4_hub_profile_path ||
             request.target == stage4_hub_share_limits_path || request.target == stage4_hub_user_limits_path;
         const bool editable = (full || share || capacity) ? profile->profile_editable() : profile->editable();
         const auto result = [&](const hub::Profile& current) {
@@ -36,6 +75,7 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
         try {
             if (!web && request.method == "GET") { return result(*profile->get()); }
             if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
+            if (welcome) { return role_welcome(request, *profile, options); }
             if (language) {
                 if (!options.enabled) { throw HttpError{404,"not_found"}; }
                 Fields fields;
@@ -182,7 +222,7 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
           catch (const configuration::StaleReview&) { return response(409, "{\"error\":\"stale\"}"); }
           catch (const configuration::WriteOutcomeUnknown&) { return response(503, "{\"error\":\"outcome_unknown\"}"); }
           catch (const std::invalid_argument&) {
-            if (language) { return response(400, "{\"error\":\"invalid_input\"}"); }
+            if (language || welcome) { return response(400, "{\"error\":\"invalid_input\"}"); }
             if (share) { return response(400, "{\"error\":\"invalid_share_limits\"}"); }
             if (capacity) { return response(400, "{\"error\":\"invalid_user_limits\"}"); }
           }

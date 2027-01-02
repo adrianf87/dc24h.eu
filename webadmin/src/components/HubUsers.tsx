@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
+import { SessionFilters } from "./SessionFilters";
 import type { Copy } from "../languages/us";
 import type { HubSnapshot } from "../lib/status";
-import { MAX_USERS_RESPONSE_BYTES, decideSession, parseHubUsers } from "../lib/users";
+import { MAX_USERS_RESPONSE_BYTES, decideSession, emptySessionFilter, filterSessions, parseHubUsers } from "../lib/users";
 import type { HubUsersDirectory, SessionDecision } from "../lib/users";
 import { ROLE_KEYS } from "../lib/roles";
 import type { RoleKey } from "../lib/roles";
@@ -16,10 +17,12 @@ export function HubUsers({ snapshot, t, enabled, completedChecks, canOpenBans }:
   snapshot: HubSnapshot | null; t: Copy; enabled: boolean; completedChecks: number; canOpenBans: boolean;
 }) {
   const [result, setResult] = useState<DirectoryResult>();
+  const [filter, setFilter] = useState(emptySessionFilter);
   const [actor, setActor] = useState<RoleKey>("moderator");
   const roles = snapshot?.configuration?.roles;
   const current = result?.check === completedChecks ? result : undefined;
   const directory = current?.state === "ready" ? current.directory : undefined;
+  const visibleUsers = filterSessions(directory?.users ?? [], filter);
 
   useEffect(() => {
     if (!enabled || completedChecks === 0) return;
@@ -38,11 +41,14 @@ export function HubUsers({ snapshot, t, enabled, completedChecks, canOpenBans }:
         if (!alive) return;
         controller.signal.throwIfAborted();
         const received = Date.now();
-        const monotonic = performance.now();
+        let monotonicStart = performance.now();
         let expiry: ReturnType<typeof setTimeout> | undefined;
         const checkExpiry = () => {
           clearTimeout(expiry);
-          const age = Math.max(Date.now() - received, performance.now() - monotonic);
+          const monotonicNow = performance.now();
+          const age = Math.max(Date.now() - received, monotonicNow - monotonicStart);
+          // Keep the age observed after suspension if the wall clock is adjusted later.
+          monotonicStart = monotonicNow - age;
           const remaining = MAX_SAMPLE_AGE - age;
           if (remaining > 0) {
             expiry = setTimeout(checkExpiry, remaining);
@@ -92,6 +98,8 @@ export function HubUsers({ snapshot, t, enabled, completedChecks, canOpenBans }:
     {(!enabled || current?.state === "unavailable") && <p role="status">{t.usersUnavailable}</p>}
     {enabled && !current && <p role="status">{t.usersLoading}</p>}
     {enabled && current?.state === "expired" && <p role="status">{t.usersExpired}</p>}
+    {enabled && <SessionFilters t={t} filter={filter} onChange={setFilter} includeSid
+      counts={directory && { visible: visibleUsers.length, total: directory.users.length }}/>}
     {enabled && directory && <>
       {directory.truncated && <p>{t.usersTruncated}</p>}
       {roles && <label>{t.usersActor}
@@ -108,7 +116,7 @@ export function HubUsers({ snapshot, t, enabled, completedChecks, canOpenBans }:
           <th>{t.usersPublicMute}</th><th>{t.usersPrivateMute}</th><th>{t.usersActions}</th>
         </tr></thead>
         <tbody>
-          {directory.users.map((user) => <tr key={user.session} data-testid="hub-user-row">
+          {visibleUsers.map((user) => <tr key={user.session} data-testid="hub-user-row">
             <td>{user.nickname}</td>
             <td><code>{user.sid}</code></td>
             <td>{user.transport === "adcs" ? "ADCS" : "ADC"}</td>

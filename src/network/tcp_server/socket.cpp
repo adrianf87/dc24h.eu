@@ -22,8 +22,7 @@ std::string bound_address(int fd) {
         system_failure("inet_ntop");
     }
     const auto port = ntohs(ipv6 ? v6->sin6_port : v4->sin_port);
-    return (ipv6 ? "[" + std::string(text.data()) + "]" : std::string(text.data())) +
-           ":" + std::to_string(port);
+    return format_endpoint(text.data(), port);
 }
 
 int add_watch(int epoll_fd, int fd, std::uint64_t token, std::uint32_t flags) noexcept {

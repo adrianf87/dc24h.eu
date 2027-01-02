@@ -45,6 +45,7 @@ struct LoginHub::OutputFrame {
     std::variant<Owned,Shared,SharedPublicChatFrame,SharedPrivateChatFrame,SharedHubMessageFrame,SharedSearchFrame,SharedResultFrame,SharedConnectionFrame,SharedStatusFrame> content;
     Completion completion;
     bool checked{false};
+    bool pinned{false};
     [[nodiscard]] bool is_shared_chat() const noexcept {
         return std::holds_alternative<SharedPublicChatFrame>(content) ||
             std::holds_alternative<SharedPrivateChatFrame>(content) ||
@@ -77,10 +78,12 @@ struct LoginHub::OutputFrame {
 
 struct LoginHub::Peer {
     struct WelcomeNotices {
+        static constexpr std::size_t topic_index = 5;
         std::size_t online_users{};
         long double shared_bytes{};
         bool summary{};
-        std::array<SharedHubMessageFrame, 6> notices{};
+        bool defer_topic{};
+        std::array<SharedHubMessageFrame, topic_index + 1> notices{};
         std::size_t next_notice{};
     };
     struct KickPreview {

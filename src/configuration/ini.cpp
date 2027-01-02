@@ -304,7 +304,7 @@ std::string read_motd(const std::string& filename) {
 }
 
 #ifndef _WIN32
-Settings load_ini(const std::string& filename, bool hublist_only) {
+LoadedIni load_ini(const std::string& filename, bool hublist_only) {
     file_path_text(filename);
     const fs::path supplied(filename);
     const auto parent = supplied.has_parent_path() ? supplied.parent_path() : fs::path(".");
@@ -328,13 +328,14 @@ Settings load_ini(const std::string& filename, bool hublist_only) {
     if (::fstat(file.get(), &opened) != 0 || !S_ISREG(opened.st_mode)) {
         throw std::invalid_argument("Configuration must be a regular file of at most 64 KiB");
     }
-    auto settings = parse_file_data(path, read_fd(file.get()), hublist_only);
+    auto file_bytes = read_fd(file.get());
+    auto settings = parse_file_data(path, file_bytes, hublist_only);
     if (!directory_matches() || ::fstatat(directory.get(), leaf.c_str(), &named, AT_SYMLINK_NOFOLLOW) != 0 ||
         !unchanged(opened, named)) {
         throw std::invalid_argument("Configuration path changed while reading");
     }
     settings.source_identity = storage::identity(opened);
-    return settings;
+    return {std::move(settings), std::move(file_bytes)};
 }
 #endif
 

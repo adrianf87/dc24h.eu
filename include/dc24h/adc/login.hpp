@@ -4,6 +4,7 @@
 #include "dc24h/admin/live_hub_commands.hpp"
 
 #include "dc24h/adc/inf.hpp"
+#include "dc24h/adc/login_limits.hpp"
 #include "dc24h/adc/output_limits.hpp"
 #include "dc24h/admin/kick.hpp"
 #include "dc24h/admin/live_moderation.hpp"
@@ -41,30 +42,6 @@ namespace dc24h::logging { class EventSink; }
 namespace dc24h::security { class PeerLimiter; }
 
 namespace dc24h::adc {
-struct LoginLimits {
-    std::size_t connections{1024};
-    std::size_t output_per_client{default_client_output_bytes};
-    std::size_t output_total{16 * 1024 * 1024};
-    users::Limits users{};
-    // Transport policy: Network always supplies its validated chat limits.
-    // Trusted in-process callers may omit them, as with IP/frame admission.
-    std::optional<chat::FloodLimits> anti_flood{};
-    chat::Policy chat{};
-    std::optional<std::string> welcome_text{std::string(chat::default_welcome_message)};
-    std::optional<std::string> motd_text{};
-    hub::Profile hub_profile{};
-    search::SecuritySettings search{};
-    transfers::SecuritySettings transfers{};
-    std::shared_ptr<const AuthenticationSource> authentication{};
-    security::AuthenticationLimits authentication_limits{};
-    security::RolePolicy roles{};
-    std::shared_ptr<const bans::Directory> bans{};
-    std::shared_ptr<admin::LiveModeration> moderation{};
-    std::shared_ptr<const hublist::Settings> hublist{};
-    std::shared_ptr<admin::LiveHubCommands> hub_commands{};
-    bool command_bot{};
-    std::function<UserLocation(const std::string&)> locate_user{};
-};
 enum class CloseReason { login_timeout, idle_timeout, partial_frame_timeout, security_quota, negotiation_limit, identity_limit, tls_closed, shutdown };
 
 // Single reactor-thread owner of guest admission, public presence and ordered
@@ -108,6 +85,9 @@ public:
     // before its first write. A live TLS WANT retry keeps the original range.
     // A rejected frame closes the connection.
     [[nodiscard]] std::string_view output_for_write(Id id);
+    // A synchronous TCP write that transferred no bytes retains no buffer.
+    // Do not call this for an outstanding asynchronous write or TLS retry.
+    void release_unwritten_output(Id id);
     // Bytes actually accepted by transport. Commits state only at the final LF.
     // True only on the first completed welcome: caller releases pending admission
     // and emits readiness once. Partial/terminal/ordinary sends return false.
@@ -135,6 +115,8 @@ public:
     void poll_moderation();
     [[nodiscard]] std::optional<users::SessionId> poll_hub_commands();
     std::size_t replace_bans(std::shared_ptr<const bans::Directory> policy);
+    // Reapply cached IP bans when an exception expires, even without a fresh snapshot.
+    std::size_t expire_ip_exceptions(std::optional<bans::Timestamp> observed_at = {});
     [[nodiscard]] bool ip_banned(std::string_view numeric_peer, bans::Timestamp now = bans::Directory::now()) const noexcept;
     [[nodiscard]] bool admission_ip_banned(std::string_view numeric_peer, bool secure) const noexcept;
     struct BanImpact {
@@ -226,6 +208,7 @@ public:
 private:
     [[nodiscard]] std::optional<transfers::Permissions> connection_permissions(users::SessionId id) const noexcept override;
     struct Peer;
+    std::size_t enforce_bans(bans::Timestamp at);
     [[nodiscard]] static std::optional<bans::Decision> session_ban(const bans::Directory& policy,
         const Peer& peer, bans::Timestamp at) noexcept;
     [[nodiscard]] bool feature_restricted(const Peer& peer, bans::Feature feature) const noexcept;
@@ -251,6 +234,7 @@ private:
         OutputPolicy policy = OutputPolicy::ordinary);
     template<class Packet> bool enqueue_shared(Peer& peer, std::shared_ptr<const Packet> frame,
         OutputPolicy policy = OutputPolicy::ordinary);
+    bool enqueue_presence(Peer& peer, const Message& message, const std::shared_ptr<const PreparedFrame>& frame);
     bool enqueue_frame(Peer& peer, OutputFrame frame, OutputPolicy policy, bool front = false);
     void discard_output(Peer& peer, bool keep_front) noexcept;
     void force_close_for_output(Peer& peer, users::CloseCause cause);
@@ -313,6 +297,7 @@ private:
     MessageRouter message_router_;
     HubMessages hub_messages_;
     SharedHubMessageFrame welcome_message_;
+    std::array<SharedHubMessageFrame, accounts::role_catalog.size()> role_welcome_messages_;
     SharedHubMessageFrame motd_message_;
     SharedHubMessageFrame topic_message_;
     const users::TimePoint started_at_{users::Clock::now()};
@@ -354,6 +339,7 @@ private:
     std::unordered_map<std::string,AddressWatch> address_watches_;
     std::uint64_t ban_observations_{};
     bans::Timestamp ban_applied_at_{bans::Directory::now()};
+    bans::Timestamp ip_exceptions_checked_at_{ban_applied_at_};
     std::array<BanObservation,8> previous_bans_{};
     std::size_t next_previous_bans_{};
     admin::MuteStatistics mute_statistics_{};

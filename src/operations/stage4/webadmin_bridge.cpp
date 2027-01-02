@@ -50,6 +50,7 @@ constexpr std::array routes{
     Route{"POST", "/api/v1/stage4/hub/name", "/api/v1/stage4/hub/name", true},
     Route{"POST", "/api/v1/stage4/hub/profile", "/api/v1/stage4/hub/profile", true},
     Route{"POST", "/api/v1/stage4/hub/language", "/api/v1/stage4/hub/language", true},
+    Route{"POST", "/api/v1/stage4/hub/welcome", "/api/v1/stage4/hub/welcome", true},
     Route{"POST", "/api/v1/stage4/hub/share-limits", "/api/v1/stage4/hub/share-limits", true},
     Route{"POST", "/api/v1/stage4/hub/user-limits", "/api/v1/stage4/hub/user-limits", true},
     Route{"POST", "/api/v1/stage4/hublist", "/api/v1/stage4/hublist", true},
@@ -137,7 +138,7 @@ void authorize_maxmind(const Endpoint& authority, const std::string& token, std:
 }
 
 http::Response maxmind_response(const http::Request& request, http::Input& input, maxmind::Databases& databases,
-                                const Endpoint& authority, const std::string& token) {
+                                const Endpoint& authority, const std::string& token, std::size_t& upload_remaining) {
     try {
         const bool mutation = request.method == "POST";
         const bool automatic = request.target == automatic_route;
@@ -154,6 +155,7 @@ http::Response maxmind_response(const http::Request& request, http::Input& input
                 throw maxmind::Error(400, "invalid_maxminddb_settings");
             }
         } else if (mutation) {
+            upload_remaining = length;
             if (request.header("content-type") != "application/octet-stream" || length <= maxmind::frame_header_bytes) {
                 throw maxmind::Error(400, "invalid_archives");
             }
@@ -163,14 +165,19 @@ http::Response maxmind_response(const http::Request& request, http::Input& input
         } else if (length != 0) {
             throw maxmind::Error(400, "bad_request");
         }
+        const auto settings_body = automatic ? input.body(length) : std::string{};
         const auto authorize = [&] { authorize_maxmind(authority, token, digest, mutation); };
         authorize();
         json result;
         if (automatic) {
-            result = databases.configure(parse_fields(input.body(length)));
+            result = databases.configure(parse_fields(settings_body));
         } else if (mutation) {
             const auto deadline = http::Clock::now() + maxmind::upload_timeout;
-            result = databases.install([&](std::span<char> buffer) { return input.read(buffer, deadline); }, length, authorize);
+            result = databases.install([&](std::span<char> buffer) {
+                const auto received = input.read(buffer, deadline);
+                upload_remaining -= received;
+                return received;
+            }, length, authorize);
         } else {
             result = databases.status();
         }
@@ -300,59 +307,6 @@ BridgeServer::BridgeServer(BridgePaths paths, uid_t webadmin_uid, std::string au
     }
 }
 
-BridgeServer::~BridgeServer() { (void)::unlink(paths_.socket.c_str()); }
-
-void BridgeServer::run(std::stop_token stop, bool automatic_updates) {
-    struct Slot {
-        std::atomic<bool> busy{false};
-        std::jthread worker;
-    };
-    std::array<Slot, 8> slots{};
-    std::jthread updater;
-    if (automatic_updates) {
-        updater = std::jthread([&](std::stop_token shutdown) { databases_.run(shutdown); });
-    }
-    while (!stop.stop_requested()) {
-        pollfd ready{listener_.get(), POLLIN, 0};
-        const auto received = ::poll(&ready, 1, 200);
-        if (received == 0 || (received < 0 && errno == EINTR)) {
-            continue;
-        }
-        if (received < 0 || !(ready.revents & POLLIN)) {
-            throw std::runtime_error("Stage IV bridge listener failed");
-        }
-        FileDescriptor socket(::accept4(listener_.get(), nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK));
-        if (!socket || !allowed_peer(socket.get(), webadmin_uid_)) {
-            continue;
-        }
-        const auto available = std::ranges::find_if(slots, [](auto& slot) { return !slot.busy.load(); });
-        if (available != slots.end()) {
-            auto& slot = *available;
-            slot.busy = true;
-            slot.worker = std::jthread([this, &slot, peer = std::move(socket)] {
-                serve(peer.get());
-                slot.busy = false;
-            });
-        }
-    }
-}
-
-void BridgeServer::serve(int socket) {
-    http::Input input(socket);
-    http::Response response{400, no_service};
-    try {
-        const auto request = input.request();
-        if (request.method != "GET" && request.method != "POST") {
-            response = {501, no_service};
-        } else if (request.target == maxmind_route || request.target == automatic_route) {
-            response = maxmind_response(request, input, databases_, paths_.authority, authority_token_);
-        } else {
-            response = forward(request, input, paths_, authority_token_);
-        }
-    } catch (const std::exception&) {}
-    try {
-        http::reply(socket, response.status, response.body);
-    } catch (const std::exception&) {}
-}
+#include "webadmin_bridge_listener.inc"
 
 } // namespace dc24h::stage4

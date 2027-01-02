@@ -34,14 +34,16 @@ bool TcpServer::Reactor::flush_output(Iterator found, std::uint64_t token, const
             sent = result.bytes;
         } else {
             const auto result = ::send(connection.fd.get(), output.data(), output.size(), MSG_NOSIGNAL);
-            if (result > 0) { sent = static_cast<std::size_t>(result); }
-            else if (result < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) { break; }
-            else if (result < 0 && errno == EINTR) { continue; }
-            else {
-                connection.socket_error = result < 0 ? errno : 0;
+            if (result <= 0) {
+                const int error = result < 0 ? errno : 0;
+                login.release_unwritten_output(token);
+                if (error == EAGAIN || error == EWOULDBLOCK) { break; }
+                if (error == EINTR) { continue; }
+                connection.socket_error = error;
                 failure = Cause::write_error;
                 break;
             }
+            sent = static_cast<std::size_t>(result);
         }
         if (sent == 0) { failure = Cause::write_error; break; }
         const auto completed_at = Clock::now();

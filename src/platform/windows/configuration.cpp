@@ -13,6 +13,7 @@
 namespace dc24h::windows {
 namespace {
 using nlohmann::json;
+constexpr auto token_error = "Windows service tokens require distinct paths";
 
 [[noreturn]] void invalid() { throw std::invalid_argument("Invalid Windows hub configuration"); }
 
@@ -48,7 +49,8 @@ Settings read_json(const std::string& filename) {
                "tls_timeout_seconds", "max_connections", "database", "protocol_file", "gateway_token_file",
                "live_token_file", "remote_token_file", "idle_timeout", "output_per_client_bytes", "log_level", "language"});
     const auto path = [&](const json& object, const char* name) {
-        return object.contains(name) ? utf8((directory / wide(object.at(name).get<std::string>())).native()) : std::string{};
+        return object.contains(name) ? configuration::detail::resolve_file_path(object.at(name).get<std::string>(), directory)
+                                     : std::string{};
     };
     settings.certificate = path(cfg, "certificate");
     settings.private_key = path(cfg, "private_key");
@@ -72,7 +74,12 @@ Settings read_json(const std::string& filename) {
         settings.account_key = path(db, "account_key_file");
     }
     const auto protocol_path = path(cfg, "protocol_file");
-    constexpr auto token_error = "Windows service tokens require distinct paths";
+    // A standalone JSON profile does not pass through the INI validator.
+    configuration::detail::reject_alias(settings.api_token, {filename, settings.certificate,
+        settings.private_key, settings.database.password_file, protocol_path}, token_error);
+    configuration::detail::reject_alias(settings.account_key, {filename, settings.api_token, settings.certificate,
+        settings.private_key, settings.database.password_file, protocol_path},
+        "ADC authentication key must use a separate private file");
     for (const auto* token : {&settings.gateway_token, &settings.live_token, &settings.remote_token}) {
         configuration::detail::reject_alias(*token, {filename, settings.api_token, settings.certificate,
             settings.private_key, settings.account_key, settings.database.password_file, protocol_path}, token_error);
@@ -162,7 +169,7 @@ Settings read_json(const std::string& filename) {
 Settings adapt_ini(configuration::Settings ini) {
     configuration::validate(ini);
     if (!ini.hublist_file.empty()) {
-        ini.hublist = configuration::detail::load_ini(ini.hublist_file, true).hublist;
+        ini.hublist = configuration::detail::load_ini(ini.hublist_file, true).settings.hublist;
         hublist::validate(ini.hublist);
     }
     Settings settings;
@@ -248,6 +255,10 @@ void apply_overrides(Settings& settings, const std::string& filename, std::vecto
     if (connection_log) { policy.logging.connection_json_path = *connection_log ? utf8(connection_log) : std::string{}; }
     policy.network.tls_reload_hostname = settings.tls_reload_hostname;
     configuration::validate(policy);
+    // CLI overrides can replace either TLS path after the JSON credentials were checked.
+    for (const auto* token : {&settings.gateway_token, &settings.live_token, &settings.remote_token}) {
+        configuration::detail::reject_alias(*token, {policy.network.tls_certificate, policy.network.tls_private_key}, token_error);
+    }
     const auto text_backup = policy.logging.file_path + logging::log_backup_suffix;
     const auto json_backup = policy.logging.connection_json_path + logging::log_backup_suffix;
     const auto& text = policy.logging.file_path;
@@ -278,7 +289,7 @@ void apply_overrides(Settings& settings, const std::string& filename, std::vecto
         settings.login.hub_profile = *settings.editable_profile->get();
     } else {
         settings.login.hub_profile = configuration::detail::load_initial_profile(policy,
-            policy.logging.language == i18n::Language::pl ? "pl" : "us");
+            policy.logging.language == i18n::Language::pl ? "pl" : "us").profile;
     }
 }
 } // namespace

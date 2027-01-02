@@ -11,11 +11,13 @@ class PolicyUpdates {
     std::optional<std::shared_ptr<const adc::AuthenticationSource>> accounts;
     bans::RefreshStatistics telemetry;
     std::optional<api::DatabaseObservation> database_observation;
+    api::PolicyRefreshObservation account_refresh;
     std::jthread ban_worker, account_worker;
 public:
     struct Snapshot {
         bans::RefreshStatistics bans;
         std::optional<api::DatabaseObservation> database_observation;
+        api::PolicyRefreshObservation account_refresh;
     };
     PolicyUpdates(const Settings& settings, logging::Logger& logger);
     [[nodiscard]] Snapshot apply(adc::LoginHub& hub);

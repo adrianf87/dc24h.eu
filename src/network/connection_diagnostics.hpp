@@ -5,6 +5,21 @@
 
 namespace dc24h::network {
 
+inline void log_listener_ready(logging::Logger& logger, std::string_view address, bool secure) {
+    logger.info(std::string(secure ? "ADCS" : "Network") + " listening on " + std::string(address));
+    logger.event_json(logging::JsonCategory::hub, "listener_ready", {
+        {"local_endpoint", address}, {"transport", secure ? "ADCS" : "ADC"},
+    });
+}
+
+inline void log_listener_failure(logging::Logger& logger, std::string_view address, bool secure,
+                                 std::string_view operation, int error) noexcept {
+    logger.event_json(logging::JsonCategory::hub, "listener_failed", {
+        {"local_endpoint", address}, {"transport", secure ? "ADCS" : "ADC"},
+        {"operation", operation}, {"socket_error", static_cast<unsigned>(error)},
+    });
+}
+
 inline logging::ConnectionEvent connection_event(users::CloseCause cause) noexcept {
     using Cause = users::CloseCause;
     using Event = logging::ConnectionEvent;

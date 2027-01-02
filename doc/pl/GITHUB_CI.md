@@ -44,6 +44,25 @@ starego huba przez SCM. Instalator kandydata wykonuje plan aktualizacji,
 wycofanie po nieudanym starcie i poprawną aktualizację.
 [Workflow](../../.github/workflows/windows-2019-qualification.yml) · [Obraz ewaluacyjny Microsoft](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2019)
 
+[Skrypt QEMU](../../.github/scripts/windows-vm.sh) zaczyna od profilu procesora
+hosta. Jeśli przed uruchomieniem SSH przez 12 minut nie zmieni się czas zapisu
+dysku, a dziennik przygotowania gościa jest pusty, skrypt ponawia instalację na
+nowym dysku z funkcjami Hyper-V. Obie próby mają wspólny limit 55 minut.
+
+Po instalacji gość uruchamia jedno zadanie kwalifikacji dla danego SHA, przebiegu
+i numeru próby. Host sprawdza jego etap przez SSH i po przerwie wraca do nadzoru
+nad tym samym zadaniem. Pętla odpytywania daje do 10 minut na odzyskanie SSH
+w ramach 120-minutowego limitu kwalifikacji. Dopiero pomyślny wynik zadania
+pozwala pobrać raporty i ZIP.
+
+Na Windows Server 2019, 2022 i 2025 [wspólny walidator](../../.github/scripts/windows-ctest-report.ps1)
+wymaga obu testów MSVC oraz siedmiu testów natywnych UCRT64. Sprawdza nazwy
+i wyniki każdego testu, w tym `adc.login`. Brak, pominięcie lub powtórzenie
+testu zatrzymuje kwalifikację. [Testy zainstalowanego pakietu](../../.github/scripts/windows-native.ps1)
+sprawdzają też opcje CLI w wariantach z bazą i bez niej, konfigurację instalatora
+przed rejestracją usług, wersję schematu oraz TLS 1.2 i 1.3 po nieudanej
+i udanej wymianie certyfikatu ADCS.
+
 W rulesecie `Main Branch Protection` użyj nazwy kontroli
 `Windows Server 2019 QEMU/KVM — Full Qualification`. Kontrola sprawdza SHA źródła,
 ID przebiegu, numer próby, tożsamość hosta i gościa oraz sumy kontrolne obu raportów
@@ -53,7 +72,11 @@ kontrolną jego inwentarza. Kontrola publikuje `qualification.json` i `SHA256SUM
 w `dc24h-windows-2019-x64-<attempt>`. Aby odtworzyć komplet wyników, ponów wszystkie zadania
 workflow razem.
 Po awarii plik `failure.log` w artefakcie `windows-2019-boot-diagnostics-<attempt>`
-podaje etap awarii i kod zakończenia.
+podaje etap awarii i kod zakończenia. Etapy WebAdminu rozróżniają instalację
+Node.js, zależności npm, kompilację, testy kontraktów oraz przygotowanie
+i uruchomienie Chromium. Host QEMU pobiera instalator Node.js i sprawdza jego
+sumę SHA-256 przed uruchomieniem gościa. Gość ponownie sprawdza tę sumę
+przed instalacją.
 
 ## Debian 11, 12 i 13 — kwalifikacja QEMU/KVM
 

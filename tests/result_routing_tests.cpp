@@ -91,6 +91,49 @@ void direct_wire_and_validation() {
     allocation_budget=0; const auto oversized=router.prepare(id(2),huge,{}); allocation_budget=-1;
     require(std::get<ResultRoutingError>(oversized)==ResultRoutingError::invalid_message,"Huge result allocated before bounds");
 }
+void correlation_reuses_frame_token() {
+    users::SessionManager sessions(3);
+    add(sessions, 1);
+    add(sessions, 2);
+    search::Core core(sessions);
+    ResultRouter router(core);
+    const std::string token(search::max_token_bytes, 'x');
+    const auto query = active(core, 1, token);
+    const std::string header = "DRES AAAC AAAB";
+    const auto fields = " FN/share/file SI0 TR" + root + " YYextension";
+    const auto tokenless = parse(header + " XX" + token + fields);
+    const auto body = header + " TO" + token + fields;
+    auto correlated = parse(body);
+
+    // TO and XX have identical wire lengths and ownership costs in the frame.
+    constexpr long test_budget = 100;
+    allocation_budget = test_budget;
+    const auto plain = router.prepare(id(2), tokenless, {});
+    const auto frame_cost = test_budget - allocation_budget;
+    allocation_budget = -1;
+    require(std::holds_alternative<RoutedResult>(plain), "Could not prepare the uncorrelated result");
+
+    allocation_budget = frame_cost;
+    auto result = [&] {
+        auto prepared_result = router.prepare(id(2), correlated, {});
+        allocation_budget = -1;
+        const auto original = std::get<RoutedResult>(std::move(prepared_result));
+        auto copy = original;
+        return RoutedResult(std::move(copy));
+    }();
+    correlated.parameters.clear();
+
+    require(result.search() == query.handle().search(), "Result lost its active search generation");
+    const auto expected_wire = body + '\n';
+    const ResultRouter::Sink sink = [&](auto target, const auto& frame) {
+        return target == id(1) && frame->wire() == expected_wire;
+    };
+    allocation_budget = 0;
+    const auto report = router.dispatch(result, sink, {});
+    allocation_budget = -1;
+    require(std::get<search::DispatchReport>(report).queued == 1,
+            "Dispatch could not find the original token in the retained frame");
+}
 void attempt_and_generations() {
     users::SessionManager sessions(8); add(sessions,1); add(sessions,2);
     search::Core core(sessions,{8,8,1s}); ResultRouter router(core), foreign(core);
@@ -268,7 +311,7 @@ void queues_and_failure_isolation() {
 }
 } // namespace
 int main() {
-    try { direct_wire_and_validation(); attempt_and_generations(); dispatch_keeps_frame_alive(); lifetime_rechecks();
+    try { direct_wire_and_validation(); correlation_reuses_frame_token(); attempt_and_generations(); dispatch_keeps_frame_alive(); lifetime_rechecks();
         preparation_faults(); closing_recipient_preserves_only_pinned_results(); aggregate_pressure_refuses_result();
         queues_and_failure_isolation();
         std::cout<<"PASS: result target/token/lifetime routing, queues and allocation isolation\n";

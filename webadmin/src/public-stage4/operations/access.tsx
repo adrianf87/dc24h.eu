@@ -112,7 +112,8 @@ export function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "a
             {ACCOUNT_ROLES.filter(candidate => candidate !== selected.role && roleRank[candidate] < roleRank[role]).map(candidate =>
               <option key={candidate} value={candidate}>{roleLabel(candidate)}</option>)}
           </select></label>}
-          <Confirm/><button className="button-primary" type="submit" disabled={action === "create" ? staff : !permitted}>{local("Save", "Zapisz")}</button>
+          <Confirm key={[selected?.id, selected?.revision, action].join("/")}/>
+          <button className="button-primary" type="submit" disabled={action === "create" ? staff : !permitted}>{local("Save", "Zapisz")}</button>
         </fieldset>
       </form>
       {passwordNotice && <p className="operation-notice" role="status">{passwordNotice}</p>}

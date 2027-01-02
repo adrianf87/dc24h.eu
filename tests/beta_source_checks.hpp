@@ -30,6 +30,22 @@ public:
         return text;
     }
 
+    std::string check_group(std::initializer_list<fs::path> files,
+                            std::initializer_list<std::string_view> expected,
+                            std::initializer_list<std::string_view> absent = {}) {
+        std::string source;
+        std::string names;
+        for (const auto& file : files) {
+            source += check(file, {}, absent) + '\n';
+            if (!names.empty()) { names += ", "; }
+            names += file.string();
+        }
+        for (const auto phrase : expected) {
+            expect(source.find(phrase) != source.npos, names + " missing " + std::string(phrase));
+        }
+        return source;
+    }
+
     std::size_t sql_file_count(const fs::path& path) const {
         std::size_t count = 0;
         for (const auto& entry : fs::directory_iterator(root_ / path)) {

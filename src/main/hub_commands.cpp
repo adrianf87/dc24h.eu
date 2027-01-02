@@ -2,7 +2,7 @@
 
 namespace dc24h::main_detail {
 
-std::jthread start_hub_commands(dc24h::logging::Logger& logger, dc24h::network::TcpServer& network,
+std::jthread start_hub_commands(dc24h::logging::Logger& logger, dc24h::core::Server& server,
     const dc24h::configuration::Settings& settings, dc24h::configuration::Settings& current,
     const dc24h::database::Options& database_options,
     const std::shared_ptr<dc24h::admin::LiveHubCommands>& hub_commands,
@@ -11,18 +11,13 @@ std::jthread start_hub_commands(dc24h::logging::Logger& logger, dc24h::network::
     std::shared_ptr<const dc24h::network::LiveSettings>& live_settings,
     const std::optional<RestartAudit>& starting, bool& startup_reached,
     std::optional<HubRestart>& restart, const std::stop_token& stopping, int argc, char* argv[]) {
-    return std::jthread([&logger, &network, &settings, &current, &database_options, &hub_commands,
+    return std::jthread([&logger, &server, &settings, &current, &database_options, &hub_commands,
     &hub_profile, &hublist, &live_settings, &starting, &startup_reached, &restart, argc, argv, stop=stopping] {
         using namespace dc24h;
         using admin::HubCommand;
-        if (starting) {
-            while (!network.listeners_started() && !stop.stop_requested()) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(25));
-            }
-            if (!stop.stop_requested() && network.listeners_started()) {
-                startup_reached = true;
-                finish_restart(*starting, true, &logger);
-            }
+        if (starting && server.wait_until_started()) {
+            startup_reached = true;
+            finish_restart(*starting, true, &logger);
         }
         if (!hub_commands) { return; }
         while (auto job = hub_commands->wait(stop)) {

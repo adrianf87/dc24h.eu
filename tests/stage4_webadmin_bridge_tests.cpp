@@ -29,396 +29,11 @@ using dc24h::stage4::checked_hub_credentials;
 using Fields = std::map<std::string, std::string>;
 using Json = nlohmann::json;
 
-const std::string auth_token(64, 'd');
-const std::string live_token(64, 'e');
-const std::string owner(64, 'a');
-const std::string staff(64, 'b');
-const std::string denied(64, 'c');
-constexpr std::array editions{"GeoLite2-ASN", "GeoLite2-City", "GeoLite2-Country"};
-constexpr std::string_view databases = "/api/v1/stage4/hub/maxminddb";
-constexpr std::string_view automatic = "/api/v1/stage4/hub/maxminddb/automatic";
-constexpr auto digest = "X-DC24H-Stage4-Session-Digest";
-constexpr auto form_type = "application/x-www-form-urlencoded";
+#include "stage4_webadmin_bridge_tests_http_fixture.inc"
 
-mode_t permissions(const fs::path& entry) {
-    return static_cast<mode_t>(fs::status(entry).permissions()) & 0777;
-}
+#include "stage4_webadmin_bridge_tests_route_checks.inc"
 
-struct Request {
-    std::string method;
-    std::string target;
-    std::string authorization;
-    std::string body;
-};
-
-Request read_request(const Fd& socket) {
-    const timeval window{5, 0};
-    require(::setsockopt(socket.get(), SOL_SOCKET, SO_RCVTIMEO, &window, sizeof(window)) == 0,
-            "Cannot bound upstream reads");
-    std::string wire;
-    std::size_t end;
-    const auto read = [&] {
-        std::array<char, 4096> chunk{};
-        const auto size = ::recv(socket.get(), chunk.data(), chunk.size(), 0);
-        require(size > 0, "Upstream HTTP request ended early");
-        wire.append(chunk.data(), static_cast<std::size_t>(size));
-        require(wire.size() <= 65536, "Upstream HTTP request is too large");
-    };
-    while ((end = wire.find("\r\n\r\n")) == wire.npos) {
-        read();
-    }
-    Request request;
-    std::size_t length = 0;
-    std::istringstream headers(wire.substr(0, end));
-    require(static_cast<bool>(headers >> request.method >> request.target), "Invalid upstream HTTP request line");
-    for (std::string line; std::getline(headers, line);) {
-        if (line.ends_with('\r')) {
-            line.pop_back();
-        }
-        if (line.starts_with("Content-Length: ")) {
-            length = std::stoul(line.substr(16));
-        } else if (line.starts_with("Authorization: ")) {
-            request.authorization = line.substr(15);
-        }
-    }
-    require(length <= 16384, "Unexpected upstream HTTP body limit");
-    while (wire.size() - end - 4 < length) {
-        read();
-    }
-    request.body = wire.substr(end + 4, length);
-    return request;
-}
-
-class Upstream {
-public:
-    explicit Upstream(const fs::path& path) : listener_(listen_unix(path)) {
-        require(::chmod(path.c_str(), 0600) == 0, "Cannot protect upstream socket");
-        worker_ = std::jthread([this](std::stop_token stop) {
-            try {
-                while (!stop.stop_requested()) {
-                    pollfd ready{listener_.get(), POLLIN, 0};
-                    const auto result = ::poll(&ready, 1, 50);
-                    if (result == 0 || (result < 0 && errno == EINTR)) {
-                        continue;
-                    }
-                    require(result == 1 && (ready.revents & POLLIN), "Cannot poll upstream socket");
-                    const Fd peer(::accept4(listener_.get(), nullptr, nullptr, SOCK_CLOEXEC));
-                    require(peer.get() >= 0, "Cannot accept upstream connection");
-                    auto request = read_request(peer);
-                    const auto [status, response] = reply(request);
-                    std::string interim;
-                    std::string headers;
-                    std::size_t declared_length;
-                    {
-                        const std::lock_guard lock(mutex_);
-                        requests_.push_back(std::move(request));
-                        interim = interim_response_;
-                        headers = response_headers_;
-                        declared_length = response_length_.value_or(response.size());
-                    }
-                    send_all(peer.get(), interim + "HTTP/1.1 " + std::to_string(status) + " Fixture\r\n" + headers +
-                        "Content-Length: " + std::to_string(declared_length) + "\r\n\r\n" + response);
-                }
-            } catch (...) {
-                const std::lock_guard lock(mutex_);
-                error_ = std::current_exception();
-            }
-        });
-    }
-
-    std::vector<Request> seen() const {
-        const std::lock_guard lock(mutex_);
-        if (error_) {
-            std::rethrow_exception(error_);
-        }
-        return requests_;
-    }
-
-    void set_response_headers(std::string headers, std::optional<std::size_t> declared_length = std::nullopt,
-                              std::string interim = {}) {
-        const std::lock_guard lock(mutex_);
-        response_headers_ = std::move(headers);
-        response_length_ = declared_length;
-        interim_response_ = std::move(interim);
-    }
-
-private:
-    static std::pair<int, std::string> reply(const Request& request) {
-        if (request.target == "/api/v1/stage4/admin" && request.body.starts_with("operation=maxminddb.")) {
-            if (request.body.ends_with("session_digest=" + denied)) {
-                return {401, R"({"error":"unauthorized"})"};
-            }
-            if (request.body.starts_with("operation=maxminddb.install&") &&
-                !request.body.ends_with("session_digest=" + owner)) {
-                return {403, R"({"error":"forbidden"})"};
-            }
-            return {200, R"({"authorized":true})"};
-        }
-        return {200, R"({"schema":2,"safe":true})"};
-    }
-
-    Fd listener_;
-    mutable std::mutex mutex_;
-    std::vector<Request> requests_;
-    std::string response_headers_ = "Content-Type: application/json\r\n";
-    std::optional<std::size_t> response_length_;
-    std::string interim_response_;
-    std::exception_ptr error_;
-    std::jthread worker_;
-};
-
-struct Reply {
-    int status;
-    std::string body;
-
-    Json json() const { return Json::parse(body); }
-};
-
-class Fixture {
-public:
-    explicit Fixture(uid_t peer = ::geteuid())
-        : paths{root.path / "bridge.sock", {make_socket_path("hub"), root.path / "hub/api.token"},
-                {make_socket_path("live"), root.path / "live/api.token"}},
-          upstream(paths.authority.socket), token_file(paths.authority.token), bridge_socket(paths.socket),
-          server(paths, peer, authority()), thread([&](std::stop_token stop) { server.run(stop, false); }) {}
-
-    Reply request(const char* method, std::string_view target, Fields headers = {}, std::string_view body = {}) const {
-        const Fd socket(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
-        sockaddr_un address{};
-        address.sun_family = AF_UNIX;
-        const auto& file = bridge_socket.native();
-        require(file.size() < sizeof(address.sun_path), "Bridge fixture socket path is too long");
-        std::copy(file.begin(), file.end(), address.sun_path);
-        if (::connect(socket.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
-            return {0, {}};
-        }
-        const timeval timeout{10, 0};
-        require(::setsockopt(socket.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0,
-                "Cannot set bridge fixture socket timeout");
-        auto wire = std::string(method) + " " + std::string(target) + " HTTP/1.1\r\nHost: localhost\r\n";
-        if (!body.empty() && !headers.contains("Content-Length")) {
-            headers.emplace("Content-Length", std::to_string(body.size()));
-        }
-        for (const auto& [key, value] : headers) {
-            wire += key + ": " + value + "\r\n";
-        }
-        wire += "\r\n";
-        wire += body;
-        for (std::size_t offset = 0; offset < wire.size();) {
-            const auto sent = ::send(socket.get(), wire.data() + offset, wire.size() - offset, MSG_NOSIGNAL);
-            if (sent <= 0) {
-                break;
-            }
-            offset += static_cast<std::size_t>(sent);
-        }
-        (void)::shutdown(socket.get(), SHUT_WR);
-        std::string response;
-        for (std::array<char, 4096> block{};;) {
-            const auto size = ::recv(socket.get(), block.data(), block.size(), 0);
-            if (size <= 0) {
-                if (size < 0 && errno != ECONNRESET) {
-                    throw std::runtime_error("Bridge fixture I/O failed");
-                }
-                break;
-            }
-            response.append(block.data(), static_cast<std::size_t>(size));
-            require(response.size() <= 65536 + 4096, "Oversized bridge fixture response");
-        }
-        if (response.empty()) {
-            return {0, {}};
-        }
-        std::istringstream first(response);
-        std::string version;
-        int status = 0;
-        const auto end = response.find("\r\n\r\n");
-        require((first >> version >> status) && end != response.npos, "Malformed bridge fixture response");
-        return {status, response.substr(end + 4)};
-    }
-
-    void expect(std::string_view target, int status, const char* method = "GET",
-                Fields headers = {}, std::string_view body = {}) const {
-        require(request(method, target, headers, body).status == status, "Unexpected bridge status for " + std::string(target));
-    }
-
-    void early_denial(std::string_view target, int status, Fields headers, std::string_view body) const {
-        const auto response = request("POST", target, headers, body);
-        require(response.status == status || response.status == 0, "Early bridge refusal returned an unexpected status");
-    }
-
-    Reply install(long long epoch, bool wrong_city = false, const std::string& who = owner) const;
-    Reply configure(std::string_view body, const std::string& who = owner) const {
-        return request("POST", automatic, {{digest, who}, {"Content-Type", form_type}}, body);
-    }
-
-    const TestDirectory root{"dc24h-stage4-bridge"};
-    const BridgePaths paths;
-    Upstream upstream;
-    const fs::path token_file;
-    const fs::path bridge_socket;
-
-private:
-    fs::path make_socket_path(const char* name) {
-        const auto directory = root.path / name;
-        fs::create_directory(directory);
-        require(::chmod(directory.c_str(), 0700) == 0, "Cannot protect bridge fixture directory");
-        return directory / "api.sock";
-    }
-
-    std::string authority() const {
-        write_private_file(token_file, auth_token + '\n');
-        return checked_hub_credentials(paths.authority, ::geteuid());
-    }
-
-    BridgeServer server;
-    const std::jthread thread;
-};
-
-void check_request(const Request& request, std::string_view method, std::string_view path, const std::string& token) {
-    require(request.method == method && request.target == path, "Unexpected upstream HTTP route");
-    require(request.authorization == "Bearer " + token, "Unexpected upstream bearer");
-}
-
-void tls_routes() {
-    const Fixture fixture;
-    constexpr auto target = "/api/v1/stage4/tls/renewal";
-    const Fields form{{"Content-Type", form_type}};
-    fixture.expect(target, 200, "POST", form, "operation=status");
-    fixture.early_denial("/api/v1/tls/reload", 404, form, "operation=status");
-    fixture.early_denial("/api/v1/stage4/tls/renewal/check", 404, form, "operation=status");
-    fixture.expect(target, 404);
-    const auto seen = fixture.upstream.seen();
-    require(seen.size() == 1, "The bridge forwarded extra TLS requests");
-    check_request(seen.front(), "POST", target, auth_token);
-}
-
-void allowlist() {
-    const Fixture fixture;
-    require(permissions(fixture.bridge_socket) == 0660, "Unexpected bridge socket mode");
-    const auto reply = fixture.request("POST", "/api/v1/admin/access",
-        {{"Content-Type", form_type}, {"Authorization", "Bearer attacker"}}, "proof=synthetic");
-    require(reply.status == 200 && reply.json().at("safe") == true, "Bridge did not reach authorization upstream");
-    for (const auto* target : {"/api/v1/management", "/api/v1/status", "/api/v1/stage4/identity-summary"}) {
-        fixture.expect(target, 200);
-    }
-    for (const auto* target : {"/api/v1/accounts", "/api/v1/users", "/api/v1/admin/access"}) {
-        fixture.expect(target, 404);
-    }
-    for (const auto* target : {"/api/v1/stage4/identity-summary", "/api/v1/management"}) {
-        fixture.expect(target, 404, "POST");
-    }
-    const auto seen = fixture.upstream.seen();
-    require(seen.size() == 4, "Bridge allowed unexpected routes");
-    check_request(seen.front(), "POST", "/api/v1/admin/access", auth_token);
-}
-
-void framing() {
-    const Fixture fixture;
-    fixture.early_denial("/api/v1/admin/access", 400, {{"Content-Type", form_type}, {"Transfer-Encoding", "chunked"}}, "x=1");
-    fixture.early_denial("/api/v1/admin/access", 400, {{"Content-Type", form_type}, {"Content-Length", "16385"}}, "x=1");
-    fixture.expect("/api/v1/status", 400, "GET", {{"Content-Length", "2"}});
-    require(fixture.upstream.seen().empty(), "Bridge forwarded a malformed request");
-}
-
-void upstream_response_type() {
-    Fixture fixture;
-    constexpr auto status = "/api/v1/status";
-    for (const auto* headers : {"", "Content-Type: text/html\r\n", "Content-Type: application/jsonp\r\n",
-            "Content-Type: application/json; charset=iso-8859-1\r\n",
-            "Content-Type: application/json; charset=utf-8, text/plain\r\n",
-            "Content-Type: application/json\r\ncontent-type: application/json\r\n"}) {
-        fixture.upstream.set_response_headers(headers);
-        const auto reply = fixture.request("GET", status);
-        require(reply.status == 502 && reply.json() == Json{{"error", "unavailable"}},
-                "Unexpected private response media type reached the panel");
-    }
-
-    const auto accepted = "cONTent-tYPE: Application/JSON ; charset = \"UTF-8\"\r\n";
-    fixture.upstream.set_response_headers(accepted, 1024);
-    const auto truncated = fixture.request("GET", status);
-    require(truncated.status == 502 && truncated.json() == Json{{"error", "unavailable"}},
-            "Truncated private reply reached the panel");
-
-    fixture.upstream.set_response_headers(accepted, 65537);
-    require(fixture.request("GET", status).status == 502, "Oversized private reply reached the panel");
-    fixture.upstream.set_response_headers("", std::nullopt,
-        "HTTP/1.1 103 Early Hints\r\nContent-Type: application/json\r\n\r\n");
-    require(fixture.request("GET", status).status == 502, "Informational headers hid a missing final Content-Type");
-
-    fixture.upstream.set_response_headers("Content-Type: text/plain\r\n");
-    const auto authorization = fixture.request("GET", databases, {{digest, owner}});
-    require(authorization.status == 503 && authorization.json() == Json{{"error", "maxminddb_unavailable"}},
-            "MaxMind accepted an authorization response with the wrong media type");
-    bool tls_denied = false;
-    try { (void)dc24h::stage4::serving_tls("GET", fixture.paths.authority); }
-    catch (const std::runtime_error&) { tls_denied = true; }
-    require(tls_denied, "TLS service accepted a response with the wrong media type");
-
-    fixture.upstream.set_response_headers(accepted, std::nullopt,
-        "HTTP/1.1 103 Early Hints\r\nContent-Type: text/plain\r\n\r\n");
-    require(fixture.request("GET", status).json().at("safe") == true, "Private response did not recover");
-    require(fixture.request("GET", databases, {{digest, owner}}).status == 200, "MaxMind authorization did not recover");
-}
-
-void live_routes() {
-    const Fixture fixture;
-    const auto& [socket, token] = fixture.paths.live;
-    write_private_file(token, live_token + '\n');
-    const Upstream upstream(socket);
-    for (const std::string probe : {"status", "users", "health", "ready"}) {
-        fixture.expect("/api/v1/stage4/hub/" + probe, 200);
-        check_request(upstream.seen().back(), "GET", "/api/v1/" + probe, live_token);
-    }
-    for (const auto& [suffix, body] : std::array{
-        std::pair{"hublist/entry", std::string("action=add&slot=12&field=entry&value=")},
-        std::pair{"hublist/limit", std::string("max_entries=12")},
-        std::pair{"hub/language", "operation=hub.language.get&session_digest=" + owner},
-        std::pair{"hub/share-limits", std::string("scope=global&min_share=0&max_share=4096")},
-        std::pair{"hub/user-limits", std::string("scope=guest&max_users=10")}}) {
-        const auto route = std::string("/api/v1/stage4/") + suffix;
-        fixture.expect(route, 200, "POST", {{"Content-Type", form_type}}, body);
-        check_request(upstream.seen().back(), "POST", route, live_token);
-        fixture.expect(route, 404);
-    }
-    fixture.expect("/api/v1/stage4/hub/status", 404, "POST");
-    fixture.expect("/api/v1/stage4/hub/restart", 404);
-    require(::chmod(token.c_str(), 0644) == 0, "Cannot set unsafe fixture token mode");
-    fixture.expect("/api/v1/stage4/hub/status", 503);
-    fixture.expect("/api/v1/status", 200);
-    check_request(fixture.upstream.seen().back(), "GET", "/api/v1/status", auth_token);
-}
-
-void peer_and_credentials() {
-    const Fixture fixture(::geteuid() + 1);
-    require(fixture.request("GET", "/api/v1/status").status == 0, "Bridge accepted an unexpected Unix peer");
-    require(fixture.upstream.seen().empty(), "Wrong Unix peer reached upstream");
-    const auto refused = [&] {
-        try {
-            (void)checked_hub_credentials(fixture.paths.authority, ::geteuid());
-        } catch (const std::exception&) {
-            return true;
-        }
-        return false;
-    };
-    require(::chmod(fixture.token_file.c_str(), 0644) == 0, "Cannot set unsafe fixture token mode");
-    require(refused(), "Bridge accepted an exposed token");
-    fs::remove(fixture.token_file);
-    fs::create_symlink(fixture.paths.authority.socket, fixture.token_file);
-    require(refused(), "Bridge followed a token symlink");
-}
-
-std::string archive(const std::string& edition, long long epoch, std::string_view inner = {}) {
-    const TestDirectory directory("dc24h-maxmind-archive");
-    const auto name = edition + "_20261204";
-    fs::create_directory(directory.path / name);
-    const auto member = name + '/' + (inner.empty() ? edition : std::string(inner)) + ".mmdb";
-    write_private_file(directory.path / member, dc24h::test::fixture_database(edition, static_cast<std::uint64_t>(epoch)));
-    const auto output = directory.path / "fixture.tar.gz";
-    const auto result = capture({"/usr/bin/tar", "-czf", output.string(), "-C", directory.path.string(), member});
-    require(result.status == 0, result.err);
-    return read_file(output);
-}
-
-Reply Fixture::install(long long epoch, bool wrong_city, const std::string& who) const {
+std::string mmdb_bundle(long long epoch, bool wrong_city = false) {
     std::string lengths;
     std::string body;
     for (const std::string edition : editions) {
@@ -428,7 +43,12 @@ Reply Fixture::install(long long epoch, bool wrong_city, const std::string& who)
         }
         body += contents;
     }
-    return request("POST", databases, {{digest, who}, {"Content-Type", "application/octet-stream"}}, lengths + body);
+    return lengths + body;
+}
+
+Reply Fixture::install(long long epoch, bool wrong_city, const std::string& who) const {
+    return request("POST", databases, {{digest, who}, {"Content-Type", "application/octet-stream"}},
+                   mmdb_bundle(epoch, wrong_city));
 }
 
 void manual_mmdb() {
@@ -442,6 +62,12 @@ void manual_mmdb() {
     constexpr long long first_epoch = 1796342400;
     constexpr long long second_epoch = 1796428800;
     require(fixture.install(first_epoch, false, staff).status == 403, "Staff installed MaxMind databases");
+    write_private_file(root, "Unavailable MaxMind staging directory");
+    const auto unavailable = fixture.request("POST", databases, {{digest, owner},
+        {"Content-Type", "application/octet-stream"}, {"Content-Length", "16777216"}}, {}, true);
+    require(unavailable.status == 503 && unavailable.json() == Json{{"error", "maxminddb_unavailable"}},
+            "MaxMind upload did not receive the early storage refusal");
+    require(fs::remove(root), "Cannot clear the unavailable MaxMind staging fixture");
     const auto installed = fixture.install(first_epoch);
     require(installed.status == 200, "First MMDB bundle failed");
     const auto entries = installed.json().at("databases");
@@ -454,6 +80,12 @@ void manual_mmdb() {
     const auto invalid = fixture.install(second_epoch, true);
     require(invalid.status == 400 && invalid.json() == Json{{"error", "invalid_city_archive"}},
             "Wrong MMDB edition accepted");
+    const auto upload = mmdb_bundle(second_epoch);
+    const auto truncated = fixture.request("POST", databases, {{digest, owner},
+        {"Content-Type", "application/octet-stream"}, {"Content-Length", std::to_string(upload.size())}},
+        std::string_view(upload).substr(0, upload.size() - 1));
+    require(truncated.status == 400 && truncated.json() == Json{{"error", "invalid_archives"}},
+            "The bridge did not reject an incomplete GeoLite2 upload");
     require(fs::read_symlink(root / "current") == previous && status().status == 200 &&
             status().json() == installed.json(), "Failed MMDB upload changed the active set");
     const auto updated = fixture.install(second_epoch);
@@ -465,6 +97,37 @@ void manual_mmdb() {
     }
     require(!fs::exists(root / previous) && status().status == 200 && status().json() == updated.json(),
             "MMDB set did not switch completely");
+}
+
+void fragmented_mmdb_upload() {
+    using namespace dc24h::stage4::maxmind;
+    const TestDirectory directory("dc24h-maxmind-fragments");
+    const auto root = directory.path / "maxminddb";
+    Databases catalog(root);
+    const auto install = [&](std::string_view wire) {
+        std::size_t offset = 0;
+        const auto result = catalog.install([&](std::span<char> buffer) {
+            const auto bytes = std::min({buffer.size(), wire.size() - offset, std::size_t{3}});
+            std::copy_n(wire.data() + offset, bytes, buffer.data());
+            offset += bytes;
+            return bytes;
+        }, wire.size(), [&] {
+            require(offset == wire.size(), "GeoLite2 upload was authorized before its body ended");
+        });
+        require(offset == wire.size(), "GeoLite2 upload did not consume all fragments");
+        return result;
+    };
+    require(install(mmdb_bundle(1796342400)).at("databases").size() == editions.size(),
+            "Fragmented GeoLite2 upload failed");
+    const auto current = fs::read_symlink(root / "current");
+    bool rejected = false;
+    try {
+        (void)catalog.install([](std::span<char> buffer) { return buffer.size() + 1; }, frame_header_bytes + 1, [] {});
+    } catch (const Error& error) {
+        rejected = error.status == 400 && std::string_view(error.what()) == "invalid_archives";
+    }
+    require(rejected && fs::read_symlink(root / "current") == current,
+            "Invalid upload read size disturbed the active catalog");
 }
 
 struct Download {
@@ -485,6 +148,7 @@ void automatic_mmdb() {
     for (const auto* edition : editions) {
         epochs.emplace(edition, 1796428800);
     }
+    auto modified = epochs;
     std::vector<Download> calls;
     bool bad_archive = false, foreign_redirect = false, disable_during_download = false;
     Databases reopened(root, [&](const std::string& address, const std::string& credentials, bool head,
@@ -503,8 +167,9 @@ void automatic_mmdb() {
         require(host == storage && path.starts_with('/'), "Unexpected MaxMind storage host");
         const auto edition = path.substr(1);
         const auto epoch = epochs.at(edition);
+        const auto stamp = modified.at(edition);
         if (head) {
-            return {200, {}, epoch, 0};
+            return {200, {}, stamp, 0};
         }
         if (disable_during_download) {
             require(fixture.configure("action=disable").status == 200, "Could not disable during download");
@@ -513,7 +178,7 @@ void automatic_mmdb() {
         const auto body = bad_archive ? "invalid archive" : archive(edition, epoch);
         require(body.size() <= limit, "Fixture archive size limit exceeded");
         dc24h::operations::write_all(output, body);
-        return {200, {}, epoch, body.size()};
+        return {200, {}, stamp, body.size()};
     });
     constexpr std::string_view license = "Fixture_Only_mmk";
     const auto command = "action=save&account_id=42&license_key=" + std::string(license);
@@ -555,7 +220,10 @@ void automatic_mmdb() {
             "MaxMind redownloaded an unchanged edition");
 
     calls.clear();
-    epochs.at(editions[1]) += 86400;
+    auto& city_epoch = epochs.at(editions[1]);
+    auto& city_modified = modified.at(editions[1]);
+    city_epoch += 86400;
+    city_modified += 86400;
     require(fixture.configure("action=check").status == 200, "Could not request an immediate update");
     update();
     std::vector<std::string> downloaded;
@@ -569,11 +237,36 @@ void automatic_mmdb() {
             status().at("databases").at(1).at("build_epoch") == epochs.at(editions[1]),
             "MaxMind did not download only the changed edition");
 
-    bad_archive = true;
-    epochs.at(editions[1]) += 86400;
+    city_epoch -= 86400;
+    city_modified += 86400;
     fixture.configure("action=check");
     update();
-    require(status().at("automatic").at("result") == "invalid_database" && fs::read_symlink(root / "current") == updated,
+    require(status().at("automatic").at("result") == "up_to_date" && fs::read_symlink(root / "current") == updated,
+            "An older MaxMind build changed the active catalog");
+
+    city_epoch += 2 * 86400;
+    city_modified -= 3 * 86400;
+    fixture.configure("action=check");
+    update();
+    require(status().at("automatic").at("result") == "updated" &&
+            status().at("databases").at(1).at("build_epoch") == city_epoch,
+            "An earlier HTTP date prevented installation of a newer MaxMind build");
+
+    const auto repaired_cache = root / fs::read_symlink(root / "current") / "download-dates.json";
+    write_private_file(repaired_cache, "{");
+    fixture.configure("action=check");
+    update();
+    const auto recovered = fs::read_symlink(root / "current");
+    require(status().at("automatic").at("result") == "updated" &&
+            Json::parse(read_file(root / recovered / "download-dates.json")).at(editions[1]) == city_modified,
+            "MaxMind failed to rebuild an unreadable HTTP date cache");
+
+    bad_archive = true;
+    city_epoch += 86400;
+    city_modified += 86400;
+    fixture.configure("action=check");
+    update();
+    require(status().at("automatic").at("result") == "invalid_database" && fs::read_symlink(root / "current") == recovered,
             "Invalid download replaced a working MMDB set");
 
     calls.clear();
@@ -586,7 +279,7 @@ void automatic_mmdb() {
     disable_during_download = true;
     fixture.configure("action=check");
     update();
-    require(status().at("automatic").at("state") == "disabled" && fs::read_symlink(root / "current") == updated &&
+    require(status().at("automatic").at("state") == "disabled" && fs::read_symlink(root / "current") == recovered &&
             !fs::exists(saved), "Disabling MaxMind did not cancel its pending update");
 }
 } // namespace
@@ -604,6 +297,7 @@ int main() {
         framing();
         upstream_response_type();
         manual_mmdb();
+        fragmented_mmdb_upload();
         automatic_mmdb();
         live_routes();
         peer_and_credentials();

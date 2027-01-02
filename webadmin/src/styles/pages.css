@@ -136,6 +136,15 @@
 .admin-counters dt { font-size: .85rem; color: var(--muted, #64748b); }
 .admin-counters dd { margin: .4rem 0; font-size: 1.4rem; font-weight: 600; }
 .users-note { margin-bottom: 12px; }
+.session-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-block: 12px; }
+.session-filters label { display: grid; flex: 1 1 115px; min-width: 0; gap: .3rem; }
+.session-filters label:first-child { flex-basis: 210px; }
+.session-filters input, .session-filters select {
+  width: 100%; min-width: 0; min-height: 40px; padding: 8px; border: 1px solid #aebacf;
+  border-radius: 8px; font: inherit; background: var(--surface, #fff);
+}
+.session-filters button { min-height: 40px; }
+.session-filter-count { margin-block: .4rem; }
 .users-actions { display: flex; flex-direction: column; gap: 6px; }
 .users-command { font-family: ui-monospace, monospace; }
 .users-links { display: flex; gap: 16px; flex-wrap: wrap; }

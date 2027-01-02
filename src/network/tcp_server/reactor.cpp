@@ -1,4 +1,5 @@
 #include "reactor.hpp"
+#include "../connection_diagnostics.hpp"
 
 namespace dc24h::network {
 using namespace tcp_detail;
@@ -28,27 +29,30 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     Fd epoll;
     std::vector<Fd> listeners;
     Connections connections;
-    // On failure close admission before RAII releases any listener or client.
+    // Gate admission and notify the rest of the hub once, including startup failure.
     struct ReactorExit {
-        std::atomic<ListenerState>& listeners;
+        TcpServer& server;
         const std::function<void()>& draining;
         int exceptions{std::uncaught_exceptions()};
         bool begun{};
-        void begin() {
+        void stop_admission() noexcept {
             begun = true;
-            listeners.store(ListenerState::inactive);
+            server.listener_state_.store(ListenerState::inactive);
+            server.cancel_moderation();
+        }
+        void notify_draining() {
             if (draining) { draining(); }
         }
         void on_failure() noexcept {
-            if (!begun) {
-                try { begin(); } catch (...) { /* Preserve the reactor error. */ }
-            }
+            if (begun) { return; }
+            stop_admission();
+            try { notify_draining(); } catch (...) { /* Preserve the reactor error. */ }
         }
         ~ReactorExit() {
             if (std::uncaught_exceptions() > exceptions) { on_failure(); }
-            listeners.store(ListenerState::inactive);
+            server.listener_state_.store(ListenerState::inactive);
         }
-    } reactor_exit{listener_state_, draining_callback};
+    } reactor_exit{*this, draining_callback};
     epoll = Fd(::epoll_create1(EPOLL_CLOEXEC));
     if (epoll.get() == -1) { system_failure("epoll_create1"); }
     watch(epoll.get(), wake_fd_, 0, EPOLLIN);
@@ -67,22 +71,29 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         if (stop_.stop_requested()) { return; }
         socklen_t size{};
         const auto storage = socket_address(endpoint, size);
+        const auto fail = [&](const char* operation, int error) {
+            const auto address = format_endpoint(endpoint.address, endpoint.port);
+            log_listener_failure(logger_, address, secure, operation, error);
+            throw std::system_error(error, std::generic_category(), operation);
+        };
         Fd listener(::socket(storage.ss_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
-        if (listener.get() == -1) { system_failure("socket"); }
+        if (listener.get() == -1) { fail("socket", errno); }
         const int enabled = 1;
         if (::setsockopt(listener.get(), SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled)) == -1) {
-            system_failure("setsockopt SO_REUSEADDR");
+            fail("setsockopt SO_REUSEADDR", errno);
         }
         // Separate IPv4/IPv6 listeners; never silently expose an IPv4 wildcard via IPv6.
         if (storage.ss_family == AF_INET6 &&
             ::setsockopt(listener.get(), IPPROTO_IPV6, IPV6_V6ONLY, &enabled, sizeof(enabled)) == -1) {
-            system_failure("setsockopt IPV6_V6ONLY");
+            fail("setsockopt IPV6_V6ONLY", errno);
         }
         if (::bind(listener.get(), reinterpret_cast<const sockaddr*>(&storage), size) == -1) {
-            system_failure("bind TCP listener");
+            fail("bind TCP listener", errno);
         }
-        if (::listen(listener.get(), listen_backlog) == -1) { system_failure("listen"); }
-        watch(epoll.get(), listener.get(), listeners.size() + 1, EPOLLIN);
+        if (::listen(listener.get(), listen_backlog) == -1) { fail("listen", errno); }
+        if (const auto error = add_watch(epoll.get(), listener.get(), listeners.size() + 1, EPOLLIN)) {
+            fail("epoll_ctl ADD", error);
+        }
         addresses.push_back(bound_address(listener.get()));
         listeners.push_back(std::move(listener));
         secure_listeners.push_back(secure);
@@ -153,6 +164,8 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             }
         }
         reactor.update_access_policy();
+        login.expire_ip_exceptions();
+        reactor.update_live_settings();
     };
 
     const auto abort_reactor = [&]() noexcept {
@@ -186,10 +199,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         if (ready_callback) { ready_callback(); }
         for (std::size_t i = 0; i < addresses.size(); ++i) {
             const bool secure = secure_listeners[i];
-            logger_.info(std::string(secure ? "ADCS" : "Network") + " listening on " + addresses[i]);
-            logger_.event_json(JsonCategory::hub, "listener_ready", {
-                {"local_endpoint", addresses[i]}, {"transport", secure ? "ADCS" : "ADC"},
-            });
+            log_listener_ready(logger_, addresses[i], secure);
         }
         logger_.event_json(JsonCategory::hub, "hub_ready");
     }
@@ -198,19 +208,10 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         if (!drain_deadline) {
             if (!stop_.stop_requested() && login.poll_hub_commands()) { restart_requested_ = true; }
             if (stop_.stop_requested() || restart_requested_) {
-                reactor_exit.begin();
+                reactor_exit.stop_admission();
                 listeners.clear();
+                reactor_exit.notify_draining();
                 admission_capacity.paused.reset();
-                std::shared_ptr<ModerationJob> moderation;
-                {
-                    const std::lock_guard lock(moderation_mu_);
-                    moderation = std::move(moderation_job_);
-                }
-                if (moderation) {
-                    const std::lock_guard lock(moderation->mutex);
-                    moderation->cancelled = true;
-                    moderation->done.notify_one();
-                }
                 const auto now = Clock::now();
                 drain_deadline = now + drain_budget;
                 for (auto it = connections.begin(); it != connections.end(); ++it) {
@@ -261,8 +262,8 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             system_failure("epoll_wait");
         }
         busy_from = Clock::now();
-        // An API write can complete while epoll waits. Read the current profile
-        // before handling the next client command or connection.
+        // A live edit can complete or an IP exception can expire while epoll waits.
+        // Apply both before handling the next client command or connection.
         if (!drain_deadline && !reactor.processing()) { continue; }
         if (!drain_deadline) { apply_live_policies(); }
         if (!drain_deadline) { login.poll_command_bot(); }

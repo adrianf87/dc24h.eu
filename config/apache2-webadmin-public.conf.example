@@ -132,7 +132,15 @@ Listen 7278
     RequestHeader unset X-Forwarded-Port
     RequestHeader unset X-Forwarded-Prefix
     RequestHeader unset X-Forwarded-User
-    ProxyPassMatch "^(/stage4/v1/(?:challenge|(?:login|register)/(?:send|verify)|password/(?:change|reset/(?:send|confirm))|session|summary|identity-summary|hub/(?:health|ready|status|users)|admin|logout|sessions/revoke|tls/renewal(?:/check)?|maxminddb(?:/automatic)?))$" "http://127.0.0.1:4278$1"
+    # Define the longer URL first because Apache shares workers by URL prefix.
+    <Proxy "http://127.0.0.1:4278/stage4/v1/maxminddb/automatic">
+        ProxySet timeout=25
+    </Proxy>
+    <Proxy "http://127.0.0.1:4278/stage4/v1/maxminddb">
+        ProxySet timeout=185
+    </Proxy>
+    ProxyPassMatch "^(/stage4/v1/maxminddb)$" "http://127.0.0.1:4278$1"
+    ProxyPassMatch "^(/stage4/v1/(?:challenge|(?:login|register)/(?:send|verify)|password/(?:change|reset/(?:send|confirm))|session|summary|identity-summary|hub/(?:health|ready|status|users)|admin|logout|sessions/revoke|tls/renewal(?:/check)?|maxminddb/automatic))$" "http://127.0.0.1:4278$1"
 
     Header always set Cache-Control "no-store"
     Header always set X-Content-Type-Options "nosniff"

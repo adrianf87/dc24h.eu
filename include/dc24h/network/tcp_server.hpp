@@ -187,6 +187,7 @@ private:
     struct ModerationJob;
     struct Reactor;
     void wake_reactor() noexcept;
+    void cancel_moderation() noexcept;
     std::mutex moderation_mu_;
     std::shared_ptr<ModerationJob> moderation_job_;
     logging::Logger& logger_;
@@ -203,12 +204,12 @@ private:
     std::shared_ptr<const adcs::Context> tls_context_;
     std::shared_ptr<const bans::Directory> pending_bans_;
     std::shared_ptr<const adc::AuthenticationSource> pending_authentication_;
-    std::atomic<bool> ban_degraded_{false};
-    std::atomic<std::uint64_t> ban_reads_{0},ban_failures_{0};
-    std::atomic<bans::Timestamp> ban_last_success_{0};
     mutable std::mutex snapshot_mu_;
     Statistics published_statistics_{};
     users::PresenceDirectory presence_{};
+    bool ban_degraded_{};
+    std::uint64_t ban_reads_{}, ban_failures_{};
+    bans::Timestamp ban_last_success_{};
 };
 
 } // namespace dc24h::network

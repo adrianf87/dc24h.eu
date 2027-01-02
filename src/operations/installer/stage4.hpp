@@ -14,6 +14,7 @@ void validate_stage4_release_files(const std::filesystem::path& checkout, const 
                                    const nlohmann::json& manifest);
 std::filesystem::path stage4_webadmin_bundle_directory(const std::filesystem::path& source);
 std::vector<std::string> stage4_webadmin_build_scripts(const std::filesystem::path& source);
+void reload_msmtp_profile();
 int stage4_install(std::span<char*> arguments);
 
 } // namespace dc24h::installer

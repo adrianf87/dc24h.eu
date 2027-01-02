@@ -223,6 +223,23 @@ void partial_write_failure(const std::string& runner, const std::string& openssl
     require(occurrences(log, "event=write_error") == 1 && log.find("successful_logins=1") != log.npos,
             "Partial write produced readiness or lacked transport cleanup");
 }
+
+void unwritten_tcp_output(const std::string& runner, const std::string& openssl) {
+    const Credentials credentials(openssl);
+    Hub hub(runner, credentials, "--block-private-message");
+    AdcPeer source(connect_tcp(hub.port()));
+    source.login("CloseSource", 14);
+    AdcPeer target(connect_tcp(hub.port()));
+    target.login("CloseTarget", 15);
+    require(source.line().starts_with("BINF " + target.sid + " "), "Source missed the target's arrival");
+
+    source.send("DMSG " + source.sid + ' ' + target.sid + " Unwritten PM" + source.sid);
+    const auto terminal = target.drain_until_closed();
+    require(hub.log().find("Fixture blocked a private TCP message") != std::string::npos, "The fixture never reached send");
+    require(terminal.starts_with("ISTA 230 ") && terminal.find("\nIQUI " + target.sid + " ") != std::string::npos,
+            "An unwritten TCP message blocked the terminal status or quit");
+    hub.stop();
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -241,6 +258,8 @@ int main(int argc, char** argv) {
         reconnect_three_lifetimes(runner, openssl);
         std::cout << "Failed write after a partial own BINF\n";
         partial_write_failure(runner, openssl);
+        std::cout << "Terminal notice after a zero-byte TCP write\n";
+        unwritten_tcp_output(runner, openssl);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

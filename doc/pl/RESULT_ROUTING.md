@@ -30,7 +30,7 @@ W Build 84 router sprawdza odbiorcę i token przed utworzeniem własnej kopii ra
 
 Przygotowanie sprawdza gotowość odpowiadającego klienta i własność SID źródła przed [parserem ADC RES](ADC_RES.md). Obsługiwane jest wyłącznie DRES. SID celu jest rozwiązywany do gotowej sesji o konkretnym czasie życia; brak celu, sama identyfikacja lub zamykanie powodują odmowę bez zastępczego rozsyłania. Wynik do siebie trafia do kolejki raz. Nie ma broadcastu, rozsyłania według funkcji, echa do nadawcy ani automatycznego UDP.
 
-Jeden niezmienny współdzielony pakiet posiada sprawdzony Message i dane ramki. Zachowuje kolejność pól, nieznane pola/powtórzenia, zapis liczb, token i kanoniczny hash przez zwykłą serializację ADC. Semantyka i limity FN/SI/SL/TO/TR pozostają zgodne z alpha-0.5.8. Nazwy są wirtualnymi metadanymi; hub nie otwiera, nie hashuje ani nie indeksuje plików.
+Jeden niezmienny współdzielony pakiet posiada sprawdzony Message i dane ramki. Przy ponownej walidacji plan odczytuje zdekodowane TO z zachowanej ramki. Zachowuje kolejność pól, nieznane pola/powtórzenia, zapis liczb, token i kanoniczny hash przez zwykłą serializację ADC. Semantyka i limity FN/SI/SL/TO/TR pozostają zgodne z alpha-0.5.8. Hub traktuje nazwy plików jako nieprzezroczyste metadane.
 
 ### Tokeny i okna wyszukiwania
 

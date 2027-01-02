@@ -5,6 +5,8 @@
 #include "dc24h/accounts/identity_mapping.hpp"
 #include "dc24h/admin/core.hpp"
 #include <openssl/evp.h>
+#include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <functional>
 #include <iostream>
@@ -30,6 +32,20 @@ void unit(){
     require(canonical_subject(Kind::ip,"2001:DB8:ABCD::123/48")=="2001:db8:abcd::/48");
     require(canonical_subject(Kind::ip,"192.0.2.1/32")=="192.0.2.1");
     for(const auto value:{"192.0.2.0/024","192.0.2.0/-1","2001:db8::/129","::ffff:192.0.2.0/120","192.0.2.0/24/1"}){require(!canonical_subject(Kind::ip,value));}
+    fail_allocation = true;
+    const bool prefixes = narrower_address("192.0.2.0/24", "192.0.2.128/25") &&
+        narrower_address("192.0.2.128/25", "::ffff:192.0.2.255") &&
+        !narrower_address("192.0.2.128/25", "192.0.2.127") &&
+        !narrower_address("192.0.2.128/25", "192.0.2.128/25") &&
+        !narrower_address("192.0.2.128/25", "192.0.2.0/24") &&
+        narrower_address("2001:db8:8000::/33", "2001:db8:ffff::/48") &&
+        !narrower_address("2001:db8:8000::/33", "2001:db8:7fff::1") &&
+        narrower_address("::/0", "2001:db8::1") && !narrower_address("::/0", "192.0.2.1") &&
+        !narrower_address("0.0.0.0/0", "2001:db8::1") &&
+        !narrower_address("192.0.2.0/24", "invalid");
+    fail_allocation = false;
+    require(prefixes);
+    rejects(ErrorKind::invalid_record, [] { (void)narrower_address("192.0.2.1/24", "192.0.2.2"); });
     Directory networks({{Kind::ip,"192.0.2.0/24",30},{Kind::ip,"192.0.2.128/25",40},
         {Kind::ip,"2001:db8::/32",{}},{Kind::ip,"192.0.2.5",20}});
     fail_allocation=true;const auto network=networks.ip("::ffff:192.0.2.200",35),v6=networks.ip("2001:db8:ffff::1",100);fail_allocation=false;
@@ -194,17 +210,35 @@ void integration(const database::Options& options){
     require(pending.requires_approval && pending.state=="pending" &&
         plans.submit(op,approval_key,permanent,{},{},61).id==pending.id);
     rejects(ErrorKind::forbidden,[&] { (void)plans.decide(op,pending.id,pending.revision,"approve",61); });
-    const auto approved = plans.decide(owner,pending.id,pending.revision,"approve",61);
+    const auto current_owner = accounts.update(owner, std::get<accounts::Account>(owner.account.with_last_login(61)));
+    rejects(ErrorKind::stale, [&] {
+        (void)plans.submit(owner,"86c5f8ee-58bb-4676-b038-ceecd81ba96c",permanent,{},{},61);
+    });
+    for (const auto decision : {"cancel", "return", "approve"}) {
+        rejects(ErrorKind::stale, [&] { (void)plans.decide(owner,pending.id,pending.revision,decision,61); });
+    }
+    const auto unchanged = plans.list(0);
+    require(unchanged.size() == 1 && unchanged.front().id == pending.id && unchanged.front().state == "pending" &&
+        unchanged.front().revision == pending.revision && !unchanged.front().reviewer);
+    const auto approved = plans.decide(current_owner,pending.id,pending.revision,"approve",61);
     require(approved.state=="active" && approved.result && repository.find(*approved.result)->subject==permanent.subject);
     (void)service.revoke_authenticated(op,*repository.find(*approved.result),62,Service::Session::webadmin);
-    plans.set_approval(owner,false);
+    plans.set_approval(current_owner,false);
 
     require(db.execute_prepared("INSERT INTO dc24h_moderation_duties "
         "(account_id,starts_at,ends_at,max_seconds,channels,scope) VALUES (?,60,70,900,'webadmin','account')",
         {op.account.id().value()}).affected_rows==1);
     const Proposal scheduled{Kind::account,user_id,"Expired duty fixture",90};
     const auto planned = plans.submit(op,"04a90914-9e97-4c51-a885-0a6fb8065812",scheduled,68,{},65);
-    plans.activate_due(70);
+    {
+        database::Connection competing(options);
+        const auto lock_name = competing.scalar("SELECT CONCAT('dc24h:plans:',LEFT(SHA2(DATABASE(),256),40))");
+        require(lock_name && competing.scalar("SELECT GET_LOCK(?,0)", {*lock_name}) == "1");
+        require(!plans.activate_due(70));
+        require(plans.list(0).front().id == planned.id && plans.list(0).front().state == "pending");
+        require(competing.scalar("SELECT RELEASE_LOCK(?)", {*lock_name}) == "1");
+    }
+    require(plans.activate_due(70));
     require(plans.list(0).front().id==planned.id && plans.list(0).front().state=="refused");
     require(db.execute_prepared("DELETE FROM dc24h_moderation_duties WHERE account_id=?",
         {op.account.id().value()}).affected_rows==1);
@@ -214,12 +248,57 @@ void integration(const database::Options& options){
     (void)service.revoke_authenticated(op,notice,72,Service::Session::webadmin);
     require(db.scalar("SELECT COUNT(*) FROM dc24h_moderation_mail WHERE ban_id=? AND state='pending'",
         {std::to_string(notice.id)})=="2");
+
+    // Simulate a restart with overdue work and four valid plans closing soon.
+    std::array<Plan, 4> overdue;
+    std::array<Plan, 4> ready;
+    for (std::size_t i = 0; i < overdue.size(); ++i) {
+        const auto key = "54c1e738-8b52-43b4-9f48-07f84a2aab5" + std::to_string(i);
+        overdue[i] = plans.submit(op, key, {Kind::account, user_id, "Overdue plan fixture", 105}, 100, {}, 90);
+    }
+    for (std::size_t i = 0; i < ready.size(); ++i) {
+        const auto key = "b9e8a4c3-b39b-4709-91fd-2527f7127b0" + std::to_string(i);
+        ready[i] = plans.submit(op, key,
+            {Kind::account, user_id, "Ready plan fixture", 114 - static_cast<Timestamp>(i)}, 110, {}, 90);
+    }
+    const auto has_state = [](const std::vector<Plan>& rows, const Plan& expected, std::string_view state) {
+        const auto entry = std::ranges::find(rows, expected.id, &Plan::id);
+        return entry != rows.end() && entry->state == state;
+    };
+    {
+        database::Connection competing(options);
+        const auto name = competing.scalar("SELECT CONCAT('dc24h:bans:',LEFT(SHA2(DATABASE(),256),48))");
+        require(name && competing.scalar("SELECT GET_LOCK(?,0)", {*name}) == "1");
+        rejects(ErrorKind::stale, [&] { (void)plans.activate_due(110); });
+        const auto deferred = plans.list(0);
+        require(has_state(deferred, overdue[0], "missed") && has_state(deferred, overdue[1], "pending"));
+        for (const auto& plan : ready) { require(has_state(deferred, plan, "pending")); }
+        require(competing.scalar("SELECT RELEASE_LOCK(?)", {*name}) == "1");
+    }
+    require(plans.activate_due(110));
+    const auto selected = plans.list(0);
+    require(has_state(selected, ready[0], "pending") && has_state(selected, ready[1], "active") &&
+        has_state(selected, ready[2], "active") && has_state(selected, ready[3], "active"));
+    require(has_state(selected, overdue[0], "missed") && has_state(selected, overdue[1], "missed") &&
+        has_state(selected, overdue[2], "pending") && has_state(selected, overdue[3], "pending"));
+    require(plans.activate_due(115));
     require(!db.in_transaction());
 }
-void lost_commit(const database::Options& options,std::uint64_t actor){
-    admin::Engine engine(options,admin::Origin::maintenance_api);admin::Command c;c.action=admin::Action::ban_create;c.actor={actor,0};c.proof=password;c.ban_kind=Kind::ip;c.subject="192.0.2.99";c.reason="Unknown fixture";c.time=30;
-    bool unknown=false;try{(void)engine.execute(c);}catch(const admin::Error& e){unknown=e.kind()==admin::ErrorKind::outcome_unknown;}
-    require(unknown&&engine.statistics().outcome_unknown==1&&engine.statistics().succeeded==0);
+void lost_commit(const database::Options& options, std::uint64_t actor) {
+    admin::Engine engine(options, admin::Origin::maintenance_api);
+    admin::Command command;
+    command.action = admin::Action::ban_create;
+    command.actor = {actor, 0};
+    command.proof = password;
+    command.ban_kind = Kind::ip;
+    command.subject = "192.0.2.99";
+    command.reason = "Unknown fixture";
+    // This probe runs after integration(), including the account revision and scheduled plans.
+    command.time = 120;
+    bool unknown = false;
+    try { (void)engine.execute(command); }
+    catch (const admin::Error& error) { unknown = error.kind() == admin::ErrorKind::outcome_unknown; }
+    require(unknown && engine.statistics().outcome_unknown == 1 && engine.statistics().succeeded == 0);
 }
 
 }

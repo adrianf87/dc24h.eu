@@ -5,6 +5,7 @@ import { decodeJson } from "./private-api-json.ts";
 import { publicBackend } from "./public-backend.ts";
 import { databasePublicGateway } from "./public-gateway.ts";
 import { openStage4Store } from "./stage4-store.ts";
+import { createStage4PendingWork } from "./stage4-pending-work.ts";
 import { windowsStage4Mailer } from "./windows-stage4-mail.ts";
 import { windowsStage4Loopback, windowsStage4Runtime } from "./windows-stage4-runtime.ts";
 import { isWindowsNativePath, windowsStage4Transport } from "./windows-stage4-transport.ts";
@@ -56,6 +57,7 @@ async function main() {
     } : undefined,
   }));
   const db = openStage4Store(settings);
+  const work = createStage4PendingWork();
   try {
     await db.check();
     for (let attempt = 0; ; attempt++) {
@@ -70,14 +72,15 @@ async function main() {
     stop.signal.throwIfAborted();
     const hubMonitor = settings.hubTokenFile !== undefined;
     const windowsMaintenance = settings.maintenanceTokenFile !== undefined;
-    const app = windowsStage4Loopback(settings.tls,
-      databasePublicGateway({ db, backend, origin: settings.origin, allowHttp: settings.allowHttp,
-        capabilities: { hubMonitor, hubControl: settings.liveHubControl === true, tlsControl: windowsMaintenance,
-          windowsMaintenance, geoip: windowsMaintenance ? "manage" : hubMonitor ? "read" : "none" },
-        ...mailer }));
-    const cleanup = setInterval(() => { void db.clean().catch(() => {}); }, 60_000);
+    const gateway = databasePublicGateway({ db, backend, origin: settings.origin, allowHttp: settings.allowHttp,
+      trackDelivery: work.track,
+      capabilities: { hubMonitor, hubControl: settings.liveHubControl === true, tlsControl: windowsMaintenance,
+        windowsMaintenance, geoip: windowsMaintenance ? "manage" : hubMonitor ? "read" : "none" },
+      ...mailer });
+    const app = windowsStage4Loopback(settings.tls, (req, res) => work.track(gateway(req, res)));
+    const cleanup = setInterval(() => work.track(db.clean()), 60_000);
     cleanup.unref();
-    const moderationMail = setInterval(() => { void db.deliverModerationMail(mailer.sendModeration).catch(() => {}); }, 15_000);
+    const moderationMail = setInterval(() => work.track(db.deliverModerationMail(mailer.sendModeration)), 15_000);
     moderationMail.unref();
     let activeCertificate = settings.tls.certificate;
     let activeKey = settings.tls.key;
@@ -106,7 +109,11 @@ async function main() {
         app.listen({ port: 4278, host: "127.0.0.1", exclusive: true }, () => process.stdout.write("stage4-ready\n"));
       });
     } finally { clearInterval(cleanup); clearInterval(renewal); clearInterval(moderationMail); }
-  } finally { await db.close(); }
+  } finally {
+    // The Windows service supervisor waits five seconds for its child.
+    if (!await work.drain(3_000)) process.stderr.write("[stage4] Shutdown reached the pending work limit\n");
+    await db.close();
+  }
 }
 
 main().catch(() => {

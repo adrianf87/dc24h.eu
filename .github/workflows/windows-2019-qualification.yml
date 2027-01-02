@@ -31,6 +31,10 @@ jobs:
           test "$ID" = ubuntu
           test "$VERSION_ID" = 24.04
           test -c /dev/kvm
+          read -r uptime _ < /proc/uptime
+          uptime=${uptime%%.*}
+          # Leave 15 minutes inside the job limit for runner overhead and artifact upload.
+          printf 'WINDOWS_VM_DEADLINE=%d\n' "$((uptime + 165 * 60))" >> "$GITHUB_ENV"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ env.SOURCE_SHA }}

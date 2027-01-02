@@ -16,6 +16,7 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
   const manageable=!actor||!selected||canManageAccount(actor.role,selected.role);
   const canChangePassword=!actor||selected?.id===actor.id;
   const roleChoices=selected?assignableRoles(actor?.role??null,selected.role):[];
+  const canSubmit = action === "create" || (!!action && !!selected && (action === "password" ? canChangePassword : manageable));
   async function load(after="0") {
     pending.current?.abort();const controller=new AbortController();pending.current=controller;
     setBusy(true);setMessage("");const timer=setTimeout(()=>controller.abort(),5000);
@@ -47,7 +48,11 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
       if (account.id !== id) throw new Error("Mismatched account detail");
       if (alive.current && pending.current === controller && !controller.signal.aborted) {
         setItems(current => current.map(item => item.id === id ? account : item).filter(item => !staff || isStaff(item)));
-        setSelected(staff && !isStaff(account) ? null : account);
+        const refreshed = staff && !isStaff(account) ? null : account;
+        setSelected(refreshed);
+        if (refreshed && actor && !canManageAccount(actor.role, refreshed.role) && action !== "create" && action !== "password") {
+          setAction(refreshed.id === actor.id ? "password" : staff ? "" : "create");
+        }
         form.current?.reset();
       }
     } catch {
@@ -59,7 +64,7 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
   }
   async function submit(event:React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if(busy||!available||!action||(!selected&&action!=="create")||(action==="password"&&!canChangePassword))return;
+    if (busy || !available || !canSubmit) return;
     const element=event.currentTarget,data=new FormData(element);
     const proof=String(data.get("proof")??""), password=String(data.get("password")??"");
     if(!accountPassword(proof)||(["create","password","reset"].includes(action)&&!accountPassword(password))){
@@ -138,7 +143,7 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
         <label>{action==="password"?t.accountsCurrentProof:t.accountsAdminProof}<input name="proof" type="password" required maxLength={1024} autoComplete="off"/></label>
         {["create","password","reset"].includes(action)&&<label>{t.accountsNewPassword}<input name="password" type="password" required minLength={15} maxLength={1024} autoComplete="new-password"/></label>}
         <label className="accounts-confirm"><input type="checkbox" required/>{t.accountsConfirm}</label>
-        <button className="button primary" disabled={!action||(action!=="create"&&!selected)||(action==="password"&&!canChangePassword)} type="submit">{busy?t.accountsWorking:t.accountsApply}</button>
+        <button className="button primary" disabled={!canSubmit} type="submit">{busy?t.accountsWorking:t.accountsApply}</button>
       </fieldset>
     </form>
   </section>;

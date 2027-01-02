@@ -117,12 +117,13 @@ test("Stage IV keeps a missing C++ password reply unknown and a definite C++ out
     isCsrf: (scope: string, token: string, value: string) =>
       scope === "session" ? token === sessionToken && value === csrf : value === csrf,
     csrf: () => csrf,
-    revoke: async () => {},
+    revoke: async () => { throw markDefiniteWriteFailure(Error("Session cleanup rolled back")); },
   } as unknown as Stage4Store;
   const backend = {
     change: async (_digest: string, value: string) => {
       if (value === password) throw Error("upstream_timeout");
-      throw new PublicUpstreamError(503, "unavailable");
+      if (value === password + "!") throw new PublicUpstreamError(503, "unavailable");
+      return true;
     },
   } as unknown as PublicBackend;
   const { server, port } = await listen(databasePublicGateway({
@@ -139,6 +140,11 @@ test("Stage IV keeps a missing C++ password reply unknown and a definite C++ out
     });
     assert.equal(down.status, 503);
     assert.equal(down.body.error, "unavailable");
+    const cleanupFailed = await post(port, "/stage4/v1/password/change", { password: password + "?" }, {
+      Cookie: "__Host-dc24h_stage4_session=" + sessionToken, "X-DC24H-Stage4-Csrf": csrf,
+    });
+    assert.equal(cleanupFailed.status, 503);
+    assert.equal(cleanupFailed.body.error, "outcome_unknown");
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }

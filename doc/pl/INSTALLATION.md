@@ -58,7 +58,20 @@ Otwórz wypisany adres tymczasowego kreatora Apache i wprowadź kod z terminala.
 - Możesz zachować domeny, ustawić nową wspólną domenę albo podać oddzielne domeny WebAdmin i huba. Wybierz źródło i katalog certyfikatu dla każdej usługi. Jeśli w trybie automatycznym hub nie ma odpowiedniego certyfikatu, instalator tworzy certyfikat self-signed dla ADCS i podaje jego odcisk w adresie połączenia.
 - Przy aktualizacji wybierz wydanie docelowe i sposób użycia bazy. Możesz zaktualizować obecną bazę, skopiować dane do pustej bazy albo użyć pustej bazy bez danych. W dwóch ostatnich trybach podaj również dane starej bazy do kopii zapasowej. Przy zachowaniu danych pozostają konta i konfiguracja poczty, także wcześniej utworzone osobne konta Ownera (nie są automatycznie scalane). Wariant z pustą bazą prosi o jedno nowe wspólne konto.
 
-Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapisuje kopię bazy i zarządzanych plików pod `/var/backups/dc24h/`. Aktualizacja obsługuje dedykowany schemat dc24h z tabelami InnoDB i dostarczonymi procedurami. Menu korzysta z manifestów wydania. Dodatkowe zaufane checkouty możesz przekazać przez `--release-source KATALOG`.
+Instalator sprawdza istniejący rekord i inwentarz. Przed zatrzymaniem usług
+zapisuje ich stan i informację o włączeniu witryny Apache w dzienniku
+`upgrade.json` pod `/var/backups/dc24h/`. Po przygotowaniu kopii bazy i plików
+dziennik zapisuje ich sumy kontrolne. Na granicach etapów instalator
+odnotowuje następną operację i sprawdza, czy otrzymał sygnał przerwania.
+W razie niepełnego wycofania dziennik wskazuje
+etapy, które się nie powiodły. Instalator wznawia poprzednie usługi po
+odtworzeniu plików i potwierdzeniu rekordu oraz inwentarza w poprzedniej
+bazie. Dziennik wskazuje, czy udało się wznowić usługi, także gdy
+pozostał błąd czyszczenia oddzielnej bazy docelowej.
+
+Aktualizacja obsługuje dedykowany schemat dc24h z tabelami InnoDB i
+dostarczonymi procedurami. Menu korzysta z manifestów wydania. Dodatkowe
+zaufane checkouty możesz przekazać przez `--release-source KATALOG`.
 
 Zbuduj cel `dc24h-install-support` przed wygenerowaniem manifestu. Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `src/operations/installer/stage4.cpp`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `./build-installer/dc24h-install-support upgrade-manifest --source . --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
 

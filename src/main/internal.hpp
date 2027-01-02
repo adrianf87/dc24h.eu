@@ -54,23 +54,38 @@ struct HubRestart {
     RestartAudit audit;
 };
 
-class DatabaseReachability {
+class DatabaseStatus {
 public:
-    bool publish(bool reachable) {
+    struct Snapshot {
+        std::optional<dc24h::api::DatabaseObservation> database;
+        dc24h::api::PolicyRefreshObservation account_refresh;
+    };
+
+    void note_initial_connection() {
         std::lock_guard lock(mutex_);
-        const bool changed = !observation_ || observation_->reachable != reachable;
-        observation_ = dc24h::api::DatabaseObservation{reachable, std::chrono::system_clock::now()};
-        return changed;
+        snapshot_.database = dc24h::api::DatabaseObservation{true, std::chrono::system_clock::now()};
     }
 
-    [[nodiscard]] std::optional<dc24h::api::DatabaseObservation> read() const {
+    dc24h::api::DatabaseObservation::Change publish(bool reachable, std::optional<bool> scheduled) {
         std::lock_guard lock(mutex_);
-        return observation_;
+        const auto now = std::chrono::system_clock::now();
+        if (!snapshot_.database) { snapshot_.database = dc24h::api::DatabaseObservation{reachable, now}; }
+        return snapshot_.database->record(reachable, scheduled, now);
+    }
+
+    void note_account_refresh(bool healthy) {
+        std::lock_guard lock(mutex_);
+        snapshot_.account_refresh.record(healthy, std::chrono::system_clock::now());
+    }
+
+    [[nodiscard]] Snapshot read() const {
+        std::lock_guard lock(mutex_);
+        return snapshot_;
     }
 
 private:
     mutable std::mutex mutex_;
-    std::optional<dc24h::api::DatabaseObservation> observation_;
+    Snapshot snapshot_;
 };
 
 std::string safe_error(const std::exception& error);
@@ -105,17 +120,17 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
     const std::unique_ptr<dc24h::hublist::Registrar>& registrar,
     const dc24h::transfers::SecuritySettings& transfer_settings,
     const dc24h::api::ConfigurationSnapshot& public_settings,
-    const DatabaseReachability& database_reachability, dc24h::api::TlsReload& tls_reload);
+    const DatabaseStatus& database_status, dc24h::api::TlsReload& tls_reload);
 
 std::jthread start_ban_refresh(dc24h::logging::Logger& logger, dc24h::network::TcpServer& network,
-    const dc24h::database::Options& database_options, DatabaseReachability& database_reachability,
+    const dc24h::database::Options& database_options, DatabaseStatus& database_status,
     std::shared_ptr<const dc24h::bans::Directory>& initial_bans, const std::stop_token& stopping);
 
 std::jthread start_account_refresh(dc24h::logging::Logger& logger, dc24h::network::TcpServer& network,
-    const dc24h::database::Options& database_options,
+    const dc24h::database::Options& database_options, DatabaseStatus& database_status,
     std::shared_ptr<const dc24h::accounts::AdcAuthenticationDirectory> initial, std::stop_token stopping);
 
-std::jthread start_hub_commands(dc24h::logging::Logger& logger, dc24h::network::TcpServer& network,
+std::jthread start_hub_commands(dc24h::logging::Logger& logger, dc24h::core::Server& server,
     const dc24h::configuration::Settings& settings, dc24h::configuration::Settings& current,
     const dc24h::database::Options& database_options,
     const std::shared_ptr<dc24h::admin::LiveHubCommands>& hub_commands,

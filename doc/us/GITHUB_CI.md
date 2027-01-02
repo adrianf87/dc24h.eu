@@ -44,6 +44,25 @@ Build 95 payload and starts the old hub through SCM. The candidate installer run
 the upgrade plan, rolls back a failed service startup, and applies a successful upgrade.
 [Workflow](../../.github/workflows/windows-2019-qualification.yml) · [Microsoft evaluation media](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2019)
 
+The [QEMU script](../../.github/scripts/windows-vm.sh) starts with the host CPU
+profile. If the disk modification time stays unchanged for 12 minutes before
+SSH is ready and the bootstrap log is empty, the script retries Setup on a fresh
+disk using Hyper-V enlightenments. Both attempts share a 55-minute boot limit.
+
+After Setup, the guest runs one scheduled qualification task per source SHA, run
+and attempt. The host polls its phase over SSH and can resume supervision of the
+same task after a connection loss. The polling loop allows up to 10 minutes for
+SSH to return, within the 120-minute qualification limit. A completed task must
+return success before the host collects the reports and ZIP.
+
+Windows Server 2019, 2022 and 2025 use a [shared validator](../../.github/scripts/windows-ctest-report.ps1)
+that requires both MSVC tests and seven native UCRT64 tests. It checks each
+test name and result, including `adc.login`. Missing, skipped or duplicate cases
+fail qualification. [Package tests](../../.github/scripts/windows-native.ps1)
+also cover console options with and without database support, installer
+configuration before service registration, the database schema version and
+both TLS 1.2 and 1.3 after failed and successful ADCS certificate rotation.
+
 Use the check name `Windows Server 2019 QEMU/KVM — Full Qualification` in the
 `Main Branch Protection` ruleset. The check verifies the source SHA, run ID and
 attempt, host and guest identity, and checksums for both reports and the CTest
@@ -52,7 +71,10 @@ checksum. The check publishes `qualification.json` and `SHA256SUMS` in the
 `windows-2019-full-qualification-<run-id>-<attempt>` artifact. The tested ZIP is in
 `dc24h-windows-2019-x64-<attempt>`. To regenerate evidence, rerun all workflow jobs together.
 On failure, `failure.log` in the `windows-2019-boot-diagnostics-<attempt>` artifact
-records the failed phase and exit code.
+records the failed phase and exit code. The WebAdmin phases identify Node.js
+installation, npm dependency installation, bundle builds, contract tests,
+Chromium setup and browser tests. The QEMU host downloads and verifies the
+Node.js installer before boot. The guest verifies its SHA-256 before installation.
 
 ## Debian 11, 12 and 13 — QEMU/KVM qualification
 

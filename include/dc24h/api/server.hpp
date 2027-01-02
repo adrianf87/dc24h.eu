@@ -37,9 +37,44 @@ struct Options {
 };
 void validate(const Options& options);
 
+struct PolicyRefreshObservation {
+    std::optional<std::chrono::system_clock::time_point> checked_at;
+    std::optional<std::chrono::system_clock::time_point> last_success_at;
+    bool healthy{true};
+
+    // Return true for a new failure or the first success after a failure.
+    bool record(bool success, std::chrono::system_clock::time_point now) noexcept {
+        const bool changed = healthy != success;
+        healthy = success;
+        checked_at = now;
+        if (success) { last_success_at = now; }
+        return changed;
+    }
+};
+
 struct DatabaseObservation {
     bool reachable;
     std::chrono::system_clock::time_point checked_at;
+    PolicyRefreshObservation ban_scheduler{};
+    struct SchedulerWait {
+        std::chrono::system_clock::time_point since;
+        std::chrono::steady_clock::time_point started;
+    };
+    std::optional<SchedulerWait> ban_scheduler_wait{};
+
+    struct Change { bool reachability; bool scheduler; };
+    Change record(bool connected, std::optional<bool> scheduled, std::chrono::system_clock::time_point now,
+        std::chrono::steady_clock::time_point monotonic_now = std::chrono::steady_clock::now()) noexcept {
+        const bool changed = reachable != connected;
+        reachable = connected;
+        checked_at = now;
+        if (!scheduled) {
+            if (!ban_scheduler_wait) { ban_scheduler_wait = SchedulerWait{now, monotonic_now}; }
+            return {changed, false};
+        }
+        ban_scheduler_wait.reset();
+        return {changed, ban_scheduler.record(*scheduled, now)};
+    }
 };
 
 struct Snapshot {
@@ -92,7 +127,11 @@ struct Snapshot {
     std::optional<std::chrono::steady_clock::time_point> observed_at{};
     std::optional<chat::EffectiveSettings> chat_settings{};
     std::optional<std::uint64_t> observed_uptime_ms{};
+    std::string instance_id{};
+    PolicyRefreshObservation account_refresh{};
 };
+// An opaque observation identifier allocated once per hub run.
+[[nodiscard]] std::string make_status_instance_id();
 // Fixed read-only summary of counters already stored on Snapshot. Decimal
 // strings keep the full uint64 range. No SQL, secrets, names or derived rates.
 [[nodiscard]] std::string dashboard_json(const Snapshot& value);
@@ -112,6 +151,7 @@ inline constexpr std::string_view stage4_hub_name_path = "/api/v1/stage4/hub/nam
 inline constexpr std::string_view hub_profile_path = "/api/v1/hub/profile";
 inline constexpr std::string_view stage4_hub_profile_path = "/api/v1/stage4/hub/profile";
 inline constexpr std::string_view stage4_hub_language_path = "/api/v1/stage4/hub/language";
+inline constexpr std::string_view stage4_hub_welcome_path = "/api/v1/stage4/hub/welcome";
 inline constexpr std::string_view hub_share_limits_path = "/api/v1/hub/share-limits";
 inline constexpr std::string_view stage4_hub_share_limits_path = "/api/v1/stage4/hub/share-limits";
 inline constexpr std::string_view hub_user_limits_path = "/api/v1/hub/user-limits";

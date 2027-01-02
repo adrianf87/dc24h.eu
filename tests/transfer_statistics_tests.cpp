@@ -5,6 +5,7 @@
 #include <iostream>
 #include <limits>
 #include <new>
+#include <optional>
 #include <stdexcept>
 
 namespace { bool deny_allocations=false; int fail_after=-1; }
@@ -23,13 +24,22 @@ using namespace dc24h;
 using namespace std::chrono_literals;
 void require(bool ok,const char* why){if(!ok){throw std::runtime_error(why);}}
 adc::Message parse(std::string_view s){return std::get<adc::Message>(adc::parse_line(s));}
-std::string drain(adc::LoginHub& hub,unsigned who){std::string out;while(!hub.output(who).empty()&&!hub.must_close(who)){const std::string part(hub.output(who));out+=part;hub.consume(who,part.size());}return out;}
-std::string join(adc::LoginHub& hub,unsigned who,bool active=true){
+std::string drain(adc::LoginHub& hub, unsigned who, std::optional<users::TimePoint> sent_at = {}) {
+    std::string result;
+    while (!hub.output(who).empty() && !hub.must_close(who)) {
+        const std::string frame(hub.output(who));
+        result += frame;
+        hub.consume(who, frame.size(), sent_at.value_or(users::Clock::now()));
+    }
+    return result;
+}
+std::string join(adc::LoginHub& hub, unsigned who, bool active = true, std::optional<users::TimePoint> sent_at = {}) {
     hub.connect(who,"127.0.0.1");hub.receive(who,parse("HSUP ADBASE ADTIGR"));hub.consume(who,hub.output(who).size());
     const std::string sid(hub.output(who).substr(5,4));hub.consume(who,hub.output(who).size());
     adc::TigerDigest pid{};pid[0]=static_cast<std::uint8_t>(who);
     hub.receive(who,parse("BINF "+sid+" NIUser"+std::to_string(who)+" ID"+adc::tiger_base32(*adc::tiger192(pid))+" PD"+adc::tiger_base32(pid)+" I40.0.0.0"+(active?" SUTCP4":"")));
-    (void)drain(hub,who);return sid;
+    (void)drain(hub, who, sent_at);
+    return sid;
 }
 void saturation_and_ownership(){
     transfers::Statistics stats;
@@ -69,6 +79,52 @@ void exact_lifecycle(){
     require(hub.chat_statistics()==chat&&hub.search_statistics()==search,"Transfer metrics entered Chat/Search");
     require(adc::LoginHub{}.transfer_statistics()==transfers::Statistics{},"Fresh hub retained old counters");
 }
+void terminal_output_discards_unexposed_transfers() {
+    for (const bool reverse : {false, true}) {
+        adc::LoginHub hub;
+        const auto source = join(hub, 1, !reverse);
+        const auto stalled = join(hub, 2);
+        const auto exposed = join(hub, 3);
+        for (const auto id : {1U, 2U, 3U}) { (void)drain(hub, id); }
+
+        const std::string prefix = reverse ? "DRCM " : "DCTM ";
+        const std::string fields = reverse ? " ADC/1.0 Transfer" : " ADC/1.0 1515 Transfer";
+        const auto pending = prefix + source + " " + stalled + fields;
+        const auto first = prefix + source + " " + exposed + fields;
+        hub.receive(1, parse(pending));
+        hub.receive(1, parse(first));
+        require(hub.output_for_write(2) == pending + '\n' && hub.output(3) == first + '\n',
+                "Expected a queued transfer request for both recipients");
+        hub.release_unwritten_output(2);
+
+        const auto pinned = hub.output_for_write(3);
+        require(!pinned.empty(), "Expected an exposed transfer frame");
+        const auto offset = reverse ? pinned.size() / 2 : 0U;
+        if (offset > 0) {
+            hub.consume(3, offset);
+            require(hub.output_for_write(3) == pinned.substr(offset), "Missing partial transfer remainder");
+            hub.release_unwritten_output(3);
+        }
+        const auto remainder = pinned.substr(offset);
+        const auto before = hub.transfer_statistics();
+        require(before.values[reverse ? 16U : 6U] == 2, "Transfer queue count differs before close");
+
+        hub.close(2, adc::CloseReason::idle_timeout);
+        hub.close(3, adc::CloseReason::idle_timeout);
+        require(hub.output_for_write(2).starts_with("ISTA 230 "),
+                "A zero-byte TCP write delayed the terminal status");
+        const auto retry = hub.output_for_write(3);
+        require(retry.data() == remainder.data() && retry == remainder,
+                "Terminal close changed the exposed transfer buffer");
+        hub.consume(3, retry.size());
+        require(hub.output_for_write(3).starts_with("ISTA 230 ") && hub.ready(1),
+                "The exposed transfer did not drain before terminal output");
+        hub.disconnect(2, false);
+        hub.disconnect(3, false);
+        require(hub.queued_bytes() == 0, "Closing recipients left transfer bytes in the hub queue");
+        require(hub.transfer_statistics() == before, "Closing a recipient changed cumulative transfer statistics");
+    }
+}
 void limits_permissions_and_errors(){
     for(bool reverse:{false,true}){
         adc::LoginLimits limits;limits.transfers.flood.requests={1,1,131072,262144};limits.transfers.flood.incoming={1,1,131072,262144};
@@ -89,12 +145,15 @@ void limits_permissions_and_errors(){
 void allocation_sweep(){
     bool saw_error = false, saw_recipient_queue_error = false, saw_success = false;
     const auto recipient = *users::SessionId::from_value(2);
+    // The transport can supply the last write-completion time. A fault must
+    // close the affected lifetime with a time no earlier than that completion.
+    const auto sent_at = users::Clock::now() + 1h;
     // An empty deque can have spare slots. Vary the recipient's backlog so
     // the sweep reaches an insertion that actually allocates queue storage.
     for (unsigned backlog = 0; backlog < 64 && !saw_recipient_queue_error; ++backlog) {
         for (int failure = 0; failure < 128; ++failure) {
             adc::LoginHub hub;
-            const auto a = join(hub, 1), b = join(hub, 2);
+            const auto a = join(hub, 1, true, sent_at), b = join(hub, 2, true, sent_at);
             (void)join(hub, 3);
             for (unsigned n = 1; n <= 3; ++n) { (void)drain(hub, n); }
             for (unsigned n = 0; n < backlog; ++n) {
@@ -122,4 +181,4 @@ void allocation_sweep(){
     require(saw_success, "Allocation sweep did not reach successful delivery");
 }
 }
-int main(){try{saturation_and_ownership();exact_lifecycle();limits_permissions_and_errors();allocation_sweep();std::cout<<"Transfer statistics passed\n";}catch(const std::exception& error){deny_allocations=false;fail_after=-1;std::cerr<<error.what()<<'\n';return 1;}}
+int main(){try{saturation_and_ownership();exact_lifecycle();terminal_output_discards_unexposed_transfers();limits_permissions_and_errors();allocation_sweep();std::cout<<"Transfer statistics passed\n";}catch(const std::exception& error){deny_allocations=false;fail_after=-1;std::cerr<<error.what()<<'\n';return 1;}}

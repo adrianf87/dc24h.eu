@@ -4,6 +4,13 @@ Build 96 obsługuje Windows Server 2019, 2022 i 2025 x64. Hub współdzieli z Li
 
 Profil Windows obsługuje natywne usługi huba i WebAdmina, kopie zapasowe z odtworzeniem offline oraz wdrażanie odnowionych certyfikatów ADCS. Panel Stage IV obsługuje konta, bany, moderację, zmianę ustawień na żywo i obsługę hosta. Prywatny Remote WebAdmin obsługuje TOTP i WebAuthn oraz zapisuje stan na NTFS. [Konfiguracja usług Stage IV](STAGE_IV_DEDICATED_SERVICE.md) · [Konfiguracja Remote WebAdmin](REMOTE_GATEWAY.md)
 
+### Różnice między wydaniami Windows Server
+
+Dla kompilacji 17763 (2019), 20348 (2022) i 26100 (2025) obowiązuje ten sam [profil pakietu](../../packaging/windows/profile.json). Opcje huba zależą od wariantu pakietu i konfiguracji. Na każdym z tych systemów do obsługi SQL, kont i paneli administracyjnych wymagających bazy wybierz pakiet z MariaDB Connector/C.
+
+- Hub negocjuje TLS 1.2 i 1.3 dla ADCS przez OpenSSL w wersji co najmniej 3. [Systemowy Schannel](https://learn.microsoft.com/en-us/windows/win32/secauthn/protocols-in-tls-ssl--schannel-ssp-) obsługuje TLS 1.3 od Windows Server 2022. Na Server 2019 nie trzeba zmieniać ustawień Schannel dla ADCS. Jeśli przed panelem działa zewnętrzny serwer HTTPS, sprawdź jego bibliotekę TLS osobno.
+- Instalator Build 95 obsługiwał tylko 2022 i 2025. Na 2019 nową instalację zacznij od Build 96. Test aktualizacji na 2019 uruchamia usługę ze zweryfikowanych plików Build 95, a następnie używa instalatora Build 96 do aktualizacji i próby wycofania.
+
 ## Kompilacja jednej rewizji
 
 Użyj Node.js 24 oraz PowerShella od wersji 7.4. W głównym katalogu repozytorium zbuduj panel React i TypeScript oraz lokalny adapter.
@@ -185,7 +192,7 @@ Po zainstalowaniu z opcjami `-EnableMaintenance` i `-EnableHubControl` właścic
 
 ## Konfiguracja
 
-Dla konsoli użyj `--config PLIK`. W trybie INI skopiuj `dc24h.ini.example` do pliku `dc24h.ini` w UTF-8. Przed startem wykonaj `dc24h.exe --config dc24h.ini --check-config`. Zarządzana usługa korzysta początkowo z [dc24h.example.json](../../packaging/windows/dc24h.example.json). Ścieżki względne odnoszą się do katalogu konfiguracji. Po zmianie ustawień usługi wykonaj `Restart-Service dc24h`.
+W konsoli podaj `--config PLIK` najwyżej raz. Pliki tokenów, klucza uwierzytelniania ADC i hasła bazy muszą mieć oddzielne ścieżki. W trybie INI skopiuj `dc24h.ini.example` do pliku `dc24h.ini` w UTF-8. Przed startem wykonaj `dc24h.exe --config dc24h.ini --check-config`. Zarządzana usługa korzysta początkowo z [dc24h.example.json](../../packaging/windows/dc24h.example.json). Ścieżki względne odnoszą się do katalogu konfiguracji. Po zmianie ustawień usługi wykonaj `Restart-Service dc24h`.
 
 - Aby używać INI w zarządzanej usłudze, dodaj w JSON `"protocol_file": "hub-policy.ini"`. Przenieś `address`, `adc_port`, `adcs_port`, `max_connections`, `hub_name` i `tls_timeout_seconds` do odpowiednich sekcji INI. Powtórz `listen` lub `adcs_listen`, aby obsłużyć jednocześnie IPv4 i IPv6. Pliki certyfikatu, klucza TLS, tokenu API i dane dostępowe do MariaDB nadal konfiguruj w JSON. Trzymaj INI i jego pliki pomocnicze w `%ProgramData%\dc24h`, aby objęła je kopia bezpieczeństwa.
 - INI obsługuje limity użytkowników i udziału, MOTD, politykę czatu, wyszukiwania, transferów i ról oraz ustawienia Hublist. Osobne pliki profilu i Hublist są odczytywane przy starcie. Zmiany wprowadzone w tych plikach wymagają restartu.
@@ -194,5 +201,5 @@ Dla konsoli użyj `--config PLIK`. W trybie INI skopiuj `dc24h.ini.example` do p
 - Polecenia `dc24h.exe --config PLIK --backup-database PLIK` i `--restore-database PLIK` obsługują wspólny natywny format bazy huba. Zapisuj kopię w prywatnym katalogu NTFS i odtwarzaj ją do przygotowanej pustej bazy huba. Skrypt `backup.ps1` obejmuje też stan zależnych usług etapu IV i Remote WebAdmin.
 - W `address` podaj adres IPv4 albo IPv6. Ustaw `adc_port` na zero, jeśli dopuszczasz tylko TLS. Dla ADCS ustaw odrębny dodatni `adcs_port`, `certificate` ze ścieżką do łańcucha serwera PEM i `private_key` ze ścieżką do chronionego klucza PEM. Pozostaw co najmniej jeden port. Domyślny limit negocjacji TLS to 10 sekund.
 - W konsoli można pominąć `api_token_file`. Usługa wymaga wygenerowanego tokenu o długości 64 cyfr szesnastkowych do kontroli stanu. Sprawdź odczyt przez `dc24h.exe --status ŚCIEŻKA_DO_TOKENU`.
-- Aby włączyć lokalną MariaDB, dodaj obiekt `database` z polami `name`, `user`, `port` i `password_file`. Użyj serwera z TLS, np. sprawdzonej wersji MariaDB 11.4.14. Dla nowej pustej bazy zatrzymaj hub i wykonaj `dc24h.exe --config PLIK --migrate` z uprawnieniami do migracji. Zwykły start wymaga spójnego schematu huba 15. Migracja WebAdmina 11 pozostaje oznaczeniem zgodności Stage IV. Odczyt stanu w Windows działa bez bazy Stage IV.
+- Aby włączyć lokalną MariaDB, dodaj obiekt `database` z polami `name`, `user`, `port` i `password_file`. Użyj serwera z TLS, np. sprawdzonej wersji MariaDB 11.4.14. Dla nowej pustej bazy zatrzymaj hub i wykonaj `dc24h.exe --config PLIK --migrate` z uprawnieniami do migracji. Opcja `--migrate-database` jest równoważna `--migrate`. Polecenie `--check-database` sprawdza połączenie, a `--database-status` pokazuje wersję schematu, liczbę oczekujących migracji i stan ostatniej migracji. Zwykły start wymaga spójnego schematu huba 15. Migracja WebAdmina 11 pozostaje oznaczeniem zgodności Stage IV. Odczyt stanu w Windows działa bez bazy Stage IV.
 - Dla kont zarejestrowanych dodaj `account_key_file` do `database` i włącz ADCS. Podaj chroniony klucz odpowiadający istniejącym poświadczeniom, zapisany jako 64 małe cyfry szesnastkowe. Wątek SQL odświeża konta i bany. Błąd odczytu kont zawiesza uprawnienia zalogowanych kont do ponownej weryfikacji.

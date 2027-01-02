@@ -18,6 +18,25 @@ export interface HubUsersDirectory {
   moderation_instance?: string;
 }
 
+type SessionFilterFields = Pick<HubUser, "nickname" | "transport" | "role"> & { sid?: string };
+
+export interface SessionFilter {
+  query: string;
+  transport: HubUser["transport"] | "";
+  role: RoleKey | "";
+}
+
+export const emptySessionFilter: SessionFilter = { query: "", transport: "", role: "" };
+
+export function filterSessions<T extends SessionFilterFields>(users: readonly T[], filter: SessionFilter): readonly T[] {
+  const query = filter.query.trim().normalize("NFC").toLowerCase();
+  if (!query && !filter.transport && !filter.role) return users;
+  return users.filter(user =>
+    (!filter.transport || user.transport === filter.transport) &&
+    (!filter.role || user.role === filter.role) &&
+    (!query || user.nickname.toLowerCase().includes(query) || user.sid?.toLowerCase().includes(query)));
+}
+
 export type SessionDecision = "allowed" | "missing_permission" | "not_lower";
 
 // 64 rows with JSON-escaped 64-byte nicknames can exceed the status response limit.

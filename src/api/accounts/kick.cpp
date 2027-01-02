@@ -108,14 +108,13 @@ std::pair<audit::KickEvent,bool> prepare(database::Connection& connection, Stage
     return operation;
 }
 
-std::pair<audit::KickEvent,bool> execute(database::Connection& connection, Stage4Actor actor, const LiveModerator& live,
+std::pair<audit::KickEvent,bool> execute(database::Connection& connection, admin::VerifiedKickActor verifier, const LiveModerator& live,
     audit::KickEvent event) {
-    const auto verifier = authorized(connection,actor);
     const auto mode = event.details.operation_kind;
     std::string redirect;
     std::optional<database::Transaction> locked_redirect;
     if (mode == "redirect") {
-        if (actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
+        if (verifier.role != Role::owner) { throw HttpError{403,"forbidden"}; }
         const auto parts = std::string_view(event.details.operation_reference);
         const auto dot = parts.find('.');
         if (dot == parts.npos) { bad(); }
@@ -147,171 +146,13 @@ std::pair<audit::KickEvent,bool> execute(database::Connection& connection, Stage
     bool saved = false;
     try {
         if (locked_redirect) { locked_redirect->commit(); }
-        audit::Repository(connection).finish_kick(event.id,actor.account.id,event.result,bans::Directory::now());
+        audit::Repository(connection).finish_kick(event.id,verifier.account.value(),event.result,bans::Directory::now());
         saved = true;
     } catch (...) {}
     return {std::move(event),saved};
 }
 
-class DelayedKicks {
-    struct Settlement {
-        std::uint64_t id, actor;
-        std::string result;
-        bans::Timestamp at;
-    };
-    struct Job {
-        audit::KickEvent event;
-        std::string session;
-        Clock::time_point due;
-        bans::Timestamp due_at;
-        Job(audit::KickEvent item, std::string_view digest) :
-            event(std::move(item)), session(digest), due(Clock::now() + delayed_kick_wait),
-            due_at(bans::Directory::now() + delayed_kick_wait.count()) {}
-        Job(Job&&) noexcept = default;
-        Job& operator=(Job&&) = delete;
-        ~Job() { OPENSSL_cleanse(session.data(),session.size()); }
-    };
-public:
-    DelayedKicks(database::Options options, LiveModerator live)
-        : worker_([this,options=std::move(options),live=std::move(live)](std::stop_token stop) mutable {
-            options.shutdown = stop;
-            while (!stop.stop_requested()) {
-                auto job = next(stop);
-                if (stop.stop_requested()) { break; }
-                settle_one(options);
-                if (!job) {
-                    // Pending work uses the steady clock. GCC 11's ThreadSanitizer
-                    // misses the mutex release in the corresponding timed wait.
-                    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-                    continue;
-                }
-                try {
-                    database::Connection connection(options);
-                    Stage4Actor actor;
-                    try {
-                        actor = stage4_actor(connection,job->session,stage4_now());
-                        if (actor.account.id != job->event.actor) { throw HttpError{403,"forbidden"}; }
-                        (void)authorized(connection,actor);
-                    } catch (const HttpError&) {
-                        record_result(connection, job->event.id, job->event.actor, "stale");
-                        continue;
-                    }
-                    const auto [event,saved] = execute(connection,actor,live,std::move(job->event));
-                    if (!saved) { remember(event); }
-                } catch (...) {}
-            }
-        }) {}
-    ~DelayedKicks() {
-        worker_.request_stop();
-        // Pair the shutdown notification with the mutex used by the wait predicate.
-        std::lock_guard lock(mutex_);
-        changed_.notify_one();
-    }
-
-    void remember(const audit::KickEvent& event) {
-        remember(event.id, event.actor, event.result, bans::Directory::now());
-    }
-    void record_result(database::Connection& connection, std::uint64_t id, std::uint64_t actor, std::string_view result) {
-        const auto at = bans::Directory::now();
-        try {
-            audit::Repository(connection).finish_kick(id, actor, result, at);
-        } catch (...) {
-            remember(id, actor, result, at);
-            throw HttpError{503,"outcome_unknown"};
-        }
-    }
-    std::optional<bans::Timestamp> put(audit::KickEvent event, std::string_view digest) {
-        std::lock_guard lock(mutex_);
-        if (queue_.size() == 16 || std::ranges::any_of(queue_,[&](const auto& job) {
-            return job.second.event.actor == event.actor;
-        })) { return {}; }
-        const auto id = event.id;
-        const auto queued = queue_.try_emplace(id, std::move(event), digest).first;
-        changed_.notify_one();
-        return queued->second.due_at;
-    }
-    bool cancel(std::uint64_t id, std::uint64_t actor) {
-        std::lock_guard lock(mutex_);
-        const auto found = queue_.find(id);
-        if (found == queue_.end() || found->second.event.actor != actor) { return false; }
-        queue_.erase(found);
-        return true;
-    }
-    [[nodiscard]] std::optional<bans::Timestamp> due_at(std::uint64_t id) {
-        std::lock_guard lock(mutex_);
-        const auto queued = queue_.find(id);
-        return queued == queue_.end() ? std::nullopt : std::optional{queued->second.due_at};
-    }
-private:
-    void remember(std::uint64_t id, std::uint64_t actor, std::string_view result, bans::Timestamp at) {
-        std::lock_guard lock(mutex_);
-        if (settlements_.size() < 64) {
-            settlements_.push_back({id, actor, std::string(result), at});
-            changed_.notify_one();
-        }
-    }
-    void settle_one(const database::Options& options) {
-        std::optional<Settlement> pending;
-        {
-            std::lock_guard lock(mutex_);
-            if (settlements_.empty() || retry_at_ > Clock::now()) { return; }
-            pending = std::move(settlements_.front());
-            settlements_.pop_front();
-        }
-        try {
-            database::Connection connection(options);
-            audit::Repository audit(connection);
-            const auto prior = audit.kick(pending->id);
-            if (prior && prior->actor == pending->actor && prior->outcome == "started") {
-                audit.finish_kick(pending->id,pending->actor,pending->result,pending->at);
-            }
-        } catch (...) {
-            std::lock_guard lock(mutex_);
-            if (settlements_.size() < 64) { settlements_.push_back(std::move(*pending)); }
-            retry_at_ = Clock::now()+std::chrono::seconds(1);
-        }
-    }
-    std::optional<Job> next(std::stop_token stop) {
-        std::unique_lock lock(mutex_);
-        changed_.wait(lock, [&] {
-            return stop.stop_requested() || !queue_.empty() || !settlements_.empty();
-        });
-        if (stop.stop_requested()) { return {}; }
-        const auto now = Clock::now();
-        const auto found = std::ranges::find_if(queue_,[&](const auto& job) { return job.second.due <= now; });
-        if (found == queue_.end()) { return {}; }
-        auto job = std::move(found->second);
-        queue_.erase(found);
-        return job;
-    }
-    std::mutex mutex_;
-    std::condition_variable changed_;
-    std::map<std::uint64_t,Job> queue_;
-    std::deque<Settlement> settlements_;
-    Clock::time_point retry_at_{};
-    std::jthread worker_;
-};
-
-std::string batch_id(std::string_view group, std::uint64_t target) {
-    const auto input = std::string(group) + ':' + std::to_string(target);
-    std::array<unsigned char,32> bytes{};
-    unsigned size{};
-    if (EVP_Digest(input.data(),input.size(),bytes.data(),&size,EVP_sha256(),nullptr) != 1 || size != bytes.size()) {
-        throw HttpError{503,"unavailable"};
-    }
-    std::string result;
-    constexpr char hex[] = "0123456789abcdef";
-    for (std::size_t i=0;i<16;++i) {
-        if (i==4 || i==6 || i==8 || i==10) { result += '-'; }
-        result += hex[bytes[i]>>4]; result += hex[bytes[i]&15];
-    }
-    return result;
-}
-std::string bind_batch(std::string_view group, const std::vector<std::uint64_t>& sessions) {
-    std::string targets;
-    for (const auto session : sessions) { targets += ":" + std::to_string(session); }
-    return std::string(group) + ":" + batch_id(targets,sessions.size());
-}
+#include "kick_batch_state.inc"
 
 std::string do_moderation(const Fields& fields, database::Connection& connection, Stage4Actor actor, const LiveModerator& live,
     const std::string& instance, DelayedKicks& delays, const std::function<bool()>& degraded) {
@@ -370,7 +211,7 @@ std::string do_moderation(const Fields& fields, database::Connection& connection
                 auto spec = specification(fields,session,batch_id(group,session),true,"batch",binding);
                 auto [event,created] = prepare(connection,fresh,std::move(spec),instance,live);
                 bool saved = !created;
-                if (created) { std::tie(event,saved) = execute(connection,fresh,live,std::move(event)); }
+                if (created) { std::tie(event,saved) = execute(connection,authorized(connection,fresh),live,std::move(event)); }
                 if (!saved) { delays.remember(event); }
                 rows.push_back({{"session",std::to_string(session)},{"id",std::to_string(event.id)},
                     {"result",event.result.empty() ? "unconfirmed" : event.result},{"audit_saved",saved}});
@@ -427,7 +268,7 @@ std::string do_moderation(const Fields& fields, database::Connection& connection
         return response(200, Json{{"id", std::to_string(event.id)}, {"due_at", *due_at}}.dump());
     }
     if (!created) { return kick_result(event,true); }
-    auto [result,saved] = execute(connection,actor,live,std::move(event));
+    auto [result,saved] = execute(connection,authorized(connection,actor),live,std::move(event));
     if (!saved) { delays.remember(result); }
     return kick_result(result,saved);
 }
@@ -463,7 +304,7 @@ AccountHandler stage4_kick_handler(database::Options options, std::string instan
             }
             auto [event,created] = prepare(connection,actor,spec,instance,live,&last);
             if (!created) { return kick_result(event,true); }
-            auto [result,saved] = execute(connection,actor,live,std::move(event));
+            auto [result,saved] = execute(connection,authorized(connection,actor),live,std::move(event));
             if (!saved) { delays->remember(result); }
             return kick_result(result,saved);
         } catch (const HttpError& error) {

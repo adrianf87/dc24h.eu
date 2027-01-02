@@ -39,6 +39,16 @@ test("Windows Stage IV bridge carries a fully escaped five-entry ban batch", () 
   assert.throws(() => encodeWindowsStage4Request(access, "POST", body));
 });
 
+test("Windows Stage IV bridge carries both byte-limit welcomes in one audited edit", () => {
+  const path = "/api/v1/stage4/hub/welcome";
+  const form = new URLSearchParams({ operation: "hub.welcome.set", role: "operator", message: "Ż".repeat(512),
+    expected: "ł".repeat(512), session_digest: "a".repeat(64) }).toString();
+  const wire = encodeWindowsStage4Request(path, "POST", form).toString("ascii");
+  assert.ok(wire.startsWith(`POST ${path} HTTP/1.1\r\n`));
+  assert.ok(wire.endsWith(`Content-Length: ${form.length}\r\n\r\n${form}`));
+  assert.throws(() => encodeWindowsStage4Request(path, "GET", ""));
+});
+
 test("Windows Stage IV bridge requires exact response framing and UTF-8 before interpreting C++ results", () => {
   const json = '{"account":{"name":"Łukasz"}}';
   assert.deepEqual(parseWindowsStage4Response(response(json)), { account: { name: "Łukasz" } });

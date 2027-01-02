@@ -320,6 +320,21 @@ void language_catalog_merge(const fs::path& source) {
             "Repeated merge exceeded the limit");
 }
 
+void interrupted_database_writer() {
+    using namespace dc24h::installer;
+    const TestDirectory directory("dc24h-installer-interruption");
+    const auto completion = directory.path / "completed";
+    CommandOptions options;
+    options.interruptible = false;
+    handle_install_signals();
+    rejects([&] {
+        execute_command({"/bin/sh", "-c", "kill -TERM \"$1\" && /bin/sleep 1 && printf complete > \"$2\"",
+                         "database-writer", std::to_string(::getpid()), completion.string()}, options);
+    }, "Installation interrupted.");
+    process_test::require(process_test::read_file(completion) == "complete",
+                          "Installer handled the interruption before the writer finished");
+}
+
 int main(int argc, char** argv) {
     return beta_test::test_main([&] {
         require(argc == 3, "Usage: install_dc24h_config_tests SOURCE INSTALLER");
@@ -328,5 +343,6 @@ int main(int argc, char** argv) {
         resume();
         rendered_config(argv[1]);
         language_catalog_merge(argv[1]);
+        interrupted_database_writer();
     });
 }

@@ -2,8 +2,29 @@
 #include "json.hpp"
 #include "dc24h/version.hpp"
 
+#include <openssl/rand.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
+
+namespace dc24h::api {
+
+std::string make_status_instance_id() {
+    std::array<unsigned char, 16> random{};
+    if (RAND_bytes(random.data(), static_cast<int>(random.size())) != 1) {
+        return {};
+    }
+    constexpr char hex[] = "0123456789abcdef";
+    std::string id;
+    id.reserve(2 * random.size());
+    for (const auto byte : random) {
+        id += hex[byte >> 4];
+        id += hex[byte & 15];
+    }
+    return id;
+}
+
+} // namespace dc24h::api
 
 namespace dc24h::api::server_detail {
 
@@ -170,13 +191,37 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
     if (value.chat_settings) {
         json += ",\"chat_configuration\":" + chat_configuration_json(*value.chat_settings);
     }
+    const auto unix_ms = [](std::chrono::system_clock::time_point timestamp) {
+        return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+            timestamp.time_since_epoch()).count());
+    };
     std::string database_json = std::string("{\"enabled\":") + (value.database_enabled ? "true" : "false");
+    const auto append_refresh = [&](std::string_view key, const PolicyRefreshObservation& refresh) {
+        if (!refresh.checked_at) { return; }
+        database_json += ",\"";
+        database_json += key;
+        database_json += "\":{\"healthy\":";
+        database_json += refresh.healthy ? "true" : "false";
+        database_json += ",\"checked_unix_ms\":" + unix_ms(*refresh.checked_at);
+        if (refresh.last_success_at) {
+            database_json += ",\"last_success_unix_ms\":" + unix_ms(*refresh.last_success_at);
+        }
+        database_json += '}';
+    };
     if (value.database_observation) {
         const auto& database = *value.database_observation;
         database_json += database.reachable ? ",\"reachable\":true" : ",\"reachable\":false";
-        database_json += ",\"checked_unix_ms\":" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
-            database.checked_at.time_since_epoch()).count());
+        database_json += ",\"checked_unix_ms\":" + unix_ms(database.checked_at);
+        append_refresh("ban_scheduler", database.ban_scheduler);
+        if (const auto& wait = database.ban_scheduler_wait) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - wait->started);
+            database_json += ",\"ban_scheduler_blocked_since_unix_ms\":" + unix_ms(wait->since);
+            database_json += ",\"ban_scheduler_blocked_for_ms\":" +
+                std::to_string(std::max(elapsed, std::chrono::milliseconds::zero()).count());
+        }
     }
+    append_refresh("account_refresh", value.account_refresh);
     database_json += '}';
     std::string chat_json{"{"};
     // Names are a fixed allowlist; values contain aggregate counters only.
@@ -205,10 +250,12 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
         "\",\"sessions_closed\":\""+std::to_string(ban.sessions_closed)+"\",\"last_success_at\":"+std::to_string(ban.last_success_at)+"}";
     return json + ",\"server\":{\"product_id\":\"dc24h\",\"name\":\"dc24h.eu\",\"version\":\"" +
         std::string(dc24h::version) + "\"" +
+        (value.instance_id.empty() ? std::string{} : ",\"instance_id\":" + json_text(value.instance_id)) +
         (value.hub_name.empty() ? std::string{} : ",\"hub_name\":" + json_text(value.hub_name) +
             ",\"hub_name_editable\":" + (value.hub_name_editable ? "true" : "false") +
             ",\"hub_description\":" + json_text(value.hub_description) + ",\"hub_topic\":" + json_text(value.hub_topic) +
-            ",\"hub_profile_editable\":" + (value.hub_profile_editable ? "true" : "false")) +
+            ",\"hub_profile_editable\":" + (value.hub_profile_editable ? "true" : "false") +
+            ",\"hub_role_welcome_editable\":" + (value.hub_profile_editable && value.database_enabled ? "true" : "false")) +
         (value.bot_nickname.empty() ? std::string{} : ",\"bot_nickname\":" + json_text(value.bot_nickname) +
             ",\"bot_description\":" + json_text(value.bot_description)) +
         (value.share_limits ? ",\"share_limits\":" + share_limits_json(*value.share_limits) : std::string{}) +

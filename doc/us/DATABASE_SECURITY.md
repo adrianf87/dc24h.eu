@@ -8,9 +8,11 @@ The hub already keeps one database session on the configured Unix socket or TCP 
 
 ## Snapshot
 
-`--backup-database FILE` connects with the existing settings, pings, and takes the migration advisory lock. The schema must already be clean version 9. The command then starts `START TRANSACTION WITH CONSISTENT SNAPSHOT`, reads the seven catalog tables, and rolls the snapshot back. It does not commit and it does not change rows.
+`--backup-database FILE` connects with the existing settings, pings, and takes the migration advisory lock. The schema must be clean version 15. The command runs `START TRANSACTION WITH CONSISTENT SNAPSHOT`, checks and reads the catalog columns, then rolls back the snapshot.
 
-The file is created with `O_EXCL` and `O_NOFOLLOW`, mode `0600`, owned by the hub user, with one link. A symlink, an existing path, or a mode other than `0600` is refused. If the snapshot does not finish, including a lost rollback acknowledgement, the partial file is removed. A crash can still leave a partial file; restore rejects it because the SHA-256 trailer no longer matches.
+On Linux, the command creates a single-link `0600` temporary file in the destination directory. After syncing the archive and closing the snapshot, it atomically publishes the file at the requested path and syncs the directory. An existing path, including a symlink, prevents publication. A process crash before publication can leave a private `.dc24h-backup-*` temporary file.
+
+If the filesystem lacks atomic renaming without replacement, the command tries to publish through a hard link and then removes the temporary name. A crash or an error removing that name can leave two names for the same archive. The command reports a removal error, synchronizes the directory and makes a final attempt to remove the temporary name before exiting. Verification requires one link. If directory synchronization fails after publication, the command reports the error and retains the complete archive at the requested path.
 
 The file holds the table rows, including password verifiers and sealed ADC secrets. It does not hold the MariaDB password, the socket path, or server error text. Treat the file like the password file. Standard output reports only `Database backup written bytes=` and the length.
 
@@ -18,9 +20,9 @@ Each table is limited to 4096 rows. The file is limited to 32 MiB. A cell is lim
 
 ## Restore
 
-`--restore-database FILE` reads that private file and checks the trailer before any write. The live schema must be the same clean version 9, and the migration rows must match the file. Every application table must be empty. Matching migration history is not rewritten.
+`--restore-database FILE` reads that private file and checks the trailer before any write. The destination must use clean schema version 15, with matching migration history for the archived version. Restore checks the required columns and locks every empty application table before inserting rows.
 
-The rows are inserted in one ordinary transaction with bound parameters. The file is not executed as SQL. A lost commit acknowledgement stays `outcome_unknown` and is not replayed; the operator inspects the tables before trying again. The database CLI then exits 3 and asks the operator to inspect storage before retrying. Scope exit rolls back any restore that fails before commit.
+Restore inserts the rows in one repeatable-read transaction with bound parameters. A lost commit acknowledgement stays `outcome_unknown`. The database CLI exits 3 and asks the operator to inspect storage before retrying. Scope exit rolls back any restore that fails before commit.
 
 ## Unchanged
 

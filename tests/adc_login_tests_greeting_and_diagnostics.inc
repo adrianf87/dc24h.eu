@@ -1,0 +1,147 @@
+void command_bot_roster() {
+    LoginLimits limits;
+    limits.output_per_client = 512;
+    limits.output_total = 512;
+    limits.command_bot = true;
+    limits.welcome_text.reset();
+    LoginHub hub(limits);
+    const auto first = handshake(hub, 1);
+    hub.receive(1, identity(first, 1, "First"));
+    drain(hub, 1);
+
+    const auto second = handshake(hub, 2);
+    hub.receive(2, identity(second, 2, "Second"));
+    drain(hub, 1);
+    auto profile = limits.hub_profile;
+    profile.bot_nickname = "UpdatedBot";
+    hub.update_hub_profile(profile);
+    hub.poll_command_bot();
+    require(drain(hub, 1) == std::vector<std::string>{"BINF 7777 NIUpdatedBot\n"},
+            "An online user missed the bot rename");
+    for (const auto& prefix : {std::string("IINF "), "BINF " + first + " "}) {
+        const auto frame = hub.output_for_write(2);
+        require(frame.starts_with(prefix) && !hub.consume(2, frame.size()), "Welcome roster lost an earlier entry");
+    }
+    const auto staged = hub.output_for_write(2);
+    require(staged.starts_with("BINF 7777 ID") && staged.find(" NIdc24h.eu ") != std::string_view::npos,
+            "Welcome roster did not keep the snapshotted bot nickname");
+    profile.bot_nickname = "StagedBot";
+    hub.update_hub_profile(profile);
+    hub.poll_command_bot();
+    require(hub.output_for_write(2).data() == staged.data(), "Bot rename moved a staged welcome frame");
+    require(drain(hub, 1) == std::vector<std::string>{"BINF 7777 NIStagedBot\n"},
+            "An online user missed the staged bot rename");
+    const auto roster = drain(hub, 2);
+    require(hub.ready(2) && roster.size() == 4 && roster[0].find(" NIdc24h.eu ") != std::string::npos &&
+            roster[1].starts_with("BINF " + second + " ") && roster[2] == "BINF 7777 NIUpdatedBot\n" &&
+            roster[3] == "BINF 7777 NIStagedBot\n",
+            "Bot renames duplicated the roster or crossed the own-INF boundary");
+
+    profile.name = "SharedHub";
+    profile.bot_description = "Shared description";
+    hub.update_hub_profile(profile);
+    hub.poll_command_bot();
+    const auto check_shared = [&](std::string_view expected) {
+        const auto first_frame = hub.output_for_write(1);
+        const auto second_frame = hub.output_for_write(2);
+        require(first_frame.starts_with(expected) && first_frame == second_frame &&
+                first_frame.data() == second_frame.data(), "Live profile update encoded the same frame per recipient");
+        const auto queued = hub.queued_bytes();
+        hub.consume(1, first_frame.size());
+        hub.consume(2, second_frame.size());
+        require(hub.queued_bytes() == queued - first_frame.size() - second_frame.size(),
+                "Live profile update was not charged per recipient");
+    };
+    check_shared("IINF CT32 NISharedHub ");
+    check_shared("BINF 7777 DEShared\\sdescription\n");
+
+    const auto congested = dc24h::users::SessionId::from_value(2);
+    const auto backlog = hub.send_hub_message(std::string(500, 'x'), congested);
+    require(std::get<dc24h::chat::DispatchReport>(backlog).queued == 1, "Bot pressure fixture failed");
+    profile.bot_nickname = "RenamedBot";
+    hub.update_hub_profile(profile);
+    hub.poll_command_bot();
+    require(hub.overloaded(2) && hub.ready(1) && hub.queued_bytes() <= limits.output_total &&
+            drain(hub, 1) == std::vector<std::string>{"BINF 7777 NIRenamedBot\n"},
+            "Aggregate queue pressure left an online client with a stale bot nickname");
+}
+
+void pending_login_uses_current_hub_profile() {
+    LoginLimits limits;
+    dc24h::hublist::Settings listing;
+    listing.enabled = true;
+    limits.hublist = std::make_shared<const dc24h::hublist::Settings>(listing);
+    limits.hub_profile.name = "OriginalHub";
+    limits.welcome_text.reset();
+    LoginHub hub(limits);
+
+    hub.connect(1, "127.0.0.1");
+    hub.receive(1, parse("HSUP ADBASE ADTIGR ADPING"));
+    const auto intro = drain(hub, 1);
+    require(intro.size() == 3 && intro[0] == "ISUP ADBASE ADTIGR ADPING\n" &&
+            intro[1].starts_with("ISID ") && intro[2].starts_with("IINF CT32 NIOriginalHub "),
+            "Expected early hub information for ADPING");
+    const auto sid = intro[1].substr(5, 4);
+
+    auto profile = limits.hub_profile;
+    profile.name = "RenamedHub";
+    profile.description = "Updated";
+    hub.update_hub_profile(profile);
+    hub.receive(1, identity(sid, 1, "Guest"));
+    const auto welcome = drain(hub, 1);
+    require(hub.ready(1) && welcome.size() == 2 && welcome[0] == "IINF CT32 NIRenamedHub DEUpdated\n" &&
+            welcome[1].starts_with("BINF " + sid + ' '), "Guest kept stale hub information after login");
+}
+
+void localized_greeting_boundary() {
+    LoginLimits limits;
+    limits.hub_profile.name = "Café";
+    auto language = std::make_shared<dc24h::hub::LanguagePack>();
+    // Both the translation and the nickname are NFC. Their concatenation is not.
+    language->messages.emplace(dc24h::chat::default_welcome_message, "Welcome <user-login>\u0301 to <hub-name>");
+    limits.hub_profile.language_pack = std::move(language);
+    LoginHub hub(limits);
+    const auto sid = handshake(hub, 1);
+    hub.receive(1, identity(sid, 1, "Zoe"));
+    const auto lines = drain(hub, 1);
+    require(hub.ready(1) && lines.size() == 7 && lines[1].starts_with("BINF " + sid) &&
+            lines[2] == "IMSG Welcome\\sZoe\\sto\\sCafé\n" &&
+            lines[3].starts_with("IMSG Software:") && lines.back().starts_with("IMSG Share:"),
+            "An invalid rendered translation should fall back to the default greeting");
+}
+
+void inf_diagnostics() {
+    LoginHub hub;
+    const auto expect = [&](LoginHub::Id id, std::string_view code, std::string_view field) {
+        const auto frames = drain(hub, id);
+        require(frames.size() == 2 && frames.back().starts_with("IQUI "), "INF diagnostic lost terminal ordering");
+        const auto status = parse(std::string_view(frames.front()).substr(0, frames.front().size() - 1));
+        require(status.kind == Command::sta && status.parameters.size() == 3 &&
+                status.parameters[0] == code && status.parameters[2] == field, "Wrong INF status or diagnostic field");
+        hub.disconnect(id, false);
+    };
+    const auto missing = handshake(hub, 1);
+    hub.receive(1, parse("BINF " + missing + " NIMissing"));
+    expect(1, "243", "FMID");
+
+    const auto invalid = handshake(hub, 2);
+    auto invalid_info = identity(invalid, 2, "Guest");
+    invalid_info.parameters.push_back("U4unknown");
+    hub.receive(2, invalid_info);
+    expect(2, "243", "FBU4");
+
+    const auto mapped = handshake(hub, 3, "::ffff:127.0.0.1");
+    auto mapped_info = identity(mapped, 3, "Mapped");
+    mapped_info.parameters[3] = "I4127.0.0.2";
+    hub.receive(3, mapped_info);
+    expect(3, "246", "I4127.0.0.1");
+
+    const auto v6 = handshake(hub, 4, "2001:0DB8:0:0:0:0:0:1");
+    auto v6_info = identity(v6, 4, "IPv6");
+    v6_info.parameters[3] = "I6::";
+    hub.receive(4, v6_info);
+    drain(hub, 4);
+    require(hub.ready(4), "IPv6 login fixture failed");
+    hub.receive(4, parse("BINF " + v6 + " I62001:db8::2"));
+    expect(4, "246", "I62001:db8::1");
+}

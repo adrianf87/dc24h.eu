@@ -74,9 +74,16 @@ public:
             throw std::runtime_error("Run GeoLite2 maintenance as a Windows administrator");
         }
         mutex_.reset(CreateMutexW(nullptr, FALSE, L"Global\\dc24h-install-v1"));
-        if (!mutex_ || WaitForSingleObject(mutex_.get(), 0) != WAIT_OBJECT_0) {
+        if (!mutex_) { throw std::runtime_error("Cannot open the dc24h installation lock"); }
+        const auto result = WaitForSingleObject(mutex_.get(), 0);
+        if (result == WAIT_ABANDONED) {
+            (void)ReleaseMutex(mutex_.get());
+            throw std::runtime_error("Previous dc24h maintenance was interrupted. Retry the command.");
+        }
+        if (result == WAIT_TIMEOUT) {
             throw std::runtime_error("Another dc24h maintenance process owns the installation lock");
         }
+        if (result != WAIT_OBJECT_0) { throw std::runtime_error("Cannot acquire the dc24h installation lock"); }
     }
     ~MaintenanceLock() { (void)ReleaseMutex(mutex_.get()); }
 

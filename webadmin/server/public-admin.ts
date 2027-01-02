@@ -25,6 +25,7 @@ import {
 } from "../src/lib/moderation-records.ts";
 import { accountPassword } from "../src/lib/account-password.ts";
 import { ACCOUNT_ROLES } from "../src/lib/roles.ts";
+import { isRoleWelcomeText, isWelcomeRole, parseRoleWelcome } from "../src/lib/role-welcome.ts";
 import { isLimitScope, isShareBytes, isUserLimitCount, parseShareLimitsResult, parseUserLimitsResult } from "../src/lib/user-limits.ts";
 import { maintenanceRevision, parseWindowsConfiguration, parseWindowsService } from "../src/lib/windows-maintenance.ts";
 import { maxStage4SessionIdleSeconds } from "./stage4-store.ts";
@@ -101,6 +102,9 @@ const operations = {
     parse: parseHubProfile },
   "hub.language.get": { fields: {}, parse: parseHubLanguage },
   "hub.language.set": { writes: true, fields: { code: languageCode }, parse: parseHubLanguage },
+  "hub.welcome.get": { fields: { role: isWelcomeRole }, parse: parseRoleWelcome },
+  "hub.welcome.set": { writes: true, fields: { role: isWelcomeRole, message: isRoleWelcomeText, expected: isRoleWelcomeText },
+    parse: parseRoleWelcome },
   "hub.share.set": { writes: true, fields: { scope: isLimitScope, min_share: isShareBytes, max_share: isShareBytes },
     parse: parseShareLimitsResult },
   "hub.users.set": { writes: true, fields: { scope: isLimitScope, max_users: value => value === "default" || isUserLimitCount(value) },

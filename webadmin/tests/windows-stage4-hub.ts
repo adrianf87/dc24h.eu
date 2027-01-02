@@ -3,6 +3,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
@@ -80,6 +81,25 @@ async function exerciseLive(backend: PublicBackendTransport, session: string, re
   const forbidden = (error: unknown) => error instanceof PublicUpstreamError && error.status === 403;
   await assert.rejects(post("/api/v1/stage4/hublist/status", {}, registeredSession), forbidden);
   await assert.rejects(post("/api/v1/stage4/hub/name", { name: "Unauthorised" }, registeredSession), forbidden);
+  const welcome = "/api/v1/stage4/hub/welcome";
+  const getGuest = { operation: "hub.welcome.get", role: "guest" };
+  await assert.rejects(post(welcome, getGuest, registeredSession), forbidden);
+  assert.deepEqual(await post(welcome, getGuest), { role: "guest", message: null, editable: true });
+  const setGuest = { operation: "hub.welcome.set", role: "guest", message: "Witaj gościu!", expected: "" };
+  assert.deepEqual(await post(welcome, setGuest), { role: "guest", message: setGuest.message, editable: true });
+  await assert.rejects(post(welcome, { ...setGuest, message: "Stale welcome" }),
+    error => error instanceof PublicUpstreamError && error.status === 409);
+  const profilePath = join(directory, "stage4-live", "profile.txt");
+  const storedProfile = readFileSync(profilePath);
+  const manualProfile = storedProfile.toString("utf8").replace(/^topic=$/m, "topic=Manual topic");
+  assert.notEqual(manualProfile, storedProfile.toString("utf8"));
+  writeFileSync(profilePath, manualProfile);
+  await assert.rejects(post(welcome, { ...setGuest, expected: setGuest.message, message: "Pending welcome" }),
+    error => error instanceof PublicUpstreamError && error.status === 409);
+  assert.equal(readFileSync(profilePath, "utf8"), manualProfile);
+  writeFileSync(profilePath, storedProfile);
+  assert.deepEqual(await post(welcome, { ...getGuest, role: "administrator" }),
+    { role: "administrator", message: null, editable: true });
   const name = await post("/api/v1/stage4/hub/name", { name: "Windows Live Hub" });
   assert.deepEqual(name, { name: "Windows Live Hub", editable: true });
   const profile = await post("/api/v1/stage4/hub/profile", {
@@ -106,8 +126,9 @@ async function exerciseLive(backend: PublicBackendTransport, session: string, re
   assert.equal(snapshot.server.hub_name, "Windows Live Hub");
   assert.equal(snapshot.server.hub_topic, "Live topic");
   assert.equal(snapshot.server.hub_profile_editable, true);
+  assert.equal(snapshot.server.hub_role_welcome_editable, true);
 
-  const client = await login("127.0.0.1", 16123, null, 1);
+  const client = await login("127.0.0.1", 16123, null, 1, undefined, "IMSG Witaj\\sgościu!");
   try {
     const getUsers = () => parseHubUsers(JSON.parse(execFileSync(hub, ["--users", hubToken], { encoding: "utf8", timeout: 5000 })));
     let online = getUsers();
@@ -159,6 +180,28 @@ async function exerciseAdcOwner(db: Connection, accountId: string) {
 
     const profilePath = join(directory, "stage4-live", "profile.txt");
     writeFileSync(profilePath, readFileSync(profilePath, "utf8").replace(/^topic=Live topic$/m, "topic=Reloaded topic"));
+    const protocolPath = join(directory, "stage4-live.ini");
+    const protocol = readFileSync(protocolPath, "utf8");
+    const shorterIdle = protocol.replace(/^(\[network\]\r?\n)/m, "$1idle_timeout = 2\n");
+    assert.notEqual(shorterIdle, protocol);
+    const idle = connect(16123, "127.0.0.1");
+    const keepalive = setInterval(() => client.socket.write("\n"), 300);
+    try {
+      await once(idle, "connect");
+      idle.resume();
+      await pause(2300);
+      assert.equal(idle.destroyed, false);
+      const expired = expectSocketClose(idle).catch(error => {
+        throw new Error("Idle ADC connection survived the reloaded timeout", { cause: error });
+      });
+      writeFileSync(protocolPath, shorterIdle);
+      const [reloaded] = await Promise.all([command("!reload"), expired]);
+      assert.match(reloaded, /Hub\\sconfiguration\\sreloaded/);
+    } finally {
+      clearInterval(keepalive);
+      writeFileSync(protocolPath, protocol);
+      idle.destroy();
+    }
     assert.match(await command("!reload"), /Hub\\sconfiguration\\sreloaded/);
     const closed = expectSocketClose(client.socket);
     const [restart] = await Promise.all([command("!restart"), closed]);

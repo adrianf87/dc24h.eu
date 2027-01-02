@@ -5,6 +5,7 @@
 namespace dc24h::adc::login_detail {
 
 SharedHubMessageFrame welcome_packet(const std::optional<std::string>& text);
+std::array<SharedHubMessageFrame, accounts::role_catalog.size()> role_welcome_packets(const hub::RoleWelcomes& welcomes);
 std::string message_field(const hub::Profile& profile, std::string_view label, std::string_view value);
 SharedHubMessageFrame topic_packet(const hub::Profile& profile);
 std::string format_uptime(std::chrono::seconds elapsed, const hub::Profile& profile);

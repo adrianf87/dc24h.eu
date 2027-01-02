@@ -1,52 +1,42 @@
 #include "internal.hpp"
-#include "dc24h/bans/plans.hpp"
+#include "dc24h/bans/refresh.hpp"
+#include "dc24h/database/polling.hpp"
 
 namespace dc24h::main_detail {
 
 using dc24h::logging::JsonCategory;
 
-namespace {
-void wait_for_refresh(const std::stop_token& stop) {
-    for (unsigned i = 0; i < 10 && !stop.stop_requested(); ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    }
-}
-} // namespace
-
 std::jthread start_ban_refresh(dc24h::logging::Logger& logger, dc24h::network::TcpServer& network,
-    const dc24h::database::Options& database_options, DatabaseReachability& database_reachability,
+    const dc24h::database::Options& database_options, DatabaseStatus& database_status,
     std::shared_ptr<const dc24h::bans::Directory>& initial_bans, const std::stop_token& stopping) {
-    return std::jthread([&logger, &network, &database_options, &database_reachability, previous=std::move(initial_bans), stop=stopping]() mutable {
-        bool degraded=false;
+    return std::jthread([&logger, &network, &database_options, &database_status,
+                         previous = std::move(initial_bans), stop = stopping]() mutable {
+        bool degraded = false;
         while (!stop.stop_requested()) {
-            bool reachable = false;
-            const auto refresh = [&] {
-                try {
-                    dc24h::database::Connection reader(database_options);
-                    reachable = true;
-                    const auto now = dc24h::bans::Directory::now();
-                    try { dc24h::bans::Plans(reader).activate_due(now); } catch (...) {}
-                    auto next = dc24h::bans::Repository(reader).load(now);
-                    if (stop.stop_requested()) { return false; }
-                    if (!previous || *next != *previous) {
-                        network.publish_bans(next);
-                        previous = std::move(next);
-                    }
-                    return true;
-                } catch (const dc24h::database::Error& error) {
-                    if (error.kind() == dc24h::database::ErrorKind::connection) { reachable = false; }
-                } catch (...) {}
-                return false;
-            };
-            const bool refreshed = refresh();
+            auto result = dc24h::bans::refresh(database_options);
             if (stop.stop_requested()) { break; }
-            if (database_reachability.publish(reachable)) {
-                if (reachable) {
+            const bool refreshed = bool(result.directory);
+            if (refreshed && (!previous || *result.directory != *previous)) {
+                network.publish_bans(result.directory);
+                previous = std::move(result.directory);
+            }
+            const auto changed = database_status.publish(result.reachable, result.scheduler_succeeded);
+            if (changed.reachability) {
+                if (result.reachable) {
                     logger.info("Database connection recovered");
                     logger.event_json(JsonCategory::hub, "database_recovered");
                 } else {
                     logger.warning("Database connection unavailable");
                     logger.event_json(JsonCategory::hub, "database_unavailable");
+                }
+            }
+            if (changed.scheduler) {
+                if (result.scheduler_succeeded == true) {
+                    logger.info("Ban scheduler recovered");
+                    logger.event_json(JsonCategory::hub, "ban_scheduler_recovered");
+                } else {
+                    logger.warning("Ban scheduler unavailable");
+                    logger.event_json(JsonCategory::hub, "ban_scheduler_unavailable");
                 }
             }
             network.note_ban_refresh(refreshed);
@@ -60,15 +50,16 @@ std::jthread start_ban_refresh(dc24h::logging::Logger& logger, dc24h::network::T
                 }
                 degraded = !refreshed;
             }
-            wait_for_refresh(stop);
+            dc24h::database::wait_between_policy_reads(stop);
         }
     });
 }
 
 std::jthread start_account_refresh(dc24h::logging::Logger& logger, dc24h::network::TcpServer& network,
-    const dc24h::database::Options& database_options,
+    const dc24h::database::Options& database_options, DatabaseStatus& database_status,
     std::shared_ptr<const dc24h::accounts::AdcAuthenticationDirectory> initial, std::stop_token stopping) {
-    return std::jthread([&logger, &network, &database_options, current = std::move(initial), stopping]() mutable {
+    return std::jthread([&logger, &network, &database_options, &database_status,
+                         current = std::move(initial), stopping]() mutable {
         bool degraded = false;
         while (!stopping.stop_requested()) {
             try {
@@ -78,6 +69,7 @@ std::jthread start_account_refresh(dc24h::logging::Logger& logger, dc24h::networ
                 const bool changed = bool(next);
                 if (changed) { current = std::move(next); }
                 if (changed || degraded) { network.publish_authentication(current); }
+                database_status.note_account_refresh(true);
                 if (degraded) {
                     logger.info("ADC account policy refresh recovered");
                     logger.event_json(JsonCategory::hub, "account_refresh_recovered");
@@ -91,8 +83,9 @@ std::jthread start_account_refresh(dc24h::logging::Logger& logger, dc24h::networ
                     logger.event_json(JsonCategory::hub, "account_refresh_unavailable");
                     degraded = true;
                 }
+                database_status.note_account_refresh(false);
             }
-            wait_for_refresh(stopping);
+            dc24h::database::wait_between_policy_reads(stopping);
         }
     });
 }

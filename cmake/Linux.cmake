@@ -80,4 +80,4 @@ target_compile_features(dc24h_network PUBLIC cxx_std_20)
 set_target_properties(dc24h_network PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_network PUBLIC include)
 target_link_libraries(dc24h_network PUBLIC dc24h_logging dc24h_adc dc24h_adcs dc24h_security
-    PRIVATE MaxMindDB::MaxMindDB dc24h_text)
+    PRIVATE MaxMindDB::MaxMindDB dc24h_maxmind_files dc24h_text)

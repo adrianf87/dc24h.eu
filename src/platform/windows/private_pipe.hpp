@@ -39,7 +39,7 @@ public:
     Channel(HANDLE handle, DWORD maximum, std::stop_token stop = {});
     void connect();
     std::string read(DWORD maximum, DWORD timeout = operation_timeout);
-    void write(std::string_view data);
+    void write(std::string_view data, DWORD timeout = operation_timeout);
 
 private:
     DWORD wait(BOOL done, DWORD timeout, bool connecting = false);

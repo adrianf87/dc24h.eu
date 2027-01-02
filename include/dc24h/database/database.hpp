@@ -150,10 +150,10 @@ private:
 [[nodiscard]] unsigned int migrate(Connection& connection);
 
 struct BackupReport { std::uint64_t bytes{}, rows{}; };
-// Explicit operator action. One consistent snapshot, then rollback. Creates a new
-// owner-only file and removes it unless the snapshot finishes. Refuses a live
-// transaction, a dirty or non-current schema, and any path that is not a new
-// regular 0600 file owned by this user. Does not reconnect or replay SQL.
+// Explicit operator action. Publishes a new owner-only file after completing
+// and rolling back one consistent snapshot. Refuses a live transaction, a
+// dirty or non-current schema and an existing destination.
+// Does not reconnect or replay SQL.
 [[nodiscard]] BackupReport backup(Connection& connection, const std::string& path);
 // Explicit operator action. Checks the private file before any write. Refuses a
 // dirty schema, a different schema, or an application row that is already stored.

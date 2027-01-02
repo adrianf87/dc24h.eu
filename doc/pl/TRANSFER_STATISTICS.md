@@ -27,7 +27,7 @@ Każda zakończona logiczna próba ma dokładnie jeden wynik: `received = routed
 
 `peer_protocol_unsupported` liczy przyjęte raporty D/E STA klientów z błędem 41, a `peer_connection_failed` raporty z błędem 42. Raport jest liczony raz po poprawnej kontroli źródła/stanu/pól i przyjęciu celu, przed wysłaniem. Poziom recoverable/fatal i echo E nie mnożą wyniku. Brak celu, błędne lub podszyte raporty, B/F/H STA, diagnostyka huba i EOF/reset gniazda nie zwiększają tych pól. Są to niezweryfikowane deklaracje klientów; powtarzane tokeny nie są korelowane ani deduplikowane.
 
-Liczniki nasycają się przy `UINT64_MAX`, nie alokują pamięci, nie zachowują treści żądań i sumują jeden czas życia huba. INF/SUP, zmiana uprawnień, ukończenie wyjścia i rozłączenie klienta nie resetują ich. Nowy start huba zeruje liczniki. Reaktor publikuje stałe pola atomowe przez istniejącą granicę Network/API, także przy wyjściu. Pola odczytywane równolegle nie tworzą transakcji; chwilowy odczyt API może nie spełniać równania między polami.
+Liczniki nasycają się przy `UINT64_MAX`, nie alokują pamięci, nie zachowują treści żądań i sumują jeden czas życia huba. INF/SUP, zmiana uprawnień, ukończenie wyjścia i rozłączenie klienta nie resetują ich. Nowy start huba zeruje liczniki. Każdy odczyt stanu podaje komplet liczników transferów z jednej migawki reaktora. Zależność między liczbą odebranych żądań i ich wynikami dotyczy chwili wykonania tej migawki.
 
 ## API i WebAdmin
 

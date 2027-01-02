@@ -32,6 +32,12 @@ Owner ustawia `bot.nickname` i `bot.description` przez `!webadmin set` lub w **U
 
 Instalator umieszcza pakiety `us` i `pl` w `<HUB_HOME>/hub/language`, zwykle w `/var/lib/dc24h.eu/<nazwa-huba>/hub/language`. `HUB_HOME` ustala położenie katalogu domowego huba. Opcja `language_directory` w sekcji `[hub]` pliku INI może wskazywać inny katalog pakietów. Aby dodać tłumaczenie, skopiuj plik `messages.tsv` z katalogu `languages/<kod>` w repozytorium do `language/<kod>` i odśwież listę języków w panelu. Kod składa się z dwóch małych liter ASCII. Dla brakujących wpisów hub używa tekstu angielskiego. [Format pliku](../../languages/pl/README.md)
 
+## Powitania według rangi
+
+W **WebAdmin → Ustawienia → Profil huba → Powitania według rangi** właściciel lub administrator może wybrać rangę i zapisać jeden wiersz tekstu o długości do 1024 bajtów UTF-8. Wszyscy użytkownicy tej rangi otrzymają tę samą treść przy następnym logowaniu. Wyczyszczenie pola przywraca ogólne powitanie huba.
+
+Hub zapisuje tekst pod kluczem `welcome.<ranga>` w pliku wskazanym przez `[hub] profile_file`. Po ręcznej edycji pliku wczytaj go poleceniem `!reload` przed zapisaniem kolejnych zmian w panelu. Ustawienie czatu `welcome_enabled=off` wyłącza powitanie ogólne i powitania poszczególnych rang.
+
 ## Dane po zalogowaniu
 
 Owner włącza prywatną wiadomość poleceniem `!webadmin set hub.send_user_info 1` i wyłącza ją poleceniem `!webadmin set hub.send_user_info 0`. Opcja jest domyślnie wyłączona, a zmiana obowiązuje od następnego logowania. Ten sam przełącznik jest dostępny w **WebAdmin → Ustawienia → Profil huba**. [Web API](API.md)

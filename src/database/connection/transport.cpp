@@ -29,12 +29,8 @@ void library() {
 } // namespace
 
 void close_session(MYSQL* handle) noexcept {
-    const auto socket = mysql_get_socket(handle);
-#ifdef _WIN32
-    if (socket != INVALID_SOCKET) { (void)::shutdown(socket, SD_BOTH); }
-#else
-    if (socket >= 0) { (void)::shutdown(socket, SHUT_RDWR); }
-#endif
+    // Cancel I/O through Connector/C before closing, including after a lost connection.
+    (void)mariadb_cancel(handle);
     mysql_close(handle);
 }
 
@@ -44,9 +40,7 @@ namespace dc24h::database {
 using namespace connection_detail;
 
 void Connection::Impl::open_transport() {
-    const auto total_deadline = deadline;
     const auto timeouts = effective_timeouts(options);
-    deadline = std::min(deadline, Clock::now() + std::chrono::seconds(timeouts.connect));
     const bool use_tcp = !options.host.empty();
     const auto port = use_tcp ? options.port : 0u;
     const auto* host = use_tcp ? options.host.c_str() : "localhost";
@@ -78,7 +72,6 @@ void Connection::Impl::open_transport() {
         throw Error(ErrorKind::connection, Operation::connect, mysql_errno(handle));
     }
     check_progress(Operation::connect, true);
-    deadline = total_deadline;
 }
 
 Session Connection::Impl::connect_with_name() {
@@ -94,8 +87,8 @@ Session Connection::Impl::connect_with_name() {
     };
     std::unique_ptr<Slots, decltype(release)> slot(slots);
     auto settings = options;
-    settings.deadline = std::min(deadline, Clock::now() + std::chrono::seconds(effective_timeouts(options).connect));
-    const auto connect_deadline = settings.deadline;
+    const auto connect_deadline = deadline;
+    settings.deadline = connect_deadline;
     std::promise<Session> promise;
     auto result = promise.get_future();
     try {
@@ -126,6 +119,7 @@ Session Connection::Impl::connect_with_name() {
 void Connection::Impl::connect() {
     if (options.shutdown.stop_requested()) { throw Error(ErrorKind::connection, Operation::connect); }
     const detail::OperationBudget budget(*this);
+    deadline = std::min(deadline, Clock::now() + std::chrono::seconds(effective_timeouts(options).connect));
     library();
     if (needs_name_lookup(options.host)) {
         if (mysql_thread_init() != 0) { throw Error(ErrorKind::initialization, Operation::connect); }

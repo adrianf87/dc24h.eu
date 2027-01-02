@@ -57,6 +57,11 @@ void TcpServer::Reactor::process_events(const EventBatch& events, int ready_coun
             const auto completed_at = Clock::now();
             if (expire(found, completed_at)) { continue; }
             if (result.status == adcs::IoStatus::complete) {
+                // Acknowledge the peer's handshake promptly and keep small
+                // ADC replies from waiting on acknowledgments of earlier segments.
+                const int enabled = 1;
+                (void)::setsockopt(connection.fd.get(), IPPROTO_TCP, TCP_QUICKACK, &enabled, sizeof(enabled));
+                (void)::setsockopt(connection.fd.get(), IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof(enabled));
                 connection.tls_ready = true;
                 peer_limiter.release_tls_handshake(connection.peer_key);
                 login.transport_ready(token, completed_at, connection.tls->negotiated_version());

@@ -47,6 +47,7 @@ struct Status {
     std::shared_ptr<const hublist::Settings> sampled_hublist;
     bool ready{}, ban_degraded{};
     // Set before start_api() so the pipe worker can use it without the snapshot lock.
+    std::string instance_id;
     std::shared_ptr<const configuration::HubProfile> profile;
     std::function<bool()> reload_tls;
     std::function<std::string()> maxmind_status;

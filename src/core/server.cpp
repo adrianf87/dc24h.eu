@@ -9,6 +9,13 @@ namespace dc24h::core {
 Server::Server(logging::Logger& logger, network::TcpServer* network) noexcept
     : logger_(logger), network_(network) {}
 
+void Server::mark_running() noexcept {
+    state_ = State::running;
+    reached_running_ = true;
+    wakeup_.notify_all();
+    logger_.info("Core running");
+}
+
 void Server::run(const std::function<void()>& stopping) {
     std::unique_lock lock(mutex_);
     if (run_started_) {
@@ -22,10 +29,7 @@ void Server::run(const std::function<void()>& stopping) {
             try {
                 network_->run([this] {
                     const std::lock_guard guard(mutex_);
-                    if (!stop_requested_) {
-                        state_ = State::running;
-                        logger_.info("Core running");
-                    }
+                    if (!stop_requested_) { mark_running(); }
                 }, [this, &stopping] {
                     if (stopping) { stopping(); }
                     const std::lock_guard guard(mutex_);
@@ -36,13 +40,13 @@ void Server::run(const std::function<void()>& stopping) {
                 // Transport RAII has already closed partial startup and client resources.
                 lock.lock();
                 state_ = State::stopped;
+                wakeup_.notify_all();
                 logger_.error("Core stopped after Network failure");
                 throw;
             }
             lock.lock();
         } else {
-            state_ = State::running;
-            logger_.info("Core running");
+            mark_running();
             wakeup_.wait(lock, [this] { return stop_requested_; });
         }
     }
@@ -53,6 +57,7 @@ void Server::run(const std::function<void()>& stopping) {
     }
     // The Network run loop has released its sockets before reaching this point.
     state_ = State::stopped;
+    wakeup_.notify_all();
     logger_.info("Core stopped");
 }
 
@@ -66,6 +71,12 @@ void Server::request_stop() {
     }
     if (network_ != nullptr) { network_->request_stop(); }
     wakeup_.notify_all();
+}
+
+bool Server::wait_until_started() {
+    std::unique_lock lock(mutex_);
+    wakeup_.wait(lock, [this] { return reached_running_ || stop_requested_ || state_ == State::stopped; });
+    return reached_running_;
 }
 
 State Server::state() const {

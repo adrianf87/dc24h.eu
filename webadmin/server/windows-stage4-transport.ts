@@ -21,6 +21,7 @@ const accountMethods = new Map<string, "GET" | "POST">([
 ]);
 const liveHubPaths = new Set([
   "/api/v1/stage4/hub/name", "/api/v1/stage4/hub/profile", "/api/v1/stage4/hub/language",
+  "/api/v1/stage4/hub/welcome",
   "/api/v1/stage4/hub/share-limits", "/api/v1/stage4/hub/user-limits", "/api/v1/stage4/hub/kick",
   "/api/v1/stage4/hublist", "/api/v1/stage4/hublist/status", "/api/v1/stage4/hublist/entry", "/api/v1/stage4/hublist/limit",
 ]);

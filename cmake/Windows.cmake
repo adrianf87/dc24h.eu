@@ -10,13 +10,21 @@ set_target_properties(MaxMindDB::MaxMindDB PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${MAXMINDDB_INCLUDE_DIR}")
 if(BUILD_TESTING)
     dc24h_portable_tests()
-    foreach(suite identity authentication)
+    foreach(suite identity authentication login)
         add_executable(adc_${suite}_tests tests/adc_${suite}_tests.cpp)
         target_link_libraries(adc_${suite}_tests PRIVATE dc24h_adc Gcrypt::Gcrypt OpenSSL::Crypto)
         add_test(NAME adc.${suite} COMMAND adc_${suite}_tests)
         set_tests_properties(adc.${suite} PROPERTIES TIMEOUT 45)
     endforeach()
     target_link_options(adc_authentication_tests PRIVATE -Wl,--wrap=RAND_bytes -Wl,--wrap=gcry_md_open -Wl,--wrap=CRYPTO_memcmp -Wl,--wrap=OPENSSL_cleanse)
+
+    add_executable(windows_policy_polling_tests tests/windows_policy_polling_tests.cpp)
+    target_compile_features(windows_policy_polling_tests PRIVATE cxx_std_20)
+    target_include_directories(windows_policy_polling_tests PRIVATE include)
+    target_link_libraries(windows_policy_polling_tests PRIVATE Threads::Threads)
+    target_compile_options(windows_policy_polling_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    add_test(NAME database.policy_polling.windows COMMAND windows_policy_polling_tests)
+    set_tests_properties(database.policy_polling.windows PROPERTIES TIMEOUT 8)
 endif()
 
 add_library(dc24h_configuration
@@ -68,7 +76,8 @@ if(BUILD_TESTING)
     target_link_libraries(maxmind_platform_tests PRIVATE dc24h_maxmind dc24h_text
         nlohmann_json::nlohmann_json LibArchive::LibArchive advapi32)
     add_test(NAME maxmind.platform COMMAND maxmind_platform_tests)
-    set_tests_properties(maxmind.platform PROPERTIES TIMEOUT 20)
+    # This fixture publishes multiple generations with durable file and rename flushes.
+    set_tests_properties(maxmind.platform PROPERTIES TIMEOUT 60)
 endif()
 
 add_executable(dc24h-maxmind src/platform/windows/maxmind_main.cpp)
@@ -200,6 +209,8 @@ if(DC24H_ENABLE_DATABASE)
     install(DIRECTORY database/stage4/ DESTINATION database/stage4 FILES_MATCHING PATTERN "*.sql")
     install(FILES webadmin/public-stage4/index.html webadmin/public-stage4/panel-react.js
         webadmin/public-stage4/panel.css webadmin/public-stage4/panel.js webadmin/public-stage4/zasady.html
+        webadmin/public-stage4/panel-base.css webadmin/public-stage4/panel-console.css
+        webadmin/public-stage4/panel-operations.css webadmin/public-stage4/panel-session.js
         DESTINATION webadmin/stage4)
 endif()
 target_link_options(dc24h PRIVATE -municode)

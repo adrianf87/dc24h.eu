@@ -36,15 +36,18 @@ users::TimePoint Tokens::observe(users::TimePoint now) noexcept {
 }
 Tokens::Entries::iterator Tokens::erase(Entries::iterator it) noexcept {
     it->first.registration->active = false;
-    deadlines_.erase(it->second.deadline);
+    const auto& entry = *it->second;
+    if (entry.previous) { entry.previous->next = entry.next; }
+    else { first_expiring_ = entry.next; }
+    if (entry.next) { entry.next->previous = entry.previous; }
+    else { last_expiring_ = entry.previous; }
     return entries_.erase(it);
 }
 std::size_t Tokens::expire(users::TimePoint now) noexcept {
     now = observe(now); std::size_t count = 0;
-    while (!deadlines_.empty() && deadlines_.begin()->first <= now) {
-        // std::map keeps key addresses stable until the matching record is erased.
-        const auto it = entries_.find(*deadlines_.begin()->second);
-        (void)erase(it); ++count;
+    while (first_expiring_ && first_expiring_->search.expires <= now) {
+        (void)erase(first_expiring_->position);
+        ++count;
     }
     return count;
 }
@@ -92,10 +95,18 @@ std::variant<ActiveSearch, TokenError> Tokens::admit(users::SessionId owner, std
 }
 std::variant<TokenHandle, TokenError> Tokens::insert(const ActiveSearch& search, std::string_view token) {
     TokenHandle handle(domain_, search, token);
-    const auto [it, inserted] = entries_.emplace(Key{search.owner, handle.registration_}, Entry{search,{}});
+    auto entry = std::make_unique<Entry>(Entry{search});
+    const auto [it, inserted] = entries_.try_emplace(Key{search.owner, handle.registration_}, std::move(entry));
     if (!inserted) { return TokenError::duplicate_token; }
-    try { it->second.deadline = deadlines_.emplace(search.expires, &it->first); }
-    catch (...) { entries_.erase(it); throw; }
+
+    // admit() clamps backward clock jumps and uses a fixed lifetime, so
+    // new deadlines are ordered even when expirations tie or saturate.
+    auto* const inserted_entry = it->second.get();
+    inserted_entry->position = it;
+    inserted_entry->previous = last_expiring_;
+    if (last_expiring_) { last_expiring_->next = inserted_entry; }
+    else { first_expiring_ = inserted_entry; }
+    last_expiring_ = inserted_entry;
     // No allocation remains after both indexes commit; failures consume no ID.
     if (next_id_ == std::numeric_limits<std::uint64_t>::max()) { exhausted_ = true; }
     else { ++next_id_; }
@@ -107,12 +118,15 @@ std::optional<ActiveSearch> Tokens::find(users::SessionId owner, std::string_vie
     if (!model || !model->ready()) { (void)forget(owner); return {}; }
     if (token.empty() || token.size() > max_token_bytes) { return {}; }
     const auto it = entries_.find(View{owner,token});
-    return it == entries_.end() ? std::optional<ActiveSearch>{} : it->second.search;
+    return it == entries_.end() ? std::optional<ActiveSearch>{} : it->second->search;
 }
 bool Tokens::active(const TokenHandle& handle, users::TimePoint now) noexcept {
     if (handle.domain_ != domain_) { return false; }
-    const auto found = find(handle.search_.owner, handle.token(), now);
-    return found && found->id == handle.search_.id;
+    (void)expire(now);
+    const auto owner = handle.search_.owner;
+    const auto* model = sessions_.find(owner);
+    if (!model || !model->ready()) { (void)forget(owner); return false; }
+    return handle.registration_->active;
 }
 bool Tokens::registered(const TokenHandle& handle) const noexcept {
     return handle.domain_ == domain_ && handle.registration_->active;
@@ -120,7 +134,7 @@ bool Tokens::registered(const TokenHandle& handle) const noexcept {
 bool Tokens::cancel(const TokenHandle& handle) noexcept {
     if (handle.domain_ != domain_) { return false; }
     const auto it = entries_.find(View{handle.search_.owner, handle.token()});
-    if (it == entries_.end() || it->second.search.id != handle.search_.id) { return false; }
+    if (it == entries_.end() || it->first.registration != handle.registration_) { return false; }
     (void)erase(it); return true;
 }
 } // namespace dc24h::search

@@ -183,5 +183,10 @@ test("account adapter requires same-origin forms and redacts service credentials
   assert.equal(denied.code,401);assert.equal(JSON.parse(denied.text).error,"admin_grant_required");assert.ok(!denied.text.includes(token));
   const passed=await call("POST",{...headers,...bound,"Content-Length":String(Buffer.byteLength("need-csrf=1"))},"need-csrf=1","/admin-api/v1/accounts");
   assert.equal(passed.code,403);assert.equal(JSON.parse(passed.text).error,"csrf_required");assert.ok(!passed.text.includes(token));
- } finally {adapter.close();backend.close();adapter.closeAllConnections();backend.closeAllConnections();await Promise.all([once(adapter,"close"),once(backend,"close")]);rmSync(dir,{recursive:true,force:true});}
+ } finally {
+  handler.close();
+  adapter.close();backend.close();adapter.closeAllConnections();backend.closeAllConnections();
+  await Promise.all([once(adapter,"close"),once(backend,"close")]);
+  rmSync(dir,{recursive:true,force:true});
+ }
 });

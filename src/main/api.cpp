@@ -12,7 +12,7 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
     const std::unique_ptr<dc24h::hublist::Registrar>& registrar,
     const dc24h::transfers::SecuritySettings& transfer_settings,
     const dc24h::api::ConfigurationSnapshot& public_settings,
-    const DatabaseReachability& database_reachability, dc24h::api::TlsReload& tls_reload) {
+    const DatabaseStatus& database_status, dc24h::api::TlsReload& tls_reload) {
     std::string moderation_instance;
     dc24h::api::AccountHandler live_kick;
     if(database_enabled){
@@ -24,10 +24,12 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
     }
     return std::make_unique<dc24h::api::Server>(logger, settings.api,
         [&network, &hub_profile, &stopping, &server, &started, database_enabled, &settings,
-             &transfer_settings, &public_settings, &database_reachability] {
+             &transfer_settings, &public_settings, &database_status,
+             instance_id = dc24h::api::make_status_instance_id()] {
         const auto process = dc24h::monitoring::read_process();
         const auto stats = network.statistics();
         const auto profile = hub_profile->get();
+        const auto database = database_status.read();
         std::optional<std::uint64_t> observed_uptime_ms;
         if (stats.observed_at && *stats.observed_at >= started) {
             observed_uptime_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -52,8 +54,9 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
             profile->bot_nickname,profile->bot_description,profile->share_limits,profile->user_capacity,
             profile->send_user_info(), stats.listeners_started, stats.accept_cooldown,
             stats.connection_capacity_available, stats.accept_pauses, stats.transport_security,
-            database_reachability.read(), stats.user_capacity_status,
-            profile->user_limit_revision, stats.observed_unix_ms, stats.observed_at, stats.chat_settings, observed_uptime_ms};
+            database.database, stats.user_capacity_status,
+            profile->user_limit_revision, stats.observed_unix_ms, stats.observed_at, stats.chat_settings, observed_uptime_ms,
+            instance_id, database.account_refresh};
     }, dc24h::api::FailureHandler{},
     database_enabled && stage4_private_auth
         ? dc24h::api::public_account_access_handler(database_options)

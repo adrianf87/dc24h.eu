@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { get } from "node:https";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
@@ -11,6 +11,24 @@ import { test } from "node:test";
 import { createServer as createTlsServer } from "node:tls";
 import { windowsStage4Mailer } from "../server/windows-stage4-mail.ts";
 import { windowsStage4Loopback, windowsStage4Runtime } from "../server/windows-stage4-runtime.ts";
+
+const openssl = process.env.DC24H_TEST_OPENSSL || "openssl";
+
+function canGenerateCertificates() {
+  const { status } = spawnSync(openssl, ["version"], { windowsHide: true });
+  if (process.env.DC24H_TEST_OPENSSL) assert.equal(status, 0, "Configured OpenSSL fixture generator unavailable");
+  return status === 0;
+}
+
+function identity(directory: string, name: string, subject: string) {
+  const key = join(directory, name + ".key"), cert = join(directory, name + ".crt");
+  const configFile = join(directory, name + ".cnf");
+  // UCRT64 can be installed outside the compiled-in OpenSSL configuration directory.
+  writeFileSync(configFile, `[req]\nprompt=no\ndistinguished_name=subject\n[subject]\nCN=${subject}\n`);
+  execFileSync(openssl, ["req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-days", "1",
+    "-config", configFile, "-keyout", key, "-out", cert], { stdio: "pipe", windowsHide: true });
+  return { key: readFileSync(key, "utf8"), cert: readFileSync(cert, "utf8") };
+}
 
 const config = {
   activation: "OWNER_WEBADMIN_PUBLIC_ACTIVATION_GO", environment: "production", origin: "https://hub.example.org",
@@ -35,16 +53,12 @@ test("Windows Stage IV requires explicit activation and a local production datab
 });
 
 test("Windows Stage IV loopback gateway only accepts its mutual TLS proxy", async t => {
-  if (spawnSync("openssl", ["version"]).status !== 0) return t.skip("OpenSSL fixture generator unavailable");
+  if (!canGenerateCertificates()) return t.skip("OpenSSL fixture generator unavailable");
   const directory = mkdtempSync(join(tmpdir(), "dc24h-gateway-tls-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const identity = (name: string, subject: string) => {
-    const key = join(directory, name + ".key"), cert = join(directory, name + ".crt");
-    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-days", "1",
-      "-subj", "/CN=" + subject, "-keyout", key, "-out", cert], { stdio: "ignore", windowsHide: true });
-    return { key: readFileSync(key, "utf8"), cert: readFileSync(cert, "utf8") };
-  };
-  const server = identity("backend", "localhost"), proxy = identity("proxy", "stage4-proxy"), other = identity("other", "other-service");
+  const server = identity(directory, "backend", "localhost");
+  const proxy = identity(directory, "proxy", "stage4-proxy");
+  const other = identity(directory, "other", "other-service");
   let accepted = 0;
   const app = windowsStage4Loopback({ certificate: server.cert, key: server.key, proxyCa: proxy.cert + other.cert,
     proxyFingerprint: new X509Certificate(proxy.cert).fingerprint256,
@@ -88,13 +102,10 @@ test("Windows SMTP delivers OTP and recovery mail after verifying its TLS peer",
   const { getCACertificates, setDefaultCACertificates } = await import("node:tls");
   if (typeof getCACertificates !== "function" || typeof setDefaultCACertificates !== "function")
     return t.skip("Runtime cannot install an isolated SMTP fixture CA");
-  if (spawnSync("openssl", ["version"]).status !== 0) return t.skip("OpenSSL fixture generator unavailable");
+  if (!canGenerateCertificates()) return t.skip("OpenSSL fixture generator unavailable");
   const directory = mkdtempSync(join(tmpdir(), "dc24h-smtp-tls-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const keyFile = join(directory, "smtp.key"), certificateFile = join(directory, "smtp.crt");
-  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-days", "1",
-    "-subj", "/CN=localhost", "-keyout", keyFile, "-out", certificateFile], { stdio: "ignore", windowsHide: true });
-  const key = readFileSync(keyFile), cert = readFileSync(certificateFile, "utf8");
+  const { key, cert } = identity(directory, "smtp", "localhost");
   const messages: string[] = [];
   const server = createTlsServer({ key, cert }, socket => {
     let data = "", message: string[] | null = null;

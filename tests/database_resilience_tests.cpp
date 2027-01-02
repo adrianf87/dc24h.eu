@@ -207,7 +207,7 @@ void restart(const Options& options) {
     require(c.scalar("SELECT @@autocommit") == "1");
     std::cout << "recovered" << std::endl;
 }
-void handshake(Options options) {
+void connection_setup_timeout(Options options) {
     options.timeout = 10; options.connect_timeout = 1; options.read_timeout = 10;
     const auto start = Clock::now();
     const auto error = rejects(ErrorKind::connection, [&] { Connection c(options); });
@@ -253,12 +253,13 @@ int main(int argc, char* argv[]) {
             if (argc == 3) { recover(options); timeouts(options); }
             else if (std::string_view(argv[3]) == "restart") { restart(options); }
             else if (std::string_view(argv[3]) == "handshake") {
-                if (argc == 4) { handshake(options); }
+                if (argc == 4) { connection_setup_timeout(options); }
 #ifdef DC24H_ENABLE_DATABASE
                 else if (std::string_view(argv[4]) == "without-socket") { handshake_without_socket(options); }
 #endif
                 else { throw std::runtime_error("Invalid Database Resilience handshake mode"); }
             }
+            else if (std::string_view(argv[3]) == "session_setup") { connection_setup_timeout(options); }
             else if (std::string_view(argv[3]) == "write") { write_stall(options); }
             else if (std::string_view(argv[3]) == "commit_ack") { commit_ack(options); }
             else { throw std::runtime_error("Invalid Database Resilience test mode"); }

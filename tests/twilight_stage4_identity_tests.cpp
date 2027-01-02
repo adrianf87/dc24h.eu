@@ -16,7 +16,8 @@ int main(int argc, char** argv) {
     return test_main([&] {
         require(argc == 2, "Expected the project source directory");
         SourceChecks sources(argv[1]);
-        const auto cmake = sources.check("CMakeLists.txt", {"project(dc24h VERSION 0.9.20"}, {"project(dc24h-twilight"});
+        const auto cmake = sources.check_group({"CMakeLists.txt", "cmake/LinuxTargets.cmake"},
+            {"project(dc24h VERSION 0.9.20"}, {"project(dc24h-twilight"});
         for (const std::string name : {"dc24h", "dc24h-owner", "dc24h-account-admin", "dc24h-service-controller"}) {
             contains(cmake, "add_executable(" + name + " ");
             excludes(cmake, "set_target_properties(" + name + " PROPERTIES OUTPUT_NAME ");
