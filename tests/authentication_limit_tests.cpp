@@ -116,6 +116,15 @@ void budgets() {
     require(limiter.admit_ip(address("127.0.0.1"),start+5s));
     require(!limiter.admit_ip(address("127.0.0.1"),start)); // Backwards time cannot mint credit.
     require(limiter.admit_ip(address("127.0.0.2"),start+5s));
+    security::AuthenticationLimiter prefixes(limits);
+    const auto same_prefix = address("2001:db8:0:1:ffff::1");
+    const auto neighbor = address("2001:db8:0:2::1");
+    require(address("2001:db8:0:1::1") != same_prefix); // CIDR matching still receives full addresses.
+    require(prefixes.admit_ip(address("2001:db8:0:1::1"), start));
+    require(prefixes.admit_ip(address("2001:db8:0:1::2"), start));
+    require(!prefixes.admit_ip(same_prefix, start + 4999ms) && prefixes.tracked_ips() == 1);
+    require(prefixes.admit_ip(neighbor, start + 4999ms) && prefixes.tracked_ips() == 2);
+    require(prefixes.admit_ip(same_prefix, start + 5s) && prefixes.tracked_ips() == 2);
     security::AuthenticationLimiter accounts(limits);
     require(accounts.admit_account(42,start) && accounts.admit_account(42,start));
     require(!accounts.admit_account(42,start+4999ms) && accounts.admit_account(43,start+4999ms));

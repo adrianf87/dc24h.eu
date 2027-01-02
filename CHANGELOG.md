@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Observe or enforce guest slow mode on public chat. Report separate totals in the authenticated status and WebAdmin.
+- Let each session choose plain text for boxed hub notices. Publish and clear an ordered list of ADCS failover addresses through ADC-EXT FO.
+- Route SEGA extension groups to compatible peers and offer equivalent explicit extensions to BASE peers. Keep compatible feature partitions under one search token.
+- Show the active ADCS certificate keyprint and a pinned connection link in local WebAdmin when an ADCS address is configured.
 - Report scheduled ban processing and ADC account refresh independently in the authenticated status and local WebAdmin. Keep reading active bans when the scheduler fails and defer scheduling during advisory lock contention. Wake idle policy workers promptly on shutdown.
 - Filter online sessions by nickname, role and transport in local WebAdmin and Stage IV. Clear stale moderation selections and keep the original request when a kick outcome remains unconfirmed.
 - Reap expired search tokens in deadline order and preserve exposed output buffers while discarding untouched transfer frames during a terminal close.

@@ -6,7 +6,7 @@ namespace dc24h::adc {
 Message hublist_information(const hub::Profile& profile, const hublist::Settings& settings,
     const hublist::Statistics& statistics, MessageType type) {
     using hublist::Field;
-    auto info = hub_information(profile);
+    auto info = hub_information(profile, false);
     info.type = type;
     const auto text = [&](Field field, std::string_view code, std::string_view value) {
         if (settings.sends(field) && !value.empty()) { info.parameters.emplace_back(code).append(value); }

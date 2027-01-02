@@ -120,6 +120,12 @@ std::optional<ActiveSearch> Tokens::find(users::SessionId owner, std::string_vie
     const auto it = entries_.find(View{owner,token});
     return it == entries_.end() ? std::optional<ActiveSearch>{} : it->second->search;
 }
+std::optional<TokenHandle> Tokens::existing(users::SessionId owner, std::string_view token) const noexcept {
+    const auto it = entries_.find(View{owner, token});
+    if (it == entries_.end()) { return {}; }
+    return TokenHandle(domain_, it->second->search, it->first.registration);
+}
+
 bool Tokens::active(const TokenHandle& handle, users::TimePoint now) noexcept {
     if (handle.domain_ != domain_) { return false; }
     (void)expire(now);

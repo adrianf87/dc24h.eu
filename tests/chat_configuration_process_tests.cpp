@@ -178,6 +178,33 @@ void full_welcome(const std::string& binary, const std::string& openssl, bool en
     check_private_status(hub);
     expect_private_values_absent(hub.stop(), {"CFGSecret"});
 }
+
+void guest_slow_mode(const std::string& binary, const std::string& openssl) {
+    for (const auto mode : {"observe"sv, "enforce"sv}) {
+        AdcHub hub(binary, openssl, "dc24h-chat-slow-mode",
+                   options("guest_slow_mode=" + std::string(mode) + "\nguest_slow_mode_seconds=30\n"));
+        const auto peers = login_peers(hub, "SlowGuest", {true, false, false});
+        const auto& source = peers[0];
+        const auto frame = "BMSG " + source->sid;
+        source->send(frame + " First");
+        expect_all(peers, frame + " First");
+        source->send(frame + " Second");
+        if (mode == "observe") {
+            expect_all(peers, frame + " Second");
+        } else {
+            expect_prefix(*source, R"(ISTA 100 Guest\sslow\smode)");
+        }
+        fence(*source, {peers[0].get(), peers[1].get(), peers[2].get()});
+        const auto status = hub.status();
+        const auto& configuration = status.at("chat_configuration").at("guest_slow_mode");
+        require(configuration.at("mode") == mode && configuration.at("interval_seconds") == 30,
+            "The API omitted the effective slow-mode policy");
+        require(status.at("chat").at("slow_mode_observed") == (mode == "observe" ? "1" : "0") &&
+            status.at("chat").at("slow_mode_limited") == (mode == "enforce" ? "1" : "0"),
+            "The API missed an observation or refusal");
+        hub.stop();
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -189,5 +216,6 @@ int main(int argc, char** argv) {
         }
         welcome_templates(binary, openssl);
         motd_files(binary, openssl);
+        guest_slow_mode(binary, openssl);
     });
 }

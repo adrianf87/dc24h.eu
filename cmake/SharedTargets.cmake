@@ -75,6 +75,7 @@ add_library(dc24h_adc src/adc/authentication.cpp src/adc/hublist.cpp src/adc/con
     src/adc/login/chat.cpp
     src/adc/login/command_help.cpp
     src/adc/login/commands.cpp
+    src/adc/login/message_actions.cpp
     src/adc/login/diagnostics.cpp
     src/adc/login/dispatch.cpp
     src/adc/login/moderation.cpp
@@ -260,6 +261,7 @@ set(dc24h_configuration_common_sources
     src/configuration/ini.cpp
     src/configuration/paths.cpp
     src/configuration/profile_reader.cpp
+    src/configuration/message_actions.cpp
     src/configuration/values.cpp
 )
 

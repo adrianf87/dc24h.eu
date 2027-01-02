@@ -11,6 +11,10 @@ import {
   HUBLIST_INTERVAL_MAX, isHublistAddress, isHublistEntryAddress, isHublistEntryNumber, isHublistMetadata,
   isHublistPort, isHublistPublished, isHublistTargets, isHublistWebsite, parseHublistSettings,
 } from "../src/lib/hublist.ts";
+import {
+  MESSAGE_BYTE_LIMIT, messageActionText, messageCommand, messageCountryCode, messageFlagMask, messageInterval, messageRevision,
+  messageRole, messageScheduleWindow, parseMessageActionCheck, parseMessageActionPreview, parseMessageActionStatus, parseMessageActions,
+} from "../src/lib/message-actions.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import {
   kickOutcomes, kickSources, moderationCategories, moderationInstance, operationId,
@@ -92,6 +96,18 @@ const hublistEntryValue = { entry: (value: string) => value === "", address: isH
 const botFields = { bot_nickname: isBotNickname, bot_description: isHubDescription };
 const sendUserInfoField = { send_user_info: (value: string) => value === "0" || value === "1" };
 
+const messageSelectionFields = { command: messageCommand, expected: messageRevision };
+const messageRuleFields = {
+  command: messageCommand,
+  definition: (value: string) => value.length > 0 && messageActionText(value, MESSAGE_BYTE_LIMIT, true),
+  description: (value: string) => messageActionText(value, 160), sender: (value: string) => messageActionText(value, 64),
+  minimum: messageRole, maximum: messageRole,
+  flags: (value: string) => decimal(value) && messageFlagMask(Number(value)),
+  interval_seconds: (value: string) => decimal(value) && messageInterval(Number(value)),
+};
+const messageWriteFields = { ...messageRuleFields, expected: messageRevision };
+const messageWindowField = { schedule_window: messageScheduleWindow };
+
 const operations = {
   "management": { fields: {}, parse: parseManagement },
   "session.idle.get": { fields: {}, parse: parseSessionIdle },
@@ -105,6 +121,20 @@ const operations = {
   "hub.welcome.get": { fields: { role: isWelcomeRole }, parse: parseRoleWelcome },
   "hub.welcome.set": { writes: true, fields: { role: isWelcomeRole, message: isRoleWelcomeText, expected: isRoleWelcomeText },
     parse: parseRoleWelcome },
+  "hub.messages.list": { fields: {}, parse: parseMessageActions },
+  "hub.messages.check": { fields: { command: messageCommand }, parse: parseMessageActionCheck },
+  "hub.messages.check_draft": { fields: messageRuleFields, parse: parseMessageActionCheck },
+  "hub.messages.preview_draft": { fields: messageRuleFields, parse: parseMessageActionPreview },
+  "hub.messages.status": { fields: messageSelectionFields, parse: parseMessageActionStatus },
+  "hub.messages.preview": { fields: { ...messageSelectionFields, topic: isHubProfileField,
+    country: value => value === "" || messageCountryCode(value) }, parse: parseMessageActionPreview },
+  "hub.messages.add": { writes: true, fields: messageWriteFields, parse: parseMessageActions },
+  "hub.messages.set": { writes: true, fields: messageWriteFields, parse: parseMessageActions },
+  "hub.messages.delete": { writes: true, fields: messageSelectionFields, parse: parseMessageActions },
+  "hub.messages.copy": { writes: true, fields: { ...messageSelectionFields, source: messageCommand }, parse: parseMessageActions },
+  "hub.messages.pause": { writes: true, fields: messageSelectionFields, parse: parseMessageActions },
+  "hub.messages.resume": { writes: true, fields: messageSelectionFields, parse: parseMessageActions },
+  "hub.messages.reload_source": { writes: true, fields: messageSelectionFields, parse: parseMessageActions },
   "hub.share.set": { writes: true, fields: { scope: isLimitScope, min_share: isShareBytes, max_share: isShareBytes },
     parse: parseShareLimitsResult },
   "hub.users.set": { writes: true, fields: { scope: isLimitScope, max_users: value => value === "default" || isUserLimitCount(value) },
@@ -240,6 +270,8 @@ export type PublicAdminInput<K extends PublicAdminOperation> =
   (K extends "bans.create" | "bans.revoke" ? { operation_id?: string } : unknown) &
   (K extends "hub.profile.set" ? Partial<Record<keyof typeof botFields | keyof typeof sendUserInfoField, string>> : unknown) &
   (K extends "hub.users.set" ? { expected_override?: string } : unknown) &
+  (K extends "hub.messages.add" | "hub.messages.set" | "hub.messages.check_draft" | "hub.messages.preview_draft"
+    ? { schedule_window?: string } : unknown) &
   (K extends "configuration.validate" | "configuration.write" ? Partial<Record<EditableSetting, string>> : unknown) &
   (K extends "configuration.write" | "configuration.restore" ? { confirm_idle_off?: "1" } : unknown);
 export type PublicAdminResult<K extends PublicAdminOperation> = ReturnType<typeof operations[K]["parse"]>;
@@ -252,6 +284,9 @@ export function readAdminInput(input: Record<string, unknown>) {
   const hasBot = name === "hub.profile.set" && (Object.hasOwn(values, "bot_nickname") || Object.hasOwn(values, "bot_description"));
   const hasSendUserInfo = name === "hub.profile.set" && Object.hasOwn(values, "send_user_info");
   const expectedUserLimit = name === "hub.users.set" && Object.hasOwn(values, "expected_override");
+  const hasMessageWindow = (name === "hub.messages.add" || name === "hub.messages.set" ||
+    name === "hub.messages.check_draft" || name === "hub.messages.preview_draft") &&
+    Object.hasOwn(values, "schedule_window");
   const changes = name === "configuration.validate" || name === "configuration.write"
     ? EDITABLE_SETTINGS.filter(key => Object.hasOwn(values, key)) : [];
   if ((name === "configuration.validate" || name === "configuration.write") && !changes.length) return null;
@@ -262,6 +297,7 @@ export function readAdminInput(input: Record<string, unknown>) {
   const trackedBan = (name === "bans.create" || name === "bans.revoke") && Object.hasOwn(values, "operation_id");
   const entries = Object.entries<Validator>({
     ...fields, ...(hasBot ? botFields : {}), ...(hasSendUserInfo ? sendUserInfoField : {}),
+    ...(hasMessageWindow ? messageWindowField : {}),
     ...(expectedUserLimit ? { expected_override: value => value === "default" || isUserLimitCount(value) } : {}),
     ...(detailedKick ? kickDetails : {}), ...(trackedBan ? optionalOperation : {}),
     ...(detailedKick && Object.hasOwn(values,"rule_reference") ? { rule_reference: text(64,0) } : {}),
@@ -273,6 +309,7 @@ export function readAdminInput(input: Record<string, unknown>) {
   const validated = values as Record<string, string>;
   if (name === "hub.users.set" && validated.scope === "global" &&
       [validated.max_users, validated.expected_override].some(value => Number(value) === 0)) return null;
+  if (hasMessageWindow && validated.interval_seconds === "0") return null;
   if (name === "hublist.entry" && !hublistEntryValue[validated.field as keyof typeof hublistEntryValue](validated.value)) return null;
   return { operation: name, values: validated, parse, writes: "writes" in operations[name] };
 }

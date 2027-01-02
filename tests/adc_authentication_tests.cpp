@@ -144,6 +144,7 @@ std::string identify(LoginHub& hub,std::uint64_t id,dc24h::users::Transport tran
 }
 void login() {
     LoginLimits limits; limits.authentication = std::make_shared<Source>();
+    limits.chat.guest_slow_mode = dc24h::chat::SlowMode::enforce;
     { LoginHub hub(limits); const auto sid = identify(hub,1,dc24h::users::Transport::adcs);
       require(hub.state(1) == ConnectionState::verify && hub.users() == 0 && !hub.authenticated_account(1));
       const auto wire = hub.output_for_write(1); require(wire.starts_with("IGPA "));
@@ -164,6 +165,11 @@ void login() {
       require(auth && auth->session_id.value() == 1 && auth->account_id.value() == 42 &&
               auth->transport == dc24h::users::Transport::adcs);
       require(hub.snapshot(1)->authentication == auth && hub.session_model(1).timeline().ready == auth->established_at);
+      const auto now = dc24h::users::Clock::now();
+      const auto chat = "BMSG " + sid + " RegisteredChat";
+      require(hub.receive(1, parse(chat), now) == dc24h::chat::Event::public_dispatch &&
+              hub.receive(1, parse(chat), now) == dc24h::chat::Event::public_dispatch);
+      require(drain(hub, 1) == chat + '\n' + chat + '\n' && hub.chat_statistics().slow_mode_limited == 0);
       hub.receive(1,parse("BINF "+sid+" NIRenamed")); require(hub.closing(1));
       require(!hub.authenticated_session(1) && !hub.snapshot(1)->authentication); }
     { LoginHub hub(limits); const auto sid = identify(hub,1,dc24h::users::Transport::adcs); (void)drain(hub,1);

@@ -92,11 +92,14 @@ public:
     // Exceptions propagate after possible partial dispatch: never blindly retry.
     [[nodiscard]] std::variant<DispatchReport, Error> dispatch(const Plan& plan, const Sink& sink) const;
     // Explicit accepted-search lifecycle. Stateless prepare/dispatch above does
-    // not register tokens. Accepted live SCH with TO uses start().
+    // not register tokens. For FSCH the caller supplies the wire-bounded
+    // extension modifiers to compare disjoint branches of the same search.
     [[nodiscard]] StartResult start(users::SessionId sender, std::string_view source, const QueryData& query,
-                                    users::TimePoint now, const Selection& selection = {}, const Audience& audience = {});
+                                    users::TimePoint now, const Selection& selection = {}, const Audience& audience = {},
+                                    std::optional<std::vector<std::string>> feature_fields = {});
     [[nodiscard]] std::variant<DispatchReport, Error, TokenError> dispatch(const ActivePlan& search, const Sink& sink, users::TimePoint now);
     [[nodiscard]] bool complete(const ActivePlan& search) noexcept;
+    void discard_empty_branch(const ActivePlan& search) noexcept;
     [[nodiscard]] std::optional<ActiveSearch> find_search(users::SessionId owner, std::string_view token, users::TimePoint now) noexcept {
         return tokens_.find(owner,token,now);
     }

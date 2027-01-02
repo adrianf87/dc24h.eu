@@ -1,5 +1,6 @@
 #include "output.hpp"
 #include "welcome.hpp"
+#include "dc24h/adc/chat_validation.hpp"
 
 namespace dc24h::adc {
 using namespace login_detail;
@@ -11,6 +12,7 @@ chat::EffectiveSettings LoginHub::chat_settings() const noexcept {
 void LoginHub::update_chat(chat::Policy policy, std::optional<std::string> welcome, const std::optional<std::string>& motd) {
     auto next_welcome = default_welcome(welcome) ? SharedHubMessageFrame{} : welcome_packet(welcome);
     auto next_motd = welcome_packet(motd);
+    auto next_plain_motd = plain_notice_packet(next_motd);
     if (policy != limits_.chat) {
         message_router_.update_policy(policy);
         limits_.chat = policy;
@@ -19,18 +21,44 @@ void LoginHub::update_chat(chat::Policy policy, std::optional<std::string> welco
     limits_.welcome_text = std::move(welcome);
     welcome_message_ = std::move(next_welcome);
     motd_message_ = std::move(next_motd);
+    plain_motd_message_ = std::move(next_plain_motd);
 }
 
-void LoginHub::route_chat(Id id, const Message& message, chat::Attempt& attempt) {
+void LoginHub::route_chat(Id id, const Message& message, users::TimePoint now, chat::Attempt& attempt) {
     auto& sender=*peers_.at(id);
     try {
         const std::string command=std::string(1,static_cast<char>(message.type))+"MSG";
         const auto refuse = [&](std::string_view code, std::string_view reason) {
             (void)enqueue(sender, localized_status(*StatusCode::parse(code), reason, command));
         };
-        const auto feature = message.type == MessageType::broadcast ? bans::Feature::public_chat : bans::Feature::private_chat;
+        const bool broadcast = message.type == MessageType::broadcast;
+        const auto feature = broadcast ? bans::Feature::public_chat : bans::Feature::private_chat;
         if (feature_restricted(sender, feature)) {
             refuse("125", "Chat is temporarily restricted for this account");
+            return;
+        }
+        const auto actor = broadcast ? authenticated_session(id) : std::nullopt;
+        const bool guest_public = broadcast && (!actor || actor->role == accounts::Role::guest);
+        const auto& policy = limits_.chat;
+        const auto interval = policy.guest_slow_mode_interval;
+        const bool within_slow_mode = guest_public && policy.guest_slow_mode != chat::SlowMode::off &&
+            sender.last_guest_public_message && now - *sender.last_guest_public_message < interval;
+        // Validate an early refusal before capturing the recipient list. Invalid and
+        // muted messages still follow the normal adapter's error precedence.
+        if (within_slow_mode && policy.guest_slow_mode == chat::SlowMode::enforce &&
+            !sender.lifecycle.chat_mute().public_chat &&
+            std::holds_alternative<MsgView>(validate_chat(chat_, sender.lifecycle.id(), message, policy))) {
+            chat::add_saturating(chat_statistics_.slow_mode_limited);
+            if (!sender.last_slow_mode_notice || now - *sender.last_slow_mode_notice >= interval) {
+                sender.last_slow_mode_notice = now;
+                try {
+                    (void)enqueue(sender, localized_status(*StatusCode::parse("100"),
+                        "Guest slow mode is active. Wait before sending another public message.", command),
+                        Completion::observe, OutputPolicy::best_effort);
+                } catch (const std::bad_alloc&) {
+                    // Dropping the optional notice leaves the refusal in effect.
+                }
+            }
             return;
         }
         const auto unavailable=[&] {
@@ -78,7 +106,12 @@ void LoginHub::route_chat(Id id, const Message& message, chat::Attempt& attempt)
             }
         } else {
             const auto& report = std::get<chat::DispatchReport>(result);
-            attempt.dispatched(message.type == MessageType::broadcast, report.queued, report.unavailable, report.refused);
+            attempt.dispatched(broadcast, report.queued, report.unavailable, report.refused);
+            if (within_slow_mode) {
+                chat::add_saturating(chat_statistics_.slow_mode_observed);
+            } else if (guest_public && report.queued != 0) {
+                sender.last_guest_public_message = now;
+            }
         }
     } catch (const std::bad_alloc&) {
         attempt.outcome(chat::Event::internal_error);

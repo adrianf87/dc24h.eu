@@ -2,6 +2,10 @@
 #include "dc24h/adc/shared_frame.hpp"
 #include "dc24h/adc/serializer.hpp"
 
+#include <algorithm>
+#include <array>
+#include <iterator>
+
 namespace dc24h::adc {
 namespace {
 SearchRoutingError convert(search::Error error) noexcept {
@@ -21,6 +25,18 @@ SearchRoutingError convert(search::TokenError error) noexcept {
     if (error == search::TokenError::inactive_search) { return SearchRoutingError::inactive_search; }
     return SearchRoutingError::invalid_message;
 }
+bool key_field(std::string_view parameter) noexcept { return parameter.starts_with("KY"); }
+
+bool extension_field(std::string_view parameter) noexcept {
+    const auto name = parameter.substr(0, 2);
+    return name == "GR" || name == "RX" || name == "EX";
+}
+
+bool search_modifier(std::string_view parameter) noexcept {
+    constexpr std::array<std::string_view, 8> decoded{"AN", "NO", "GE", "LE", "EQ", "TY", "TO", "TR"};
+    return !key_field(parameter) && !extension_field(parameter) &&
+        std::ranges::find(decoded, parameter.substr(0, 2)) == decoded.end();
+}
 } // namespace
 std::variant<RoutedSearch,SearchRoutingError> SearchRouter::prepare(users::SessionId sender, const Message& message, users::TimePoint now) {
     if (const auto error = core_.validate_sender(sender,message.source ? std::string_view(*message.source) : std::string_view{})) { return convert(*error); }
@@ -36,22 +52,62 @@ std::variant<RoutedSearch,SearchRoutingError> SearchRouter::prepare(users::Sessi
         if (!audience.target) { return SearchRoutingError::recipient_unavailable; }
     }
     // Finish frame/attempt allocations before publishing any active token.
-    auto encoded = serialize(request.message());
-    auto* wire = std::get_if<std::string>(&encoded);
-    if (!wire) { return SearchRoutingError::invalid_message; }
-    auto frame = share_frame<SearchFrame>(SearchFrame::Passkey{}, std::move(request.message_), std::move(*wire));
+    // SUDP is optional unless the sender specifically selects supporting peers.
+    RoutedSearch::Frames frames;
+    frames.grouped = request.grouped_extensions();
+    const auto& required = request.selection().required_features;
+    const bool requires_sudp = std::ranges::any_of(required, [](std::string_view name) {
+        return name == "SUDP" || name == "SUD1";
+    });
+    const bool unkeyed_allowed = !requires_sudp && std::ranges::any_of(request.message().parameters, key_field);
+    const auto prepare_frame = [](Message content) -> SharedSearchFrame {
+        auto encoded = serialize(content);
+        auto* wire = std::get_if<std::string>(&encoded);
+        if (!wire) { return {}; }
+        return share_frame<SearchFrame>(SearchFrame::Passkey{}, std::move(content), std::move(*wire));
+    };
+    if (unkeyed_allowed) {
+        auto unkeyed = request.message();
+        std::erase_if(unkeyed.parameters, key_field);
+        frames.unkeyed = prepare_frame(std::move(unkeyed));
+        if (!frames.unkeyed) { return SearchRoutingError::invalid_message; }
+    }
+    if (frames.grouped && std::ranges::find(required, "SEGA") == required.end()) {
+        auto expanded = request.message();
+        std::erase_if(expanded.parameters, extension_field);
+        for (const auto& extension : request.criteria().extensions) { expanded.parameters.emplace_back("EX").append(extension); }
+        std::size_t decoded = 0;
+        for (const auto& parameter : expanded.parameters) { decoded += parameter.size(); }
+        if (decoded <= max_sch_bytes) {
+            if (unkeyed_allowed) {
+                frames.expanded = prepare_frame(expanded);
+                std::erase_if(expanded.parameters, key_field);
+                frames.expanded_unkeyed = prepare_frame(std::move(expanded));
+            } else {
+                frames.expanded = prepare_frame(std::move(expanded));
+            }
+        }
+    }
+    frames.native = prepare_frame(std::move(request.message_));
+    if (!frames.native) { return SearchRoutingError::invalid_message; }
     auto attempt = std::make_shared<RoutedSearch::Attempt>();
     if (request.criteria().token) {
-        auto prepared = core_.start(sender,*message.source,request.criteria(),now,request.selection(),audience);
+        std::optional<std::vector<std::string>> feature_fields;
+        if (message.type == MessageType::feature) {
+            auto& modifiers = feature_fields.emplace();
+            std::ranges::copy_if(message.parameters, std::back_inserter(modifiers), search_modifier);
+        }
+        auto prepared = core_.start(sender, *message.source, request.criteria(), now, request.selection(), audience,
+            std::move(feature_fields));
         if (const auto* error = std::get_if<search::Error>(&prepared)) { return convert(*error); }
         if (const auto* error = std::get_if<search::TokenError>(&prepared)) { return convert(*error); }
         if (std::holds_alternative<search::QueryError>(prepared)) { return SearchRoutingError::invalid_message; }
-        return RoutedSearch(std::get<search::ActivePlan>(std::move(prepared)),std::move(frame),std::move(attempt));
+        return RoutedSearch(std::get<search::ActivePlan>(std::move(prepared)), std::move(frames), std::move(attempt));
     }
     auto prepared = core_.prepare(sender,*message.source,request.criteria(),request.selection(),audience);
     if (const auto* error = std::get_if<search::Error>(&prepared)) { return convert(*error); }
     if (std::holds_alternative<search::QueryError>(prepared)) { return SearchRoutingError::invalid_message; }
-    return RoutedSearch(std::get<search::Plan>(std::move(prepared)),std::move(frame),std::move(attempt));
+    return RoutedSearch(std::get<search::Plan>(std::move(prepared)), std::move(frames), std::move(attempt));
 }
 bool SearchRouter::cancel(const RoutedSearch& message) noexcept {
     const auto* active = std::get_if<search::ActivePlan>(&message.admission_);
@@ -60,12 +116,12 @@ bool SearchRouter::cancel(const RoutedSearch& message) noexcept {
 SearchDispatch SearchRouter::dispatch(const RoutedSearch& routed, const Sink& sink, users::TimePoint now) {
     // Keep the frame, token generation and attempt alive across sink calls.
     const auto message = routed;
-    if (!message.frame_ || !message.attempt_) { return SearchRoutingError::invalid_message; }
+    if (!message.frame() || !message.attempt_) { return SearchRoutingError::invalid_message; }
     if (!core_.owns(message.plan())) { return SearchRoutingError::foreign_plan; }
     if (!sink) { return SearchRoutingError::missing_sink; }
     if (message.attempt_->started) { return SearchRoutingError::already_dispatched; }
     message.attempt_->started = true;
-    const auto forward = [&](users::SessionId recipient,const search::Plan&) { return sink(recipient,message.frame_); };
+    const auto forward = [&](users::SessionId recipient,const search::Plan&) { return sink(recipient, message.frame()); };
     // Reference-wrapper construction guarantees no std::function allocation.
     const search::Core::Sink send(std::cref(forward));
     auto result = std::visit([&](const auto& admission) -> SearchDispatch {
@@ -82,7 +138,9 @@ SearchDispatch SearchRouter::dispatch(const RoutedSearch& routed, const Sink& si
         }
     },message.admission_);
     const auto* report = std::get_if<search::DispatchReport>(&result);
-    if (!report || report->queued == 0) { (void)cancel(message); }
+    if (!report || report->queued == 0) {
+        if (const auto* active = std::get_if<search::ActivePlan>(&message.admission_)) { core_.discard_empty_branch(*active); }
+    }
     return result;
 }
 } // namespace dc24h::adc

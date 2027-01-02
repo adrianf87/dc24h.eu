@@ -39,7 +39,7 @@ add_library(dc24h_configuration
 target_compile_features(dc24h_configuration PUBLIC cxx_std_20)
 target_include_directories(dc24h_configuration PUBLIC include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(dc24h_configuration PUBLIC dc24h_database dc24h_i18n
-    PRIVATE dc24h_adc dc24h_security dc24h_text OpenSSL::Crypto ws2_32)
+    PRIVATE dc24h_adc dc24h_security dc24h_text OpenSSL::Crypto nlohmann_json::nlohmann_json ws2_32)
 target_compile_options(dc24h_configuration PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
 set_target_properties(dc24h_configuration PROPERTIES CXX_EXTENSIONS OFF)
 
@@ -119,6 +119,7 @@ if(DC24H_ENABLE_DATABASE)
         src/api/accounts/active_owner.cpp
         src/api/webadmin.cpp
         src/api/webadmin/settings.cpp
+        src/api/webadmin/message_actions.cpp
         src/api/webadmin/hublist.cpp
     )
     target_link_libraries(dc24h PRIVATE dc24h_admin dc24h_bans dc24h_account_authentication)

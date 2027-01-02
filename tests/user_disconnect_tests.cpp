@@ -197,9 +197,7 @@ void shared_notice() {
 }
 
 void quota_failure_isolates_recipient() {
-    adc::LoginLimits limits;
-    limits.output_per_client = limits.output_total = 512;
-    limits.welcome_text.reset();
+    const adc::LoginLimits limits{.output_per_client = 512, .output_total = 512, .welcome_text = std::nullopt};
     adc::LoginHub hub(limits);
     const auto source = connect(hub, 1);
     connect(hub, 2, false);

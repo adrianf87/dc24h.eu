@@ -55,6 +55,9 @@ std::string chat_configuration_json(const chat::EffectiveSettings& settings) {
     flag("actions_enabled", settings.policy.actions_enabled);
     flag("welcome_enabled", settings.welcome_enabled);
     flag("motd_enabled", settings.motd_enabled);
+    json += ",\"guest_slow_mode\":{\"mode\":";
+    json += json_text(chat::slow_mode_names[static_cast<std::size_t>(settings.policy.guest_slow_mode)]);
+    json += ",\"interval_seconds\":" + std::to_string(settings.policy.guest_slow_mode_interval.count()) + '}';
     json += ",\"anti_flood\":";
     if (const auto& flood = settings.anti_flood) {
         json += "{\"max_messages_per_second\":" + std::to_string(flood->messages_per_second) +
@@ -230,7 +233,8 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
         chat_json += '\"'; chat_json += chat::statistic_names[i]; chat_json += "\":";
         chat_json += std::to_string(value.chat.values[i]);
     }
-    chat_json += '}';
+    chat_json += ",\"slow_mode_observed\":\"" + std::to_string(value.chat.slow_mode_observed) +
+        "\",\"slow_mode_limited\":\"" + std::to_string(value.chat.slow_mode_limited) + "\"}";
     std::string kick_json="{";
     for(std::size_t i=0;i<admin::kick_statistic_names.size();++i){
         if(i){kick_json+=',';}kick_json+='"';kick_json+=admin::kick_statistic_names[i];kick_json+="\":\"";
@@ -251,6 +255,9 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
     return json + ",\"server\":{\"product_id\":\"dc24h\",\"name\":\"dc24h.eu\",\"version\":\"" +
         std::string(dc24h::version) + "\"" +
         (value.instance_id.empty() ? std::string{} : ",\"instance_id\":" + json_text(value.instance_id)) +
+        (value.adcs_keyprint ? ",\"adcs_keyprint\":" + json_text(std::string(adcs::keyprint_prefix).append(
+            value.adcs_keyprint->data(), value.adcs_keyprint->size())) : std::string{}) +
+        (value.pinned_adcs_url.empty() ? std::string{} : ",\"pinned_adcs_url\":" + json_text(value.pinned_adcs_url)) +
         (value.hub_name.empty() ? std::string{} : ",\"hub_name\":" + json_text(value.hub_name) +
             ",\"hub_name_editable\":" + (value.hub_name_editable ? "true" : "false") +
             ",\"hub_description\":" + json_text(value.hub_description) + ",\"hub_topic\":" + json_text(value.hub_topic) +

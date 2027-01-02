@@ -2,6 +2,10 @@
 
 **Managed renewal:** The Ubuntu deployment supports reloading the certificate and key on the running hub through its private Unix API. New connections use the validated replacement, and active connections retain their established TLS state. [Automatic TLS renewal](TLS_AUTO_RENEWAL.md)
 
+The local WebAdmin shows the keyprint of the leaf certificate used for new ADCS connections. Set `[hublist.identity] address` to the public `adcs://` endpoint serving this certificate to show a matching pinned connection link. The published keyprint changes with a successful TLS reload. Update saved pinned links when the certificate changes. [ADC-EXT KEYP](https://adc.sourceforge.io/ADC-EXT.html#_keyp_certificate_substitution_protection_in_conjunction_with_adcs) · [API status](API_ENDPOINTS.md)
+
+In a loopback rehearsal, ncdc logged in with the link returned by the API before certificate rotation and with the updated link afterward. A connection using the old link stopped at the keyprint change prompt. The original session stayed connected and sent a message after the TLS reload.
+
 **alpha-0.9.5 TLS security:** The hub checks the leaf before listen and limits the listener to TLS 1.2 and 1.3 AEAD. Clients still check the name and the trust chain. [ADCS certificate and cipher policy](TLS_SECURITY.md)
 
 **Public Stage I client-trust clarification:** CA/hostname verification and explicitly trusted ADC KEYP SHA-256 certificate pinning are distinct client authentication modes. In particular, ncdc with a trusted `?kp=SHA256/...` may accept a certificate without a SAN matching the connection URL; the hub cannot infer whether a client checked the name. See the [Debian 13/ncdc acceptance matrix](PUBLIC_STAGE_I_NCDC.md). Public use still requires a separately approved certificate identity and deployment policy.

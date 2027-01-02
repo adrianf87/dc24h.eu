@@ -76,10 +76,12 @@ try {
   await page.getByRole("link", { name: "Overview", exact: true }).click();
   await expect(page.getByTestId("user-statistics").locator(".metric-value")).toHaveText(["2", "2", "2", "0"]);
   assert.deepEqual(snapshot.chat, { received: 5, public_dispatches: 1, private_dispatches: 2,
-    rejected: 2, flood_limited: 0, errors: 0, queued: 5, unavailable: 0, refused: 0 });
+    rejected: 2, flood_limited: 0, errors: 0, queued: 5, unavailable: 0, refused: 0,
+    slow_mode_observed: "0", slow_mode_limited: "0" });
   assert.deepEqual(snapshot.chat_configuration, {
     max_text_bytes: 64, public_enabled: true, private_enabled: true, actions_enabled: true,
     welcome_enabled: true, motd_enabled: false,
+    guest_slow_mode: { mode: "off", interval_seconds: 5 },
     anti_flood: { max_messages_per_second: 5, message_burst: 10, max_bytes_per_second: 32768, byte_burst: 131072 },
   });
   assert.ok(!(await status.text()).includes("WebChatSecret"));
@@ -97,7 +99,7 @@ try {
   });
   await page.getByRole("link", { name: "Chat", exact: true }).click();
   await expect(page.getByTestId("chat-details").locator(".metric-value"))
-    .toHaveText(["5", "1", "2", "2", "0", "0", "5", "0", "0"]);
+    .toHaveText(["5", "1", "2", "2", "0", "0", "0", "0", "5", "0", "0"]);
   const chatSettings = page.getByTestId("chat-configuration");
   await expect(chatSettings.getByRole("heading", { name: "Effective chat settings" })).toBeVisible();
   await expect(chatSettings.getByText("64", { exact: true })).toBeVisible();

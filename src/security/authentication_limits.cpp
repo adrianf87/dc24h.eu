@@ -75,6 +75,10 @@ bool AuthenticationLimiter::admit_ip(AuthenticationAddress peer,Clock::time_poin
     if (!global_) { global_ = fresh(limits_.attempts_per_second,second,now); }
     refill(*global_,limits_.attempts_per_second,second,now);
     if (global_->credits < units(second)) { return false; }
+    // Keep the full address for CIDR checks and mask only the limiter's copy.
+    if (peer.bytes_.front() == 6) {
+        std::fill(peer.bytes_.begin() + 1 + 8, peer.bytes_.end(), 0);
+    }
     auto found = ips_.find(peer);
     if (found == ips_.end()) {
         if (ips_.size() >= limits_.max_tracked_ips) { return false; }

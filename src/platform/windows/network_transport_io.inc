@@ -240,12 +240,12 @@
         std::stop_token stop) {
         auto options = settings.database;
         options.shutdown = stop;
-        auto profile = settings.editable_profile ? api::hub_profile_handler(settings.editable_profile, options) : api::AccountHandler{};
+        const api::LiveHubCall live = [&kick, stop](auto action) { return kick.request(std::move(action), stop); };
+        auto profile = settings.editable_profile ? api::hub_profile_handler(settings.editable_profile, options, live) : api::AccountHandler{};
         auto hublist = settings.editable_hublist ? api::hublist_handler(settings.editable_hublist, options, [registrar] {
             return registrar ? registrar->status() : nullptr;
         }) : api::AccountHandler{};
-        auto moderation = api::stage4_kick_handler(options, status.moderation_instance,
-            [&kick, stop](auto action) { return kick.request(std::move(action), stop); },
+        auto moderation = api::stage4_kick_handler(options, status.moderation_instance, live,
             [&status] {
                 std::lock_guard lock(status.mutex);
                 return status.ban_degraded;

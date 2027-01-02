@@ -37,6 +37,7 @@ public:
     [[nodiscard]] static std::variant<FeatureFilter, FeatureError> create(const Selection& selection);
     [[nodiscard]] const Selection& selection() const noexcept;
     [[nodiscard]] bool matches(std::span<const std::string> advertised) const noexcept;
+    [[nodiscard]] bool disjoint_with(const FeatureFilter& other) const noexcept;
 private:
     struct Rule {
         std::uint32_t code;

@@ -2,6 +2,10 @@
 
 **Zarządzane odnawianie:** Wdrożenie Ubuntu pozwala wczytać certyfikat i klucz w działającym hubie przez prywatne API Unix. Nowe połączenia używają zweryfikowanego certyfikatu, a zestawione zachowują swój stan TLS. [Automatyczne odnawianie TLS](TLS_AUTO_RENEWAL.md)
 
+Lokalny WebAdmin pokazuje odcisk certyfikatu liścia używanego do nowych połączeń ADCS. Ustaw `[hublist.identity] address` na publiczny adres `adcs://`, który prezentuje ten certyfikat, żeby panel wyświetlił również link z odciskiem. Odcisk zmienia się po udanym przeładowaniu TLS. Po wymianie certyfikatu zaktualizuj zapisane linki z odciskiem. [ADC-EXT KEYP](https://adc.sourceforge.io/ADC-EXT.html#_keyp_certificate_substitution_protection_in_conjunction_with_adcs) · [Stan API](API_ENDPOINTS.md)
+
+W lokalnej próbie ncdc zalogował się przez link zwrócony przez API przed wymianą certyfikatu i przez nowy link po wymianie. Próba nowego połączenia ze starym linkiem zatrzymała się na komunikacie o zmianie odcisku. Pierwsza sesja pozostała połączona i wysłała wiadomość po przeładowaniu TLS.
+
 **alpha-0.9.5 Bezpieczeństwo TLS:** Hub sprawdza certyfikat liścia przed nasłuchem i ogranicza nasłuch do TLS 1.2 i 1.3 AEAD. Klient nadal sprawdza nazwę i łańcuch zaufania. [Polityka certyfikatu i szyfrów ADCS](TLS_SECURITY.md)
 
 **Uściślenie Etapu I publicznego wdrożenia:** weryfikacja CA/nazwy hosta i jawne przypięcie odcisku SHA-256 certyfikatu w ADC KEYP są różnymi trybami zaufania klienta. W szczególności ncdc ze świadomie zaufanym `?kp=SHA256/...` może zaakceptować certyfikat bez SAN zgodnego z adresem URL; hub nie jest w stanie stwierdzić, czy klient sprawdził nazwę. Zobacz [macierz odbioru Debian 13/ncdc](PUBLIC_STAGE_I_NCDC.md). Publiczne użycie wymaga osobnego zatwierdzenia tożsamości certyfikatu i zasad wdrożenia.

@@ -112,6 +112,38 @@ void lifetime_features_and_tokens() {
     require(threw && std::get<SearchRoutingError>(router.dispatch(throwing,[](auto,const auto&){return true;},users::TimePoint{}+1s))==SearchRoutingError::already_dispatched &&
         router.cancel(throwing),"Thrown sink retried or lost explicit cleanup");
 }
+void feature_partitions_share_a_bounded_window() {
+    users::SessionManager sessions(2);
+    add(sessions, 1, 3, {"TST1", "TST2", "TST3", "TST4"});
+    search::Core core(sessions, {1, 1, 1s});
+    SearchRouter router(core);
+    const auto request = [](unsigned mask) {
+        std::string wire = "FSCH AAAB ";
+        for (unsigned bit = 0; bit < 4; ++bit) {
+            wire += (mask & (1U << bit)) ? '+' : '-';
+            wire += "TST" + std::to_string(bit + 1);
+        }
+        return wire + " ANsame TOpartition";
+    };
+    const auto initial = prepared(router, request(15));
+    const auto send = [](auto, const auto&) { return true; };
+    require(std::get<search::DispatchReport>(router.dispatch(initial, send, {})).queued == 1,
+        "Initial feature branch did not queue to its matching recipient");
+    const auto token = core.find_search(id(1), "partition", {});
+    for (unsigned mask = 8; mask < 15; ++mask) {
+        const auto now = users::TimePoint{} + 500ms;
+        const auto sibling = prepared(router, request(mask), now);
+        require(std::get<search::DispatchReport>(router.dispatch(sibling, send, now)).queued == 0,
+            "A disjoint branch reached the earlier recipient");
+        require(core.tracked_searches() == 1 && core.find_search(id(1), "partition", now) == token,
+            "An empty sibling branch removed or replaced the active search");
+    }
+    require(std::get<SearchRoutingError>(router.prepare(id(1), parse(request(7)), users::TimePoint{} + 500ms)) ==
+        SearchRoutingError::duplicate_token, "The ninth feature branch exceeded the token's partition budget");
+    require(!core.find_search(id(1), "partition", users::TimePoint{} + 1s),
+        "Appending a feature branch extended the original expiry");
+}
+
 void multipage_and_faults() {
     users::SessionManager sessions(300); for (std::uint64_t n=1;n<=270;++n) { add(sessions,n); }
     add(sessions,271,2); search::Core core(sessions); SearchRouter router(core);
@@ -269,7 +301,8 @@ void aggregate_queue_refusal_releases_token() {
 }
 } // namespace
 int main() {
-    try { scopes_and_wire(); lifetime_features_and_tokens(); multipage_and_faults(); dispatch_keeps_original_frame_and_token();
+    try { scopes_and_wire(); lifetime_features_and_tokens(); feature_partitions_share_a_bounded_window();
+        multipage_and_faults(); dispatch_keeps_original_frame_and_token();
         queues_and_slow_recipient(); aggregate_queue_refusal_releases_token();
         search_diagnostic_allocation_is_peer_local(); closing_owner_releases_searches();
         closing_recipient_discards_unexposed_search();

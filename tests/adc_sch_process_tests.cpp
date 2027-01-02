@@ -153,6 +153,113 @@ void validation_recovery_and_privacy(const std::string& binary, const std::strin
     expect_private_values_absent(fixture.hub.status().dump(), {"SchPrivateSecret", "PrivateSchToken", test_tth});
     expect_private_values_absent(fixture.hub.stop(), {"SchPrivateSecret", "PrivateSchToken", "GEbad", test_tth, fixture.hub.secret});
 }
+void sudp_transport_boundary(const std::string& binary, const std::string& openssl) {
+    SearchFixture fixture(binary, openssl, true);
+    auto secure = fixture.hub.connect(true);
+    secure->login("SecureRecipient", 3);
+    const auto& source = fixture.source;
+    const auto& plain = fixture.observer;
+    expect_prefix(*source, "BINF " + secure->sid + ' ');
+    expect_prefix(*plain, "BINF " + secure->sid + ' ');
+
+    const auto presence = [&](const std::unique_ptr<AdcPeer>& peer, const std::string& fields) {
+        const auto update = "BINF " + peer->sid + ' ' + fields;
+        peer->send(update);
+        for (auto* receiver : {source.get(), plain.get(), secure.get()}) {
+            expect_line(*receiver, update);
+        }
+    };
+    // ncdc can send KY over ADCS without announcing SUDP in SUP or INF.
+    presence(plain, "SUSUD1,SUDP");
+
+    const std::string fixture_key = "JBSWY3DPEHPK3PXPJBSWY3DPEA";
+    const auto search = "BSCH " + source->sid + " ANPrivateSearch";
+    plain->send("BSCH " + plain->sid + " ANPrivateSearch KY" + fixture_key);
+    expect_line(*plain, R"(ISTA 125 SUDP\ssearch\srequires\sADCS FCBSCH)");
+
+    const auto direct = [&](const AdcPeer& recipient) {
+        return "DSCH " + source->sid + ' ' + recipient.sid + " ANPrivateSearch";
+    };
+    for (auto* peer : {plain.get(), secure.get()}) {
+        source->send(direct(*peer) + " KY" + fixture_key);
+        expect_line(*peer, direct(*peer));
+    }
+    presence(secure, "SUSUD1");
+
+    source->send(search + " KY" + fixture_key);
+    expect_line(*secure, search + " KY" + fixture_key);
+    expect_line(*plain, search);
+    expect_line(*source, search);
+
+    source->send(direct(*secure) + " KY" + fixture_key);
+    expect_line(*secure, direct(*secure) + " KY" + fixture_key);
+    const auto required = "FSCH " + source->sid + " +SUD1 ANPrivateSearch KY" + fixture_key;
+    source->send(required);
+    expect_line(*secure, required);
+
+    // Every receiver sees the next ordinary frame in order. A plaintext peer
+    // must not see the feature broadcast, even when it claims support.
+    const auto base = "BSCH " + source->sid + " ANOrdinarySearch";
+    source->send(base);
+    for (auto* receiver : {source.get(), plain.get(), secure.get()}) {
+        expect_line(*receiver, base);
+    }
+
+    for (const auto& parameters : {std::string("KYshort"), "KY" + fixture_key + " KY" + fixture_key,
+                                   "KY" + fixture_key.substr(0, 25) + 'B'}) {
+        source->send("BSCH " + source->sid + " ANPrivateSearch " + parameters);
+        expect_line(*source, R"(ISTA 100 Invalid\ssearch\squery FCBSCH)");
+    }
+    expect_private_values_absent(fixture.hub.status().dump(), {fixture_key, "PrivateSearch"});
+    expect_private_values_absent(fixture.hub.stop(), {fixture_key, "PrivateSearch"});
+}
+
+void sega_compatibility(const std::string& binary, const std::string& openssl) {
+    SearchFixture fixture(binary, openssl, true);
+    auto grouped = fixture.hub.connect(true);
+    grouped->login("GroupedRecipient", 3);
+    auto& source = *fixture.source;
+    auto& plain = *fixture.observer;
+    expect_prefix(source, "BINF " + grouped->sid + ' ');
+    expect_prefix(plain, "BINF " + grouped->sid + ' ');
+    const auto advertise = "BINF " + grouped->sid + " SUSEGA,SUD1";
+    grouped->send(advertise);
+    for (auto* peer : {&source, &plain, grouped.get()}) { expect_line(*peer, advertise); }
+
+    const std::string key = "JBSWY3DPEHPK3PXPJBSWY3DPEA";
+    const std::string extensions = " EXape EXflac EXm4a EXmid EXmpc EXogg EXopus EXra EXwav EXwma";
+    const auto base_search = "BSCH " + source.sid + " ANPrivateMusic TOGroupedBroadcast";
+    const auto compressed = base_search + " GR1 RXMP3 EXopus KY" + key;
+    source.send(compressed);
+    expect_line(*grouped, compressed);
+    expect_line(source, base_search + extensions);
+    expect_line(plain, base_search + extensions);
+
+    const auto paired = "FSCH " + source.sid;
+    const std::string criteria = " ANPrivateMusic TOPairedToken NT1700000000";
+    const auto first = paired + " +SEGA" + criteria + " GR1 RXMP3 EXopus";
+    const auto second = paired + " -SEGA" + criteria + extensions + " EXaac";
+    source.send(first);
+    expect_line(*grouped, first);
+    source.send(paired + " -SEGA ANPrivateMusic TOPairedToken NT1800000000" + extensions);
+    expect_line(source, R"(ISTA 100 Search\stoken\salready\sactive FCFSCH)");
+    source.send(second);
+    expect_line(source, second);
+    expect_line(plain, second);
+    source.send(second);
+    expect_line(source, R"(ISTA 100 Search\stoken\salready\sactive FCFSCH)");
+
+    for (auto* peer : {&plain, grouped.get()}) {
+        const auto reply = "DRES " + peer->sid + ' ' + source.sid + " FN/music.flac SI1 TR" + test_tth + " TOPairedToken";
+        peer->send(reply);
+        expect_line(source, reply);
+    }
+    const auto fence = "BSTA " + source.sid + " 000 SegaFence";
+    source.send(fence);
+    for (auto* peer : {&source, &plain, grouped.get()}) { expect_line(*peer, fence); }
+    expect_private_values_absent(fixture.hub.status().dump(), {key, "PrivateMusic", "PairedToken"});
+    expect_private_values_absent(fixture.hub.stop(), {key, "PrivateMusic", "PairedToken"});
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -165,6 +272,8 @@ int main(int argc, char** argv) {
             std::cout << (encrypted ? "ADCS" : "ADC") << " search validation" << std::endl;
             validation_recovery_and_privacy(argv[1], argv[2], encrypted);
         }
+        sudp_transport_boundary(argv[1], argv[2]);
+        sega_compatibility(argv[1], argv[2]);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

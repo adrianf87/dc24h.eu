@@ -2,6 +2,8 @@
 #include "dc24h/adc/identity_hash.hpp"
 #include "dc24h/adc/serializer.hpp"
 
+#include <algorithm>
+#include <array>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -186,6 +188,159 @@ void live_hublist_totals() {
     hub.disconnect(1, false);
     expect(0, 0, 0);
 }
+
+void localized_announcements() {
+    auto options = LoginLimits{};
+    std::vector<std::string> lookups;
+    options.locate_user = [&](const std::string& address) {
+        lookups.push_back(address);
+        UserLocation location;
+        if (address == "127.0.0.1" || address == "127.0.0.2") { location.country_code = "PL"; }
+        if (address == "127.0.0.3" || address == "127.0.0.4") { location.country_code = "GB"; }
+        return location;
+    };
+    using namespace dc24h::hub;
+    const MessageAction rule{"+news", "news_%[CC].txt", "", "", dc24h::accounts::Role::guest,
+        dc24h::accounts::Role::owner, broadcast | localized_broadcast | optional_broadcast | substitute};
+    options.hub_profile.message_actions = std::make_shared<const MessageActions>(MessageActions{{rule.command,
+        {rule, {{"PL", "Wiadomość %[NICK] [%[IP]]"}, {"XX", "News %[NICK] [%[IP]]"}}}}});
+
+    LoginHub hub(options);
+    const auto one = handshake(hub, 1, "127.0.0.1");
+    const auto two = handshake(hub, 2, "127.0.0.2");
+    const auto three = handshake(hub, 3, "127.0.0.3");
+    const auto four = handshake(hub, 4, "127.0.0.4");
+    hub.receive(1, identity(one, 1, "First"));
+    hub.receive(2, identity(two, 2, "Second"));
+    hub.receive(3, identity(three, 3, "Third"));
+    hub.receive(4, identity(four, 4, "Muted"));
+    for (unsigned id = 1; id <= 4; ++id) { drain(hub, id); }
+    for (unsigned id = 1; id <= 3; ++id) { drain(hub, id); }
+    hub.receive(4, parse("BMSG " + four + R"( !hubinfo\snotices\soff\s+news)"));
+    drain(hub, 4);
+    lookups.clear();
+
+    hub.receive(1, parse("BMSG " + one + " +news"));
+    const auto polish = hub.output_for_write(1);
+    require(polish == "IMSG Wiadomość\\sFirst\\s[]\n" && polish.data() == hub.output_for_write(2).data(),
+        "Country variant was delivered incorrectly or encoded more than once");
+    require(hub.output_for_write(3) == "IMSG News\\sFirst\\s[]\n", "Missing country variant did not use XX");
+    require(hub.output(4).empty() && std::ranges::find(lookups, "127.0.0.4") == lookups.end(),
+        "Muted recipient was looked up or received a localized announcement");
+    for (unsigned id = 1; id <= 3; ++id) { drain(hub, id); }
+
+    using namespace std::chrono_literals;
+    const auto snoozing = dc24h::users::Clock::now() + 20s;
+    hub.receive(2, parse("BMSG " + two + R"( !hubinfo\snotices\ssnooze\s1)"), snoozing);
+    drain(hub, 2);
+    hub.receive(1, parse("BMSG " + one + " +news"), snoozing + 1s);
+    require(hub.output(2).empty(), "Snoozed recipient received an optional announcement");
+    drain(hub, 1);
+    drain(hub, 3);
+    hub.receive(1, parse("BMSG " + one + " +news"), snoozing + 1min);
+    require(hub.output(2) == "IMSG Wiadomość\\sFirst\\s[]\n", "Expired snooze continued suppressing announcements");
+    require(hub.output(4).empty(), "A different recipient's snooze changed an individual mute");
+    for (unsigned id = 1; id <= 3; ++id) { drain(hub, id); }
+
+    auto fallback_profile = options.hub_profile;
+    auto actions = *fallback_profile.message_actions;
+    actions.at(rule.command).files.erase("PL");
+    fallback_profile.message_actions = std::make_shared<const MessageActions>(std::move(actions));
+    hub.update_hub_profile(fallback_profile);
+    lookups.clear();
+    hub.receive(1, parse("BMSG " + one + " +news"), snoozing + 90s);
+    require(hub.output(2) == "IMSG News\\sFirst\\s[]\n" && lookups.empty(), "Fallback-only broadcast looked up recipient countries");
+}
+
+void scheduled_announcement_window() {
+    using namespace std::chrono;
+    using namespace dc24h::hub;
+    const auto midnight = sys_days{2027y / January / 2};
+    const auto overnight = parse_message_schedule_window("22:00-02:00");
+    require(overnight && overnight->wait_at(midnight + 2h - 1s) == 0s &&
+        overnight->wait_at(midnight + 2h) == 20h && overnight->wait_at(midnight + 22h) == 0s,
+        "Cross-midnight window boundaries are incorrect");
+    require(!parse_message_schedule_window("25:00-02:00") && !parse_message_schedule_window("02:00-02:00"),
+        "Invalid daily windows were accepted");
+    const auto selected_days = parse_message_schedule_window("22:00-03:00@FR,MO");
+    require(selected_days && message_schedule_spec(*selected_days) == "22:00-03:00@MO,FR" &&
+        selected_days->wait_at(midnight + 3h - 1s) == 0s && selected_days->wait_at(midnight + 3h) == 67h,
+        "A selected overnight window did not follow its opening weekday");
+    require(!parse_message_schedule_window("08:00-09:00@MO,MO") &&
+        !parse_message_schedule_window("08:00-09:00@MO,") && !parse_message_schedule_window("08:00-09:00@"),
+        "An invalid weekday selection was accepted");
+
+    LoginLimits limits;
+    const MessageAction rule{.command = "+hours", .definition = "Scheduled notice", .description = {}, .sender = {},
+        .flags = inline_text | broadcast, .interval_seconds = 10, .schedule_window = parse_message_schedule_window("08:00-09:00@SA")};
+    limits.hub_profile.message_actions = std::make_shared<const MessageActions>(MessageActions{{rule.command, {rule, {}}}});
+    LoginHub hub(limits);
+    const auto first_poll = dc24h::users::Clock::now();
+    const auto start = first_poll + dc24h::users::Clock::duration{1};
+    const auto wall = midnight + 8h - 20s;
+    // The steady clock may advance while a coarser wall clock shows the same sample.
+    hub.poll_message_actions(first_poll, wall);
+    const auto sid = handshake(hub, 1);
+    hub.receive(1, identity(sid, 1, "First"));
+    drain(hub, 1);
+    const auto& rule_source = limits.hub_profile.message_actions->at(rule.command);
+    hub.poll_message_actions(start, wall);
+    require(hub.message_action_status(rule_source, start, wall).next_run == 20s,
+        "Status did not report the first permitted send time");
+    hub.poll_message_actions(start + 10s, wall + 10s);
+    require(hub.output(1).empty(), "Scheduled announcement ran outside its window");
+    hub.poll_message_actions(start + 20s, wall + 20s);
+    require(drain(hub, 1) == std::vector<std::string>{"IMSG Scheduled\\snotice\n"}, "Timer missed its window opening");
+    hub.poll_message_actions(start + 50s, wall + 50s);
+    hub.poll_message_actions(start + 50s, wall + 50s);
+    const auto status = hub.message_action_status(rule_source, start + 50s, wall + 50s);
+    require(drain(hub, 1) == std::vector<std::string>{"IMSG Scheduled\\snotice\n"} && status.executions == 2 &&
+        status.next_run == 10s, "Timer replayed missed executions or lost its interval");
+    const auto next_day = 24h + 20s;
+    hub.poll_message_actions(start + next_day, wall + next_day);
+    require(hub.output(1).empty() && hub.message_action_status(rule_source, start + next_day, wall + next_day).next_run == days(6),
+        "A weekday timer ran on a closed day or predicted the wrong next day");
+}
+
+void announcement_delivery_failures() {
+    using namespace dc24h::hub;
+    LoginLimits limits;
+    limits.chat.max_text_bytes = 40;
+    limits.locate_user = [](const std::string& address) {
+        UserLocation location;
+        constexpr std::array countries{"PL", "GB", "DE", "US"};
+        location.country_code = countries.at(static_cast<std::size_t>(address.back() - '1'));
+        return location;
+    };
+    const MessageAction rule{.command = "+news", .definition = "news_%[CC].txt", .description = {}, .sender = {},
+        .flags = broadcast | localized_broadcast | substitute};
+    limits.hub_profile.message_actions = std::make_shared<const MessageActions>(MessageActions{{rule.command,
+        {rule, {{"PL", std::string(45, 'x')}, {"DE", "%[IP]"}, {"US", "News"}}}}});
+
+    LoginHub hub(limits);
+    const auto one = handshake(hub, 1, "127.0.0.1");
+    hub.receive(1, identity(one, 1, "Test1"));
+    drain(hub, 1);
+    for (unsigned id = 2; id <= 4; ++id) {
+        const auto sid = handshake(hub, id, "127.0.0." + std::to_string(id));
+        hub.receive(id, identity(sid, id, "Test" + std::to_string(id)));
+        drain(hub, id);
+    }
+    for (unsigned id = 1; id <= 3; ++id) { drain(hub, id); }
+    const auto now = dc24h::users::Clock::now();
+    hub.receive(1, parse("BMSG " + one + " +news"), now);
+    require(drain(hub, 4) == std::vector<std::string>{"IMSG News\n"}, "Working country variant did not reach its recipient");
+    const auto status = hub.message_action_status(limits.hub_profile.message_actions->at(rule.command), now);
+    require(status.last_run && status.last_run->completed && status.last_run->eligible == 4 && status.last_run->queued == 1,
+        "Delivery failures changed the last run totals");
+    const auto& failures = status.last_run->failures;
+    require(failures[static_cast<std::size_t>(MessageDeliveryFailure::missing_source)] == 1 &&
+        failures[static_cast<std::size_t>(MessageDeliveryFailure::invalid_message)] == 1 &&
+        failures[static_cast<std::size_t>(MessageDeliveryFailure::chat_policy)] == 1 &&
+        failures[static_cast<std::size_t>(MessageDeliveryFailure::output_rejected)] == 0,
+        "Delivery diagnostics did not distinguish file, template and chat failures");
+}
+
 void rejection() {
     LoginHub hub;
     const auto one=handshake(hub,1);
@@ -316,7 +471,13 @@ int main() {
         updated_roster_limits(); nickname_update_policy();
         snapshot_roster(); nickname_reuse_during_welcome(); late_nickname_reuse_during_welcome(); closing_member(); global_output_pressure();
         presence_reclaims_multiple_backlogs(); localized_greeting_boundary(); command_bot_roster(); inf_diagnostics();
+        private_network_diagnostics();
+        localized_announcements();
+        scheduled_announcement_window();
+        announcement_delivery_failures();
         pending_login_uses_current_hub_profile(); welcome_topic_under_queue_pressure();
+        hub_failover_publication();
+        plain_notice_preference();
         std::cout << "PASS: streamed guest login, queue bounds, registry and INF diagnostics\n";
     }
     catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }

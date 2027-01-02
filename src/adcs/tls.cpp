@@ -1,4 +1,5 @@
 #include "dc24h/adcs/tls.hpp"
+#include "certificate_keyprint.hpp"
 
 #include <openssl/err.h>
 #include <openssl/evp.h>

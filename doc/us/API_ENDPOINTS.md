@@ -42,6 +42,10 @@ Build 54 returns decimal strings in `monitoring` for `tracked_ips`, `tracked_ipv
 
 The optional `chat_configuration` object in `/api/v1/status` describes the policy applied in the reactor observation. `max_text_bytes` is an integer. The `public_enabled`, `private_enabled`, `actions_enabled`, `welcome_enabled` and `motd_enabled` fields are booleans. `anti_flood` contains the four numeric `[chat]` budget keys or is `null` when the guard is disabled. [Chat configuration](CHAT_CONFIGURATION.md)
 
+`chat_configuration.guest_slow_mode` contains the `mode` and numeric `interval_seconds`. `chat.slow_mode_observed` and `chat.slow_mode_limited` are decimal strings with counts since startup. They record simulated and enforced refusals respectively.
+
+`server.adcs_keyprint` contains the leaf certificate keyprint for new ADCS connections. It uses `SHA256/` and 52 Base32 characters. `server.pinned_adcs_url` appears when an ADCS address is configured in the hublist identity and the resulting address fits that format. Both values use the same active TLS context. [ADCS certificates](ADCS_TLS.md)
+
 The Unix API accepts `application/x-www-form-urlencoded` with `name` for a rename or all three fields for a profile update. The name can contain up to 64 UTF-8 bytes. The single-line `description` and `topic` can contain up to 256 UTF-8 bytes each and can be empty. The hub saves the change and sends it to connected ADC and ADCS clients.
 
 The Stage IV WebAdmin uses `POST /stage4/v1/admin` with operation `hub.profile.set` and the three profile fields. Operation `hub.name.set` accepts `name`. Both require a WebAdmin session, its CSRF token and the configuration permission.
@@ -85,6 +89,21 @@ Send `{"operation":"session.idle.get"}` or `{"operation":"session.idle.set","sec
 Use `hub.language.get` or `hub.language.set` at the same public endpoint to read or change the hub's message language. Send `code` with a two-letter lowercase language pack code for writes. Both operations require `configuration.manage` and return `code`, `available` and `editable` under `data`. The private live hub endpoint is `POST /api/v1/stage4/hub/language` with the same operation and a session digest. [Hub commands](HUB_COMMANDS.md#hub-language)
 
 Send `hub.welcome.get` or `hub.welcome.set` with `role` to `POST /stage4/v1/admin`. A write also supplies `message` and the value reviewed in `expected`. Use an empty string in either field to represent the general welcome. A stale write returns 409. Both operations require `configuration.manage` and return `data.role`, `data.message` (text or `null`) and `data.editable`. The private live endpoint uses the same fields as a form with a session digest at `POST /api/v1/stage4/hub/welcome`. [Welcome by role](HUB_COMMANDS.md#welcome-by-role)
+
+Message actions use `POST /stage4/v1/admin` with session CSRF validation and the `configuration.manage` permission. The private endpoint `POST /api/v1/stage4/hub/messages` accepts form fields and a session digest. `hub.messages.list` returns the rules, revision, editability and commands with unavailable server files. Use the latest revision wherever an operation accepts `expected`. A conflict returns 409.
+
+| Operation | Fields and result |
+| --- | --- |
+| `hub.messages.add`, `hub.messages.set` | `command`, `definition`, `description`, `sender`, `minimum`, `maximum`, `flags`, `interval_seconds`, `expected` and optional UTC `schedule_window` such as `08:00-22:00` or `08:00-22:00@MO,WE` |
+| `hub.messages.delete`, `hub.messages.pause`, `hub.messages.resume`, `hub.messages.reload_source` | `command` and `expected` |
+| `hub.messages.copy` | `source`, `command` and `expected` |
+| `hub.messages.check` | `command` for the saved template and loaded files |
+| `hub.messages.check_draft` | Rule definition fields through `interval_seconds`, plus optional `schedule_window`. Validates the draft and reads the files currently on disk |
+| `hub.messages.preview_draft` | Same fields as `hub.messages.check_draft`. Returns `command` and the draft `message` rendered with live hub data and the default file, or null when unavailable |
+| `hub.messages.status` | `command` and `expected`. Returns live schedule and cooldown in seconds, audience counts, the last run with delivery failures by reason, and cumulative delivery counters as decimal strings |
+| `hub.messages.preview` | `command`, `expected`, `topic` and `country`. An empty `topic` uses the current topic. An empty `country` uses the default file. The result contains `command` and `message`, with a null message when the preview is unavailable |
+
+Template checks return `command`, `warnings`, `truncated` and a `source` inventory with `kind`, `available` and `countries`. Each warning has `code`, `field`, and `variable`, with `country` for a country file or the `XX` fallback. Checks return up to 24 warnings. A true `truncated` indicates more warnings. A preview from a country file also returns the `file_variant` it used. [Hub message actions](HUB_COMMANDS.md#hub-message-actions)
 
 alpha-0.8.11 adds a `dashboard` object on this same response. Its fixed fields and the WebAdmin page are specified in [WebAdmin Dashboard](WEBADMIN_DASHBOARD.md). The JSON example above is the alpha-0.4.4 shape and does not list later objects.
 

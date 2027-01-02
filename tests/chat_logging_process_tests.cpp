@@ -24,7 +24,8 @@ Json wait_for_statistics(const AdcHub& hub, const Json& expected) {
             matched = matched && stats.at(field.key()) == field.value();
         }
         if (matched) {
-            require(stats.size() == fields.size(), "Unexpected chat statistics fields");
+            require(stats.size() == fields.size() + 2 && stats.at("slow_mode_observed") == "0" &&
+                stats.at("slow_mode_limited") == "0", "Unexpected chat statistics fields or slow-mode totals");
             for (const auto field : fields) {
                 require(stats.at(field).is_number_unsigned(), "Invalid chat statistic");
             }

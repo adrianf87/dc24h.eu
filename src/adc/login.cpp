@@ -22,7 +22,8 @@ LoginHub::LoginHub(LoginLimits limits, logging::EventSink* logger, TransportObse
     }), kick_core_(sessions_,limits.roles), mute_core_(sessions_,limits.roles), search_(sessions_,limits.search.tokens), search_router_(search_), result_router_(search_), transfers_(sessions_,limits.transfers,this), connection_router_(transfers_), status_router_(sessions_), chat_(sessions_), message_router_(chat_,limits.chat), hub_messages_(sessions_),
     welcome_message_(default_welcome(limits.welcome_text) ? SharedHubMessageFrame{} : welcome_packet(limits.welcome_text)),
     role_welcome_messages_(role_welcome_packets(limits.hub_profile.role_welcomes)), motd_message_(welcome_packet(limits.motd_text)),
-    topic_message_(topic_packet(limits.hub_profile)), user_list_(sessions_), user_login_(sessions_), inf_updates_(sessions_), user_disconnect_(sessions_) {
+    plain_motd_message_(plain_notice_packet(motd_message_)), topic_message_(topic_packet(limits.hub_profile)),
+    user_list_(sessions_), user_login_(sessions_), inf_updates_(sessions_), user_disconnect_(sessions_) {
     security::validate(limits.roles);
     search::validate_security(limits.search);
     transfers::validate_limits(limits.transfers.flood);

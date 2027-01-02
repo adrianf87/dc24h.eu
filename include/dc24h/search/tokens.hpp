@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dc24h/search/query.hpp"
+#include "dc24h/search/features.hpp"
 #include "dc24h/users/session_manager.hpp"
 
 #include <chrono>
@@ -32,20 +33,35 @@ public:
     }
 private:
     friend class Tokens;
+    friend class Core;
+    struct FeatureBranch {
+        std::vector<std::string> extensions;
+        FeatureFilter features;
+    };
+    struct FeatureSearch {
+        QueryData common_query;
+        std::vector<std::string> extra_fields;
+        std::vector<FeatureBranch> branches;
+        bool queued{};
+    };
     struct Registration {
         explicit Registration(std::string_view value) : token(value) {}
         const std::string token;
+        std::unique_ptr<FeatureSearch> feature_search;
         bool active{true};
     };
     TokenHandle(std::shared_ptr<const detail::TokenDomain> domain, ActiveSearch search, std::string_view token)
         : domain_(std::move(domain)), search_(search), registration_(std::make_shared<Registration>(token)) {}
+    TokenHandle(std::shared_ptr<const detail::TokenDomain> domain, ActiveSearch search,
+                std::shared_ptr<Registration> registration) noexcept
+        : domain_(std::move(domain)), search_(search), registration_(std::move(registration)) {}
     std::shared_ptr<const detail::TokenDomain> domain_;
     ActiveSearch search_;
     std::shared_ptr<Registration> registration_;
 };
-// Owner-thread registry, borrowing SessionManager. No sockets, automatic clocks,
-// query payloads, result routing or logging. Handles do not borrow registry data
-// and do not cancel on destruction. The caller completes or prunes searches.
+// Owner-thread registry, borrowing SessionManager. Feature partitions retain
+// their bounded comparison fields for the token's lifetime. Handles own their
+// registration and do not cancel on destruction.
 class Tokens final {
 public:
     // first_id seeds a fresh domain's ID stream; exhaustion never wraps/reuses.
@@ -89,6 +105,7 @@ private:
     [[nodiscard]] std::variant<ActiveSearch, TokenError> admit(
         users::SessionId owner, std::string_view token, users::TimePoint now) noexcept;
     [[nodiscard]] std::variant<TokenHandle, TokenError> insert(const ActiveSearch& search, std::string_view token);
+    [[nodiscard]] std::optional<TokenHandle> existing(users::SessionId owner, std::string_view token) const noexcept;
     // Dispatch has already validated time and owner. An intervening removal
     // marks this exact registration inactive even when its wire token is reused.
     [[nodiscard]] bool registered(const TokenHandle& handle) const noexcept;

@@ -34,6 +34,9 @@ using HostSettingsClient = std::function<std::string(accounts::AccountId, std::s
     configuration::HubProfile& profile, configuration::Hublist& hublist,
     const Options& account_api, std::stop_token stop);
 #endif
+[[nodiscard]] std::string message_actions_reply(const admin::HubCommandJob& job, database::Connection& connection,
+    configuration::HubProfile& profile);
+
 [[nodiscard]] std::string hublist_reply(const admin::HubCommandJob& job, database::Connection& connection,
     configuration::Hublist& hublist);
 }

@@ -149,6 +149,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             reject_inf(peer, inf_update_status(*error), offending, failure);
             return;
         }
+        observe_message_statistics();
         peer.public_inf.reset();
         if (frame) {
             outcome = "user_updated";
@@ -289,17 +290,19 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             plain_bot_message = !flags.third_person.value_or(false);
         }
         const auto* command = invalid_bot_group ? nullptr : find_hub_command(message, to_bot);
-        if (command) {
+        const auto* action = command || invalid_bot_group || (to_bot && !plain_bot_message) ? nullptr :
+            find_message_action(message, to_bot);
+        if (command || action) {
             // Only a validated command is exempt. The flood guard can still count a refusal below.
             attempt.exclude();
-            hub_command = command->name;
+            hub_command = command ? command->name : std::string_view(action->rule.command);
         }
         if (peer.anti_flood && (message.type == MessageType::broadcast || message.type == MessageType::direct || message.type == MessageType::echo)) {
             // Direction/state/source/known-field checks above take precedence.
             // Denied traffic never constructs a fanout plan or private echo.
             const auto decision = peer.anti_flood->admit(message.parameters[0].size(), chat_now);
             if (!decision.allowed) {
-                if (!command && message.type == MessageType::broadcast) { kick_increment(peer.public_flood_rejections); }
+                if (!command && !action && message.type == MessageType::broadcast) { kick_increment(peer.public_flood_rejections); }
                 outcome = "rate_limited";
                 attempt.flood_limited(chat_statistics_);
                 if (decision.notify) {
@@ -320,12 +323,17 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             return;
         }
         if (command) { outcome = "hub_command"; route_hub_command(id, message, command->command, chat_now, plain_bot_message); return; }
+        if (action) {
+            outcome = "hub_command";
+            route_message_action(*action, peer, message.parameters.front(), chat_now);
+            return;
+        }
         if (to_bot) {
             outcome = "bot_message_refused";
             (void)reply_to_command(peer, "The bot accepts only hub commands. Use !help.");
             return;
         }
-        route_chat(id,message,attempt);
+        route_chat(id, message, chat_now, attempt);
     } else if (message.kind == Command::sch) {
         receive_search(id, message, chat_now, search_attempt);
     } else if (message.kind == Command::res) {

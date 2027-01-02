@@ -12,6 +12,8 @@ Based directly on main `6d61edfdd2057a77f8c4722a1495cfa37bea7b19`, after the Ant
 | `public_enabled` | on | on/off; client BMSG |
 | `private_enabled` | on | on/off; client DMSG and EMSG |
 | `actions_enabled` | on | on/off; actual ME1 actions in B/D/E |
+| `guest_slow_mode` | off | `off`, `observe` or `enforce` for guest public chat |
+| `guest_slow_mode_seconds` | 5 | Minimum interval from 1 through 300 seconds |
 | `welcome_enabled` | on | on/off; initial per-client IMSG greeting |
 | `welcome_message` | `Welcome <user-login> to <hub-name>` | Stock login summary or custom UTF-8/NFC text, at most 4096 bytes |
 | `motd_file` | unset | Optional text file of up to 4096 UTF-8/NFC bytes, loaded at startup |
@@ -28,6 +30,8 @@ max_text_bytes = 16384
 public_enabled = on
 private_enabled = on
 actions_enabled = on
+guest_slow_mode = off
+guest_slow_mode_seconds = 5
 welcome_enabled = on
 welcome_message = Welcome <user-login> to <hub-name>
 # motd_file = motd
@@ -62,6 +66,12 @@ Dispatch checks the current policy against the prepared text size, scope and act
 Codes 100 and 125 use recoverable severity with generic/access-denied categories from [ADC STA](https://adc.sourceforge.io/ADC.html). Fixed descriptions do not include client text or configured welcome contents. Refusal publishes no public/private packet or EMSG echo and leaves the session ready. Subsequent allowed messages can proceed. Client-mode switches do not disable user-list INF/QUI, keepalives or trusted system IMSG. No PM intent is converted to broadcast, and actions are refused rather than silently downgraded.
 
 Anti-Flood remains enabled on actual Network connections and charges eligible B/D/E attempts before policy/refusal and routing. Repeated policy failures therefore do not bypass the existing count/byte budget or output bounds. Recipient readiness, immutable lifetime/domain plans, FIFO and dispatch-time validation remain authoritative. Low-level trusted Core/system APIs remain separate from client policy.
+
+## Guest public chat slow mode
+
+`observe` simulates the minimum interval between valid guest public messages and counts messages that would be refused. `enforce` refuses early messages before enumerating recipients. The interval starts at the last qualifying message queued for this connection. Repeated refusals do not extend it. A guest receives a private `ISTA 100` at most once per configured interval. Hub commands, private messages and authenticated accounts continue to use the ordinary chat policy and Anti-Flood.
+
+The Owner can apply both settings with `!reload`. `!hubinfo chat` shows the mode and interval. The local WebAdmin shows observation and refusal totals since startup. Enforced refusals also count toward the general chat rejection total. [API fields](API_ENDPOINTS.md)
 
 ## Welcome and ownership
 

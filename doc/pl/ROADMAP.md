@@ -1,5 +1,7 @@
 # Plan rozwoju
 
+Projekt 1.0 opisuje rozszerzenia ADC/ADCS, funkcje społecznościowe, operacje na żywo, ochronę przed nadużyciami i dystrybucję. [Projekt rozwoju huba do 1.0](HUB_1_0_DESIGN.md)
+
 **beta-0.3.1–beta-0.3.3 — Etap I:** Gałąź `beta-0.3.1-12-full` zgłasza `beta-0.3.3` i zawiera przenośne CI, ścisłą obsługę JSON i zerowanie buforów lokalnych adapterów, a także bramki ASan/UBSan i zależności npm. Dalsze etapy beta-0.3.4–beta-0.3.12 są planowane później. Bez publicznego dostępu przed MFA.
 
 **beta-0.2.7–beta-0.2.12 Finish (jedna gałąź):** [Zbiorczy plan wydania](BETA.md) uzgadnia nazwę High Starter i dokumentację CI, testuje równoległe unieważnianie i usuwanie sesji oraz powrót po awarii, ogranicza czas i bufory prywatnego API, odrzuca błędne typy odpowiedzi oraz żądania cross-site Fetch Metadata na granicy Apache. Końcowy identyfikator to `beta-0.2.12`. Brama pozostaje lokalna i tylko do odczytu. Publiczny dostęp z MFA jest odrębnym etapem, poza tym patchem.

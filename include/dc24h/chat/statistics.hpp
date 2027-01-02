@@ -16,6 +16,7 @@ inline constexpr std::array<std::string_view, 9> statistic_names{
     "queued", "unavailable", "refused"};
 struct Statistics {
     std::array<std::uint64_t, statistic_names.size()> values{};
+    std::uint64_t slow_mode_observed{}, slow_mode_limited{};
     friend bool operator==(const Statistics&, const Statistics&) = default;
 };
 inline void add_saturating(std::uint64_t& value, std::uint64_t delta = 1) noexcept {

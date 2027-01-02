@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { parseIdentitySummary, publicBackend } from "../server/public-backend.ts";
 import { ACCESS_ROUTES } from "../src/lib/access.ts";
+import { messageFlags, parseMessageActionCheck, parseMessageActionStatus, parseMessageActions } from "../src/lib/message-actions.ts";
 import { PERMISSION_KEYS } from "../src/lib/roles.ts";
 import { snapshot } from "./fixtures.ts";
 
@@ -16,6 +17,23 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
   const socket = join(directory, "api.sock");
   const token = "c".repeat(64), grant = "d".repeat(64);
   const cSession = "e".repeat(32), csrf = "f".repeat(64);
+  const messageRule = { command: "+rules", definition: "Cześć & witaj!\n%[NICK]", description: "", sender: "",
+    minimum: "guest", maximum: "owner", flags: 50, interval_seconds: 0 };
+  const messageResponse = { rules: [messageRule], revision: "a".repeat(64), editable: true, unavailable: [] };
+  const messageForm = { ...messageRule, flags: "50", interval_seconds: "0", expected: "b".repeat(64) };
+  const checkResponse = { command: "+rules", warnings: [], truncated: false };
+  const draftFields = { ...messageRule, command: "+news", definition: "news_%[CC].txt", interval_seconds: "0",
+    flags: String(messageFlags.broadcast | messageFlags.localizedBroadcast) };
+  const draftCheckResponse = { command: "+news", warnings: [], truncated: false,
+    source: { kind: "country_files", available: true, countries: ["PL", "XX"] } };
+  const draftPreviewResponse = { command: "+news", message: "News Message Hub", file_variant: "XX" };
+  const liveResponse = { command: "+rules", paused: false, source: "available", next_run_seconds: null,
+    cooldown_seconds: null, executions: "1", queued_deliveries: "1", audience: null,
+    last_run: { trigger: "manual", seconds_ago: 8, eligible: 1, queued: 1, completed: true, failures: {} } };
+  const previewResponse = { command: "+rules", message: "Cześć & witaj!\n%[NICK]" };
+  const copyResponse = { ...messageResponse, revision: "4".repeat(64), rules: [
+    messageRule, { ...messageRule, command: "+draft", flags: messageRule.flags | messageFlags.paused },
+  ] };
   let roleRevoked = false;
   let statusReply: ((res: ServerResponse) => void) | undefined;
   const seen: string[] = [];
@@ -98,6 +116,33 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
         });
         res.end(JSON.stringify({ limits: { global: 100, guest: 10 }, editable: true })); return;
       }
+      if (req.url === "/api/v1/stage4/hub/messages") {
+        assert.equal(req.method, "POST");
+        const fields = Object.fromEntries(new URLSearchParams(form));
+        if (fields.operation === "hub.messages.check") {
+          assert.deepEqual(fields, { operation: "hub.messages.check", command: "+rules", session_digest: "e".repeat(64) });
+          res.end(JSON.stringify(checkResponse)); return;
+        }
+        if (fields.operation === "hub.messages.check_draft" || fields.operation === "hub.messages.preview_draft") {
+          assert.deepEqual(fields, { ...draftFields, operation: fields.operation, session_digest: "e".repeat(64) });
+          res.end(JSON.stringify(fields.operation === "hub.messages.check_draft" ? draftCheckResponse : draftPreviewResponse)); return;
+        }
+        if (fields.operation === "hub.messages.status" || fields.operation === "hub.messages.preview") {
+          const preview = fields.operation === "hub.messages.preview";
+          assert.deepEqual(fields, { operation: fields.operation, command: "+rules", expected: messageResponse.revision,
+            session_digest: "e".repeat(64), ...(preview ? { topic: "Sample topic", country: "" } : {}) });
+          res.end(JSON.stringify(preview ? previewResponse : liveResponse)); return;
+        }
+        if (fields.operation === "hub.messages.copy") {
+          assert.deepEqual(fields, { operation: "hub.messages.copy", source: "+rules", command: "+draft",
+            expected: messageResponse.revision, session_digest: "e".repeat(64) });
+          res.end(JSON.stringify(copyResponse)); return;
+        }
+        assert.deepEqual(fields, {
+          ...messageForm, operation: "hub.messages.add", session_digest: "e".repeat(64),
+        });
+        res.end(JSON.stringify(messageResponse)); return;
+      }
       if (req.url === "/api/v1/stage4/hub/welcome") {
         assert.equal(req.method, "POST");
         assert.deepEqual(Object.fromEntries(new URLSearchParams(form)), {
@@ -169,19 +214,55 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
       { limits: { global: 100, guest: 10 }, editable: true });
     assert.deepEqual(await adapter.adminOperation("hub.welcome.set", { role: "operator", message: "Cześć & witaj!", expected: "" }, "e".repeat(64)),
       { role: "operator", message: "Cześć & witaj!", editable: true });
+    assert.deepEqual(await adapter.adminOperation("hub.messages.add", messageForm, "e".repeat(64)), messageResponse);
+    assert.deepEqual(await adapter.adminOperation("hub.messages.check", { command: "+rules" }, "e".repeat(64)),
+      checkResponse);
+    assert.deepEqual(await adapter.adminOperation("hub.messages.check_draft", draftFields, "e".repeat(64)),
+      draftCheckResponse);
+    assert.deepEqual(await adapter.adminOperation("hub.messages.preview_draft", draftFields, "e".repeat(64)),
+      draftPreviewResponse);
+    const selection = { command: "+rules", expected: messageResponse.revision };
+    assert.deepEqual(await adapter.adminOperation("hub.messages.status", selection, "e".repeat(64)), liveResponse);
+    assert.deepEqual(await adapter.adminOperation("hub.messages.preview", { ...selection, topic: "Sample topic", country: "" },
+      "e".repeat(64)), previewResponse);
+    assert.throws(() => parseMessageActionStatus({ ...liveResponse, last_run: { ...liveResponse.last_run, queued: 2 } }));
+    assert.deepEqual(await adapter.adminOperation("hub.messages.copy",
+      { source: "+rules", command: "+draft", expected: messageResponse.revision }, "e".repeat(64)), copyResponse);
     roleRevoked = true;
     assert.equal(await adapter.reauthorize(account), false);
     assert.equal(await adapter.verifyPassword("7", "synthetic-correct"), null);
     assert.deepEqual(new Set(seen), new Set([
       "POST /api/v1/admin/access", "GET /api/v1/management", "GET /api/v1/status", "GET /api/v1/stage4/identity-summary",
       "GET /api/v1/stage4/hub/users", "POST /api/v1/stage4/admin", "POST /api/v1/stage4/hub/name",
-      "POST /api/v1/stage4/hub/user-limits", "POST /api/v1/stage4/hub/welcome",
+      "POST /api/v1/stage4/hub/user-limits", "POST /api/v1/stage4/hub/welcome", "POST /api/v1/stage4/hub/messages",
     ]));
   } finally {
     if (api.listening)
       await new Promise<void>((resolve, reject) => api.close(error => error ? reject(error) : resolve()));
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("message action results validate enabled flags and bounded template warnings", () => {
+  const rule = { command: "+meeting", definition: "Topic %[HUBTOPIC]", description: "", sender: "",
+    minimum: "guest", maximum: "owner", interval_seconds: 0 };
+  const result = { editable: true, unavailable: [], revision: "a".repeat(64) };
+  const featureFlags = messageFlags.inline | messageFlags.optionalBroadcast | messageFlags.topic;
+  assert.throws(() => parseMessageActions({ ...result, rules: [{ ...rule, flags: featureFlags }] }));
+  const broadcast = { ...rule, flags: featureFlags | messageFlags.broadcast | messageFlags.paused };
+  assert.deepEqual(parseMessageActions({ ...result, rules: [broadcast] }).rules, [broadcast]);
+
+  const warning = { code: "topic_variable", field: "sender", variable: "NICK" };
+  const check = { command: "+meeting", warnings: [warning], truncated: false };
+  assert.deepEqual(parseMessageActionCheck(check), check);
+  assert.throws(() => parseMessageActionCheck({ ...check, warnings: [warning, warning] }));
+  assert.throws(() => parseMessageActionCheck({ ...check, truncated: true }));
+  assert.throws(() => parseMessageActionCheck({ ...check, warnings: [{ ...warning, variable: "]\nextra" }] }));
+  assert.throws(() => parseMessageActionCheck({ ...check, warnings: [{ ...warning, country: "PL" }] }));
+  const fileWarning = { ...warning, field: "text" };
+  const countryCheck = { ...check, warnings: [{ ...fileWarning, country: "PL" }, { ...fileWarning, country: "XX" }] };
+  assert.deepEqual(parseMessageActionCheck(countryCheck), countryCheck);
+  assert.throws(() => parseMessageActionCheck({ ...check, warnings: [{ ...fileWarning, country: "pl" }] }));
 });
 
 test("Stage IV identity summary adapter fails closed on broken/sensitive counts", () => {

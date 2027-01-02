@@ -118,6 +118,10 @@ void user_limits(const Suite& suite) {
     Hub hub(suite.options, config);
     Peer guest(hub, config, false);
     guest.login("LimitGuest", 81);
+    const auto first_usage = guest.command("!hubinfo capacity");
+    includes(first_usage, R"(Hub\suser\sslots\sreserved:\s1\s/\s3)");
+    includes(first_usage, R"(Role\sslots\sreserved:\s1\s/\s1)");
+    includes(first_usage, R"(Available\sslots\sfor\syour\srole:\s0)");
     constexpr auto role_limit = R"(ISTA 211 Hub\suser\slimit\sfor\sthis\srole\sreached)";
     constexpr auto global_limit = R"(ISTA 211 Hub\suser\slimit\sreached)";
     const auto refused = [](Peer& peer, const std::string& reply, const char* expected) {
@@ -158,6 +162,7 @@ void user_limits(const Suite& suite) {
     expect_equal(replacement.command("!webadmin get users.max_users_0"), "users.max_users_0=1");
     expect_equal(replacement.command("!webadmin set users.max_users 0"), invalid_value);
     expect_equal(replacement.command("!webadmin set users.max_users 4"), R"(Saved\susers.max_users)");
+    includes(vip.command("!hubinfo capacity"), R"(Available\sslots\sfor\syour\srole:\s1)");
     Peer still_blocked(hub, config);
     refused(still_blocked, still_blocked.identify("AnotherGuest", 82), role_limit);
     expect_equal(replacement.command("!webadmin set users.max_users_0 2"), R"(Saved\susers.max_users_0)");
@@ -168,6 +173,9 @@ void user_limits(const Suite& suite) {
     }
     expect_equal(replacement.command("!webadmin set users.max_users 2"), R"(Saved\susers.max_users)");
     includes(newcomer.command("!hubinfo"), R"(Users:\s4\s/\s2)");
+    const auto lowered = newcomer.command("!hubinfo capacity");
+    includes(lowered, R"(Hub\suser\sslots\sreserved:\s4\s/\s2)");
+    includes(lowered, R"(Available\sslots\sfor\syour\srole:\s0)");
     Peer blocked(hub, config, false);
     refused(blocked, blocked.identify("GlobalLimit", 83), global_limit);
     expect_equal(replacement.command("!webadmin set users.max_users default"), R"(Saved\susers.max_users)");

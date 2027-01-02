@@ -77,6 +77,12 @@
                 ? std::optional{users::AdmissionPause::rate} : std::nullopt;
         }
         view.hub_send_user_info = profile.send_user_info();
+        if (const auto tls = std::atomic_load(&context)) {
+            view.adcs_keyprint = tls->keyprint();
+            if (active_hublist) {
+                view.pinned_adcs_url = hublist::pinned_adcs_url(active_hublist->address, *view.adcs_keyprint);
+            }
+        }
         sample_process(view, now);
 
         auto snapshot = std::make_shared<const api::Snapshot>(std::move(view));

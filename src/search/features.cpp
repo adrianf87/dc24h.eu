@@ -54,6 +54,24 @@ const Selection& FeatureFilter::selection() const noexcept {
     static const Selection empty;
     return data_ ? data_->selection : empty;
 }
+bool FeatureFilter::disjoint_with(const FeatureFilter& other) const noexcept {
+    if (!data_ || !other.data_) { return false; }
+    const auto left = std::span(data_->rules).first(data_->count);
+    const auto right = std::span(other.data_->rules).first(other.data_->count);
+    auto a = left.begin();
+    auto b = right.begin();
+    while (a != left.end() && b != right.end()) {
+        if (a->code < b->code) { ++a; }
+        else if (b->code < a->code) { ++b; }
+        else {
+            if ((a->required_bit == 0) != (b->required_bit == 0)) { return true; }
+            ++a;
+            ++b;
+        }
+    }
+    return false;
+}
+
 bool FeatureFilter::matches(std::span<const std::string> advertised) const noexcept {
     if (!data_) { return true; }
     if (advertised.size() < data_->required) { return false; }

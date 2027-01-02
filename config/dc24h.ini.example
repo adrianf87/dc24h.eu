@@ -7,6 +7,8 @@ language = us
 name = dc24h.eu
 description = Direct Connect hub
 topic =
+# Ordered ADCS fallbacks published in hub INF. Use addresses of other hubs.
+# failover_addresses = adcs://backup1.example.org:1512, adcs://backup2.example.org:1512
 bot_nickname = dc24h.eu
 bot_description = Hub command bot
 send_user_info = 0
@@ -94,6 +96,9 @@ max_text_bytes = 16384
 public_enabled = on
 private_enabled = on
 actions_enabled = on
+# off, observe (count only), or enforce for public messages from guests.
+guest_slow_mode = off
+guest_slow_mode_seconds = 5
 welcome_enabled = on
 # Literal single-line INI text, UTF-8/NFC, at most 4096 bytes; no escape expansion.
 welcome_message = Welcome <user-login> to <hub-name>
@@ -241,6 +246,7 @@ max_accounts = 1024
 require_tls = on
 
 # Authentication attempt token buckets (shared by ADC/ADCS and reconnects).
+# Shared by one IPv4 address or one IPv6 /64 prefix.
 attempts_per_ip = 20
 attempts_per_account = 10
 attempts_per_second = 128

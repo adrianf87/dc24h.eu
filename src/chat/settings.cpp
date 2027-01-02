@@ -12,7 +12,10 @@ std::optional<PolicyError> Policy::check(Scope scope, std::size_t decoded_bytes,
 }
 
 void validate_policy(const Policy& policy) {
-    if (policy.max_text_bytes == 0 || policy.max_text_bytes > text::max_chat_text_bytes) {
+    if (policy.max_text_bytes == 0 || policy.max_text_bytes > text::max_chat_text_bytes ||
+        static_cast<std::size_t>(policy.guest_slow_mode) >= slow_mode_names.size() ||
+        policy.guest_slow_mode_interval <= std::chrono::seconds::zero() ||
+        policy.guest_slow_mode_interval > std::chrono::seconds(max_slow_mode_seconds)) {
         throw std::invalid_argument("Invalid chat policy");
     }
 }

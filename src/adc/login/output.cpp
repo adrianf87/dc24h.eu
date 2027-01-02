@@ -297,6 +297,7 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
                                          security::allows(auth->role,security::Permission::receive_transfers,limits_.roles)};
         }
         peer.verified_account.reset();
+        observe_message_statistics();
         observe_moderation_login(peer);
         if (limits_.hub_profile.send_user_info()) {
             // Deliver the optional notice on a best-effort basis after readiness.
@@ -307,6 +308,7 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
         if (peer.output.empty() || peer.output.front().completion != Completion::welcome_notice) {
             queue_welcome_notice(peer);
         }
+        run_message_actions(hub::on_login, &peer, {}, completed_at);
         return true;
     }
     if (frame.completion == Completion::welcome_notice) { queue_welcome_notice(peer); }

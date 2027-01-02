@@ -7,6 +7,91 @@ using admin::HubCommand;
 using logging::JsonCategory;
 
 namespace login_detail {
+namespace {
+struct NoticeBox {
+    std::string_view top_left, top_right, bottom_left, bottom_right, horizontal, vertical;
+};
+constexpr std::array notice_boxes{
+    NoticeBox{"+", "+", "+", "+", "-", "|"},
+    NoticeBox{"┌", "┐", "└", "┘", "─", "│"},
+};
+
+std::string_view trim_spaces(std::string_view value) noexcept {
+    const auto first = value.find_first_not_of(' ');
+    if (first == value.npos) { return {}; }
+    return value.substr(first, value.find_last_not_of(' ') - first + 1);
+}
+
+std::string_view take_line(std::string_view& input) noexcept {
+    const auto end = input.find('\n');
+    const auto line = input.substr(0, end);
+    input.remove_prefix(end == input.npos ? input.size() : end + 1);
+    return line;
+}
+
+std::size_t border_width(std::string_view line, std::string_view left, std::string_view right,
+                         std::string_view horizontal) noexcept {
+    if (!line.starts_with(left) || !line.ends_with(right) || line.size() < left.size() + right.size()) { return 0; }
+    line.remove_prefix(left.size());
+    line.remove_suffix(right.size());
+    const auto width = line.size() / horizontal.size();
+    if (width < 3) { return 0; }
+    while (line.starts_with(horizontal)) { line.remove_prefix(horizontal.size()); }
+    return line.empty() ? width : 0;
+}
+}
+
+std::optional<std::string> plain_notice_text(std::string_view text) {
+    if (text.find("+---") == text.npos && text.find("┌───") == text.npos) { return {}; }
+    std::string plain;
+    plain.reserve(text.size());
+    bool changed = false;
+    while (!text.empty()) {
+        const auto line_start = text;
+        const auto line = trim_spaces(take_line(text));
+        bool unboxed = false;
+        for (const auto& box : notice_boxes) {
+            const auto width = border_width(line, box.top_left, box.top_right, box.horizontal);
+            if (width == 0) { continue; }
+            auto rest = text;
+            std::string body;
+            bool has_content = false;
+            while (!rest.empty()) {
+                const auto row_start = rest;
+                auto row = trim_spaces(take_line(rest));
+                if (!row.starts_with(box.vertical) || !row.ends_with(box.vertical) || row.size() < 2 * box.vertical.size()) {
+                    if (has_content && border_width(row, box.bottom_left, box.bottom_right, box.horizontal) == width) {
+                        if (!row_start.substr(0, row_start.size() - rest.size()).ends_with('\n')) { body.pop_back(); }
+                        plain += body;
+                        text = rest;
+                        changed = unboxed = true;
+                    }
+                    break;
+                }
+                row.remove_prefix(box.vertical.size());
+                row.remove_suffix(box.vertical.size());
+                row = trim_spaces(row);
+                has_content |= !row.empty();
+                body.append(row).push_back('\n');
+            }
+            break;
+        }
+        if (!unboxed) { plain += line_start.substr(0, line_start.size() - text.size()); }
+    }
+    if (!changed) { return {}; }
+    return plain;
+}
+
+SharedHubMessageFrame plain_notice_packet(const SharedHubMessageFrame& original) {
+    if (original) {
+        if (const auto plain = plain_notice_text(original->message().parameters.front())) {
+            auto prepared = make_hub_message(*plain);
+            if (auto* frame = std::get_if<SharedHubMessageFrame>(&prepared)) { return std::move(*frame); }
+        }
+    }
+    return original;
+}
+
 SharedHubMessageFrame welcome_packet(const std::optional<std::string>& text) {
     if (!text) { return {}; }
     chat::validate_welcome(*text);
@@ -166,7 +251,9 @@ void LoginHub::complete_login(Peer& peer) {
             const auto found = peers_.find(id.value());
             if (found == peers_.end() || !found->second->session.info()) { return {}; }
             return {&*found->second->session.info(), &found->second->public_inf};
-        }, budget - greeting_bytes, limits_.hub_profile, !peer.hub_info_sent, bot_ ? std::optional(bot_->information()) : std::nullopt);
+        }, budget - greeting_bytes, limits_.hub_profile,
+           !peer.hub_info_sent || !limits_.hub_profile.failover_addresses.wire_value().empty(),
+           bot_ ? std::optional(bot_->information()) : std::nullopt);
         if (const auto* error = std::get_if<UserListError>(&result)) {
             const auto now = users::Clock::now();
             if (*error == UserListError::output_limit) {

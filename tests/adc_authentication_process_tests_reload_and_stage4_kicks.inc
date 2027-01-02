@@ -4,13 +4,19 @@ void owner_reload(const Suite& suite) {
     const auto hublist = set_hublist(config);
     config.enable_api();
     Hub hub(suite.options, config);
-    Peer guest(hub, config);
+    Peer guest(hub, config, false);
     guest.login("CommandsGuest", 81);
     const auto guest_help = guest.command("!help");
     includes(guest_help, R"(!help\s[command])");
-    includes(guest_help, "!hubinfo");
+    constexpr auto hubinfo_usage = R"(!hubinfo\s[motd\s|\slimits\s|\ssession\s|\snetwork\s|\schat\s|\scapacity\s|\speaks\s|\snotices\s|\sdisplay])";
+    includes(guest_help, hubinfo_usage);
     excludes(guest_help, {"!webadmin", "!restart", "!reload", "!sysinfo", "+kick"});
     includes(guest.command("!hubinfo"), R"(Hub:\sOriginal)");
+    const auto network = guest.command("!hubinfo network");
+    includes(network, R"(Observed\sIP:\s127.0.0.1\nAddress\sfamily:\sIPv4\nConnection\sprotocol:\sADC)");
+    includes(network, R"(Search\sreply\spath:\sThrough\sthe\shub\nExternal\sreachability:\sUnverified)");
+    expect_equal(guest.command("!hubinfo motd"), R"(No\smessage\sof\sthe\sday\sis\sconfigured.)");
+    expect_equal(guest.command("!hubinfo limits extra"), hubinfo_usage);
     for (const auto* action : {"!restart", "!reload", "!sysinfo"}) {
         includes(guest.command(action), owner_required);
     }
@@ -44,9 +50,11 @@ void owner_reload(const Suite& suite) {
     expect_equal(original_chat.at("public_enabled"), true);
     expect_equal(original_chat.at("motd_enabled"), false);
     write_private_file(profile, "name=Reloaded\ndescription=Direct Connect\ntopic=\n");
-    write_private_file(config.directory.path / "motd.txt", "Reloaded MOTD\n");
+    write_private_file(config.directory.path / "motd.txt", "Reloaded MOTD\nSecond line\n");
     write_private_file(config.ini, replaced(read_file(config.ini), "welcome_message=Authentication ready.",
-                                            "welcome_message=New welcome.\nmotd_file=motd.txt\npublic_enabled=off"));
+        "welcome_message=New welcome.\nmotd_file=motd.txt\npublic_enabled=off\n"
+        "guest_slow_mode=observe\nguest_slow_mode_seconds=15") +
+        "\n[hub]\nfailover_addresses=adcs://backup.test:1512\n");
     write_private_file(hublist, "[hublist]\nregistration_interval=31536001\n");
     includes(owner.command("!reload"), R"(Configuration\sreload\srefused)");
     expect_equal(config.api().at("server").at("hub_name"), "Original");
@@ -56,19 +64,26 @@ void owner_reload(const Suite& suite) {
     owner.chat("!reload");
     const std::vector<std::string> replies{owner.line(), owner.line()};
     expect_equal(owner.bot_reply(pick_prefix(replies, "DMSG ")), R"(Hub\sconfiguration\sreloaded)");
-    includes(pick_prefix(replies, "IINF "), "NIReloaded");
+    const auto reloaded = pick_prefix(replies, "IINF ");
+    includes(reloaded, "NIReloaded");
+    includes(reloaded, "FOadcs://backup.test:1512");
     for (auto* peer : {&guest, &administrator}) {
-        includes(peer->line(), "NIReloaded");
+        expect_equal(peer->line(), reloaded);
     }
     expect_equal(config.api(hublist_api).at("registration_interval"), 3600);
     includes(guest.command("Regular chat"), R"(ISTA 125 Chat\soperation\sis\sdisabled)");
     auto active_chat = original_chat;
     active_chat["public_enabled"] = false;
     active_chat["motd_enabled"] = true;
+    active_chat["guest_slow_mode"] = Json{{"mode", "observe"}, {"interval_seconds", 15}};
     hub.wait_for([&] { return config.api().at("chat_configuration") == active_chat; });
     expect_equal(config.api().at("server").at("instance_id"), original_status.at("server").at("instance_id"));
     excludes(config.api().dump(), {"New welcome.", "Reloaded MOTD"});
     includes(guest.command("!hubinfo"), R"(Hub:\sReloaded)");
+    includes(guest.command("!hubinfo chat"), R"(Public\schat:\sDisabled\sby\shub\nPrivate\schat:\sAvailable)");
+    guest.send("DMSG " + guest.sid + " " + guest.bot_sid + R"( !hubinfo\smotd)");
+    expect_equal(guest.bot_reply(), R"(Reloaded\sMOTD\nSecond\sline\n)");
+    owner.silence(80ms);
     Peer newcomer(hub, config);
     newcomer.login("ReloadNewcomer", 82, R"(IMSG New\swelcome.)");
     starts(newcomer.line(), R"(IMSG Reloaded\sMOTD)");
@@ -190,6 +205,8 @@ void live_mute(const Suite& suite) {
         expect_equal(witness.line(), private_message);
         expect_equal(target.line(), private_message);
         change("+mute RegisteredADC private", R"(Private\schat\smuted)");
+        includes(target.command("!hubinfo chat"),
+            R"(Public\schat:\sMuted\sfor\sthis\ssession\nPrivate\schat:\sMuted\sfor\sthis\ssession)");
         target.send(envelope + "SuppressedPrivate PM" + target.sid + " ME1");
         expect_equal(target.line(), R"(ISTA 125 Private\schat\sis\smuted FCEMSG)");
         const auto incoming = "BMSG " + witness.sid + " IncomingAllowed";
@@ -208,6 +225,7 @@ void live_mute(const Suite& suite) {
         target.send(direct_message + "StillPrivateBlocked");
         expect_equal(target.line(), R"(ISTA 125 Private\schat\sis\smuted FCDMSG)");
         change("+unmute RegisteredADC", R"(Public\sand\sprivate\schat\sunmuted)");
+        includes(target.command("!hubinfo chat"), R"(Public\schat:\sAvailable\nPrivate\schat:\sAvailable)");
         target.send(direct_message + "RestoredPrivate");
         expect_equal(witness.line(), direct_message + "RestoredPrivate");
         expect_equal(config.api().at("mute"), (Json{{"attempts", "4"}, {"applied", "2"}, {"cleared", "2"},

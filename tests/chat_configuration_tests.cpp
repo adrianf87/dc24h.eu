@@ -41,6 +41,8 @@ void settings_and_policy() {
         defaults.flood.messages_per_second == 5 && defaults.flood.message_burst == 10,"Defaults changed existing behavior");
     auto settings=defaults; settings.policy.max_text_bytes=0; invalid([&] { chat::validate_settings(settings); });
     settings.policy.max_text_bytes=16385; invalid([&] { chat::validate_settings(settings); });
+    settings=defaults; settings.policy.guest_slow_mode_interval=std::chrono::seconds(301);
+    invalid([&] { chat::validate_settings(settings); });
     settings=defaults; settings.welcome_message=""; invalid([&] { chat::validate_settings(settings); });
     settings.welcome_enabled=false; chat::validate_settings(settings);
     settings.welcome_message="e\xcc\x81"; invalid([&] { chat::validate_settings(settings); });
@@ -165,8 +167,53 @@ void welcome_and_runtime() {
     require(welcome.ends_with("IMSG Current\\sMOTD\n") && welcome.find("CFGSecret") == std::string::npos,
         "A subsequent login did not use the reported greeting settings");
 }
+
+void guest_slow_mode() {
+    using namespace std::chrono_literals;
+    LoginLimits limits;
+    limits.chat.guest_slow_mode = chat::SlowMode::observe;
+    LoginHub hub(limits);
+    std::string welcome;
+    const auto sender = join(hub, 1, welcome);
+    const auto recipient = join(hub, 2, welcome);
+    (void)drain(hub, 1);
+    const auto now = users::Clock::now();
+    const auto broadcast = "BMSG " + sender + " ";
+    const auto send = [&](std::string_view text, users::TimePoint at) {
+        return hub.receive(1, parse(broadcast + std::string(text)), at);
+    };
+    require(send("First", now) == chat::Event::public_dispatch, "First guest message failed");
+    require(send("Observed", now + 1s) == chat::Event::public_dispatch, "Observation suppressed a message");
+    require(drain(hub, 2) == broadcast + "First\n" + broadcast + "Observed\n",
+        "Observer received an unexpected broadcast");
+    (void)drain(hub, 1);
+    auto policy = limits.chat;
+    policy.guest_slow_mode = chat::SlowMode::enforce;
+    hub.update_chat(policy, limits.welcome_text, std::nullopt);
+    require(send("Blocked", now + 2s) == chat::Event::rejected && hub.output(2).empty(),
+        "Enforced slow mode published a second message");
+    require(drain(hub, 1).starts_with("ISTA 100 Guest\\sslow\\smode"), "Missing private slow-mode notice");
+    require(send("BlockedAgain", now + 3s) == chat::Event::rejected && hub.output(1).empty(),
+        "Repeated slow-mode notice was not suppressed");
+    require(send("Invalid PM" + sender, now + 3s) == chat::Event::rejected &&
+        drain(hub, 1).starts_with("ISTA 125 "), "Slow mode masked an invalid group in BMSG");
+    hub.receive(1, parse("EMSG " + sender + " " + recipient + " Private PM" + sender), now + 3s);
+    require(drain(hub, 2).find(" Private ") != std::string::npos, "Guest slow mode blocked PM");
+    (void)drain(hub, 1);
+    require(!send("!hubinfo\\schat", now + 4s) && drain(hub, 1).find("Guest\\sslow\\smode") != std::string::npos,
+        "Guest slow mode blocked the help path");
+    hub.receive(2, parse("BMSG " + recipient + " Independent"), now + 4s);
+    require(drain(hub, 1) == "BMSG " + recipient + " Independent\n",
+        "A guest shared another guest's cooldown");
+    (void)drain(hub, 2);
+    require(send("AtBoundary", now + 5s) == chat::Event::public_dispatch &&
+        drain(hub, 2) == broadcast + "AtBoundary\n", "Suppressed attempts moved the cooldown boundary");
+    const auto statistics = hub.chat_statistics();
+    require(statistics.slow_mode_observed == 1 && statistics.slow_mode_limited == 2,
+        "Slow-mode counters include other errors or omit suppressed attempts");
+}
 }
 int main() {
-    try { settings_and_policy(); policy_changes_before_dispatch(); welcome_and_runtime(); std::cout << "PASS: checked chat settings, live policy, recoverable mode/text limits and optional/custom welcome\n"; }
+    try { settings_and_policy(); policy_changes_before_dispatch(); welcome_and_runtime(); guest_slow_mode(); std::cout << "PASS: checked chat settings, live policy, recoverable mode/text limits and optional/custom welcome\n"; }
     catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }

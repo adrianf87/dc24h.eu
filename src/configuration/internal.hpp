@@ -103,6 +103,7 @@ std::string read_fd(int fd);
 std::string read_file(const std::string& filename, bool allow_missing = false);
 void persist_live_file(const std::string& filename, std::string_view bytes, std::string_view expected);
 fs::path resolved_ini_path(const std::string& filename);
+hub::MessageActionSource load_message_action(hub::MessageAction rule, const std::string& profile_file, bool required);
 std::string read_motd(const std::string& filename);
 
 Settings parse_file_data(const fs::path& path, const std::string& data, bool hublist_only = false);

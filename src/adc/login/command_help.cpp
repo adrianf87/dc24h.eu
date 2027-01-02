@@ -1,4 +1,5 @@
 #include "commands.hpp"
+#include "dc24h/adc/hub_commands.hpp"
 
 namespace dc24h::adc {
 using namespace login_detail;
@@ -8,7 +9,8 @@ using logging::JsonCategory;
 namespace login_detail {
 constexpr HubCommandInfo hub_commands[]{
     {HubCommand::help, "!help", "!help [command]", "Show the commands you can use or help for one command."},
-    {HubCommand::hubinfo, "!hubinfo", "!hubinfo", "Show the hub profile, software, uptime and user totals."},
+    {HubCommand::messages, "!messages", "!messages [list | get | add | set | delete | copy | pause | resume | status | preview | preview-timer | preview-topic | preview-country | run-timer | check | check-draft | reload-source | help]", "Manage the hub message actions."},
+    {HubCommand::hubinfo, "!hubinfo", hubinfo_usage, "Show hub information, your session or live hub statistics."},
     {HubCommand::sysinfo, "!sysinfo", "!sysinfo", "Show the operating system, CPU count, memory and uptime."},
     {HubCommand::webadmin, "!webadmin", "!webadmin [get config | get <key> | set <key> [value]]", "List or edit WebAdmin settings."},
     {HubCommand::hublist, "!hublist", admin::hublist_usage, "List or edit numbered directory registration entries and their limit."},
@@ -41,9 +43,10 @@ const HubCommandInfo* find_hub_command(const Message& message, bool to_bot) noex
     if (message.kind != Command::msg || (!to_bot && message.type != MessageType::broadcast) ||
         message.parameters.empty()) { return nullptr; }
     auto text = std::string_view(message.parameters.front());
-    if (text.empty() || (text.front() != '!' && (to_bot || text.front() != '+'))) { return nullptr; }
+    if (text.empty() || (text.front() != '!' && text.front() != '+')) { return nullptr; }
     const auto name = text.substr(0, text.find_first_of(" \n"));
-    const auto entry = std::ranges::find(hub_commands, name, &HubCommandInfo::name);
+    if (to_bot && text.front() != '!' && name != "+help") { return nullptr; }
+    const auto entry = std::ranges::find(hub_commands, name == "+help" ? "!help" : name, &HubCommandInfo::name);
     if (entry == std::end(hub_commands)) { return nullptr; }
     const bool mute_command = entry->command == HubCommand::mute || entry->command == HubCommand::unmute;
     if (!mute_command && name.size() < text.size() && text[name.size()] == '\n') { return nullptr; }
@@ -60,7 +63,7 @@ bool command_visible(HubCommand command, accounts::Role role, const LoginLimits&
     using security::ModerationOperation;
     switch (command) {
     case HubCommand::help: case HubCommand::hubinfo: return true;
-    case HubCommand::sysinfo: case HubCommand::webadmin: case HubCommand::hublist: case HubCommand::reload: case HubCommand::restart:
+    case HubCommand::messages: case HubCommand::sysinfo: case HubCommand::webadmin: case HubCommand::hublist: case HubCommand::reload: case HubCommand::restart:
         return role == accounts::Role::owner && limits.hub_commands != nullptr;
     case HubCommand::banlist:
         return limits.moderation && security::allows(role, security::Permission::ban_users, limits.roles);
@@ -128,6 +131,12 @@ std::string user_capacity_help(const users::UserCapacityKey& setting) {
 std::string hub_help(std::string_view name, accounts::Role role, const LoginLimits& limits) {
     const auto t = [&](std::string_view text) { return limits.hub_profile.message(text); };
     std::string reply(t("Enter commands in the hub's main chat or send ! commands to the bot in a private message."));
+    const auto rank = security::role_rank(role);
+    const auto available = [&](const hub::MessageAction& rule) {
+        return !rule.is_paused() && rank && rank >= security::role_rank(rule.minimum) && rank <= security::role_rank(rule.maximum) &&
+            (!rule.interval_seconds || rank >= security::role_rank(accounts::Role::operator_));
+    };
+    const auto& actions = limits.hub_profile.message_actions;
     const bool owner_help = command_visible(HubCommand::webadmin, role, limits);
     if (name.empty()) {
         for (const auto& entry : hub_commands) {
@@ -136,6 +145,13 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
             }
         }
         if (owner_help) { reply.append("\n!help api [key]  ").append(t("Explain WebAdmin settings.")); }
+        if (actions) {
+            for (const auto& [command, source] : *actions) {
+                if (available(source.rule)) {
+                    reply.append("\n").append(command).append("  ").append(t("Send a configured hub message."));
+                }
+            }
+        }
         return reply;
     }
     if (owner_help) {
@@ -176,7 +192,23 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
     for (const auto& entry : hub_commands) {
         if ((name != entry.name && name != entry.name.substr(1)) || !command_visible(entry.command, role, limits)) { continue; }
         reply.append("\n").append(entry.usage).append("\n").append(t(entry.summary));
-        if (entry.command == HubCommand::webadmin) {
+        if (entry.command == HubCommand::hubinfo) {
+            reply.append("\n").append(t("motd shows the message of the day. limits shows your share limits."))
+                .append("\n").append(t("session shows your connection details. chat shows current chat restrictions."))
+                .append("\n").append(t("network shows the address and search reply path for your session."))
+                .append("\n").append(t("capacity shows reserved and available slots. peaks shows records since hub startup."))
+                .append("\n").append(t("notices [list | on [command] | off [command] | preview <command> | snooze <minutes> | reset] controls optional announcements for this session."))
+                .append("\n").append(t("display [plain | standard] changes the format of hub notices for this session."));
+        } else if (entry.command == HubCommand::messages) {
+            reply.append("\n").append(t("Use !messages preview <command> [arguments] to render an action privately."))
+                .append("\n").append(t("Use !messages preview-timer <command> to preview the scheduled message."))
+                .append("\n").append(t("Use !messages preview-topic <command> [topic] to preview a topic announcement."))
+                .append("\n").append(t("Use !messages run-timer <command> to send a scheduled message now."))
+                .append("\n").append(t("Use !messages status [command] to see live execution details."))
+                .append("\n").append(t("Use !messages pause <command> or !messages resume <command>."))
+                .append("\n").append(t("Use !messages copy <source> <command> to create a paused copy."))
+                .append("\n").append(t("Use !messages check <command> to find template warnings."));
+        } else if (entry.command == HubCommand::webadmin) {
             reply.append("\n").append(t("!webadmin get config lists editable settings and their current values."))
                 .append(" ").append(t("Use !webadmin get <key> to read one value."))
                 .append(" ").append(t("Use !webadmin set <key> <value> to save it. Omit the value to clear an optional setting."))
@@ -191,9 +223,21 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
         }
         return reply;
     }
+    if (actions) {
+        const auto found = actions->find(hub::canonical_message_command(name));
+        if (found != actions->end() && available(found->second.rule)) {
+            return found->first + "  " + std::string(t("Send a configured hub message."));
+        }
+    }
     return std::string(t("No help for that command. Use !help for available commands."));
 }
 
 } // namespace login_detail
+
+bool reserved_hub_command(std::string_view canonical_name) noexcept {
+    return canonical_name == "+help" ||
+        std::ranges::find(login_detail::hub_commands, canonical_name, &login_detail::HubCommandInfo::name) !=
+        std::end(login_detail::hub_commands);
+}
 
 } // namespace dc24h::adc

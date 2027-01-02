@@ -48,6 +48,12 @@ void welcome_hub_name_and_share(const std::string& binary, const std::string& op
     require(frames.front().find(R"( NIEurope\sPółnoc )") != std::string::npos, "Hub INF lacks the configured name");
     require(frames[frames.size() - 2] == R"(IMSG Users:\s1)" && frames.back() == R"(IMSG Share:\s512\sB)",
             "Unexpected summary for the first peer");
+    first.send("BMSG " + first.sid + R"( !hubinfo\ssession)");
+    const auto adc_session = first.bot_reply();
+    require(adc_session.starts_with(R"(Username:\sFirstShare\nRole:\sguest\nConnection\sprotocol:\sADC\nHub\sTLS:\sNo\n)"),
+            "Missing ADC session details");
+    require(adc_session.ends_with(R"(Declared\sfiles:\sNo\sdata\nDeclared\sslots:\sNo\sdata)"),
+            "Unexpected undeclared session values");
 
     std::this_thread::sleep_for(1100ms);
     std::string second_sid;
@@ -59,12 +65,26 @@ void welcome_hub_name_and_share(const std::string& binary, const std::string& op
                 "Unexpected summary after the second peer joined");
         second_sid = second.sid;
         expect_prefix(first, "BINF " + second_sid + ' ');
+        second.send("DMSG " + second.sid + ' ' + second.bot_sid() + R"( !hubinfo\ssession)");
+        const auto adcs_session = second.bot_reply();
+        require(adcs_session.starts_with(R"(Username:\sSecondShare\nRole:\sguest\nConnection\sprotocol:\sADCS\nHub\sTLS:\sTLSv)"),
+                "Missing ADCS session details");
+        require(adcs_session.find(R"(\nSession\sduration:\s)") != std::string::npos, "Missing session duration");
+        require(!first.has_buffered_input() && !first.input_ready(80ms), "Session details reached another connection");
         const auto update = "BINF " + first.sid + " SS2048";
         first.send(update);
         expect_line(first, update);
         expect_line(second, update);
+        const auto files = "BINF " + first.sid + " SF7";
+        first.send(files);
+        expect_line(first, files);
+        expect_line(second, files);
     }
     expect_line(first, "IQUI " + second_sid);
+    first.send("BMSG " + first.sid + R"( !hubinfo\speaks)");
+    require(first.bot_reply() ==
+        R"(Online\susers:\s1\nPeak\sonline\susers:\s2\nShare:\s2.00\sKiB\nPeak\sshare:\s3.50\sKiB\nTotal\sdeclared\sfiles:\s7)",
+        "Current share or per-instance records did not follow connection changes");
 
     auto third = hub.peer(false);
     frames = third.login("ThirdShare", 3, {.hub_name = hub_name, .share = 1024});

@@ -115,15 +115,21 @@ void report_failure(admin::HubCommandJob& job, const std::exception& error) {
         job.error = "Remove hublist entries above the new limit first.";
     } else if (dynamic_cast<const configuration::WriteOutcomeUnknown*>(&error)) {
         job.error = job.command == HubCommand::hublist ? "Hublist save result unknown. Run !hublist before retrying." :
+            job.command == HubCommand::messages ? "Message action save result unknown. Refresh the list before retrying." :
             "WebAdmin save result unknown. Read the setting before retrying.";
     } else if (dynamic_cast<const configuration::StaleReview*>(&error)) {
         job.error = job.command == HubCommand::hublist ?
             "Hublist entry differs from the requested value. Run !hublist to check it." :
+            job.command == HubCommand::messages ? "Message actions changed. Refresh the list before retrying." :
             "WebAdmin setting changed during save. Read the setting before retrying.";
     } else {
         switch (job.command) {
         case HubCommand::webadmin:
             job.error = dynamic_cast<const std::invalid_argument*>(&error) ? "Invalid WebAdmin value" : "WebAdmin settings unavailable";
+            break;
+        case HubCommand::messages:
+            job.error = dynamic_cast<const std::invalid_argument*>(&error) ? "Invalid message action. Use !messages help." :
+                "Message actions unavailable.";
             break;
         case HubCommand::hublist:
             job.error = dynamic_cast<const std::invalid_argument*>(&error) ?
@@ -165,6 +171,8 @@ std::jthread start_owner_commands(const Settings& settings, const std::shared_pt
                 else if (job->command == HubCommand::webadmin) {
                     job->reply = api::webadmin_reply(*job, connection, *profile, *hublist,
                         [&](auto id, auto key, auto value) { return request_host(settings, id, key, value, stop); });
+                } else if (job->command == HubCommand::messages) {
+                    job->reply = api::message_actions_reply(*job, connection, *profile);
                 } else if (job->command == HubCommand::hublist) { job->reply = api::hublist_reply(*job, connection, *hublist); }
                 else if (job->command == HubCommand::sysinfo) { job->reply = system_information(); }
                 else if (job->command == HubCommand::reload) {

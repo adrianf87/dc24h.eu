@@ -92,6 +92,10 @@ struct LoginHub::Peer {
         bool conditional{};
         std::uint64_t baseline{}, policy_sequence{};
     };
+    struct MutedAnnouncement {
+        std::string command;
+        std::uint64_t generation;
+    };
     static security::AuthenticationAddress address_key(std::string_view address) {
         const auto key = security::AuthenticationAddress::parse(address);
         if (!key) { throw std::invalid_argument("Invalid authentication peer address"); }
@@ -117,6 +121,8 @@ struct LoginHub::Peer {
     std::optional<WelcomeNotices> welcome_notices;
     std::optional<KickPreview> kick_preview;
     std::optional<bans::Timestamp> warning_at;
+    std::optional<users::TimePoint> last_guest_public_message;
+    std::optional<users::TimePoint> last_slow_mode_notice;
     std::optional<security::ModerationTarget> moderation_close_target;
     std::optional<accounts::AccountId> moderated_account;
     std::uint64_t public_flood_rejections{};
@@ -126,6 +132,10 @@ struct LoginHub::Peer {
     std::size_t queued{0};
     bool quit_queued{false};
     bool hub_info_sent{};
+    bool plain_notices{};
+    bool receive_optional_broadcasts{true};
+    users::TimePoint optional_broadcasts_snoozed_until{};
+    std::vector<MutedAnnouncement> muted_announcements;
     unsigned rejection_status{};
     std::optional<chat::FloodGuard> anti_flood;
     search::SearchGuard search_guard;

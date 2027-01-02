@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dc24h/chat/policy.hpp"
+#include "dc24h/adcs/keyprint.hpp"
 #include "dc24h/chat/statistics.hpp"
 #include "dc24h/admin/kick.hpp"
 #include "dc24h/bans/bans.hpp"
@@ -129,6 +130,8 @@ struct Snapshot {
     std::optional<std::uint64_t> observed_uptime_ms{};
     std::string instance_id{};
     PolicyRefreshObservation account_refresh{};
+    std::optional<adcs::Keyprint> adcs_keyprint{};
+    std::string pinned_adcs_url{};
 };
 // An opaque observation identifier allocated once per hub run.
 [[nodiscard]] std::string make_status_instance_id();
@@ -152,6 +155,7 @@ inline constexpr std::string_view hub_profile_path = "/api/v1/hub/profile";
 inline constexpr std::string_view stage4_hub_profile_path = "/api/v1/stage4/hub/profile";
 inline constexpr std::string_view stage4_hub_language_path = "/api/v1/stage4/hub/language";
 inline constexpr std::string_view stage4_hub_welcome_path = "/api/v1/stage4/hub/welcome";
+inline constexpr std::string_view stage4_hub_messages_path = "/api/v1/stage4/hub/messages";
 inline constexpr std::string_view hub_share_limits_path = "/api/v1/hub/share-limits";
 inline constexpr std::string_view stage4_hub_share_limits_path = "/api/v1/stage4/hub/share-limits";
 inline constexpr std::string_view hub_user_limits_path = "/api/v1/hub/user-limits";

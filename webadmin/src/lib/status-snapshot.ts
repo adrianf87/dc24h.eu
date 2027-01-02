@@ -6,6 +6,7 @@ import { parseTransfers } from "./transfer-status.ts";
 import { parseSearch } from "./search-status.ts";
 import { parseConfiguration } from "./configuration.ts";
 import { parseChatConfiguration } from "./chat-configuration.ts";
+import { isHublistAddress } from "./hublist.ts";
 import { isHubDescription, isHubName, isHubProfileField, isSendUserInfo, parseBotProfile } from "./hub-name.ts";
 import { parseShareLimits, parseUserCapacityUsage, parseUserLimitConfiguration, parseUserLimitOverrides, parseUserLimits } from "./user-limits.ts";
 import { type BanRefreshSnapshot, type DatabaseWorkerObservation, hasProductIdentity, hasStatusIdentity, type HubSnapshot, LOCAL_CLOCK_TOLERANCE_MS, type MonitoringSample, monotonicObservationAge, PRODUCT_ID, record, STATUS_API_VERSION, UnsupportedStatusContract, validProductVersion } from "./status-contract.ts";
@@ -94,9 +95,18 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
   const root = record(value);
   const server = record(root.server);
   const instanceId = server.instance_id;
+  const { adcs_keyprint, pinned_adcs_url } = server;
   if (hasProductIdentity(server) &&
       typeof root.api_version === "string" && root.api_version !== STATUS_API_VERSION) {
     throw new UnsupportedStatusContract("Unsupported status API version");
+  }
+  if ((adcs_keyprint !== undefined &&
+      (typeof adcs_keyprint !== "string" || !/^SHA256\/[A-Z2-7]{51}[AQ]$/.test(adcs_keyprint))) ||
+      (pinned_adcs_url !== undefined &&
+        (typeof pinned_adcs_url !== "string" || adcs_keyprint === undefined ||
+         !isHublistAddress(pinned_adcs_url) || !pinned_adcs_url.endsWith("/?kp=" + adcs_keyprint) ||
+         !/^adcs:\/\/[^/?#]+$/.test(pinned_adcs_url.slice(0, -("/?kp=".length + adcs_keyprint.length)))))) {
+    throw new Error("Invalid ADCS certificate identity");
   }
   const network = record(root.network),
     database = parseDatabase(root.database),
@@ -154,6 +164,11 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
     peak_online: counter(users.peak_online),
     successful_logins: readCounter(users.successful_logins, dashboard?.users_logins),
   };
+  const { slow_mode_observed, slow_mode_limited } = chat;
+  if ((slow_mode_observed !== undefined && !isUint64Decimal(slow_mode_observed)) ||
+      (slow_mode_limited !== undefined && !isUint64Decimal(slow_mode_limited))) {
+    throw new Error("Invalid chat slow-mode counter");
+  }
   const chatValues = {
     received: readCounter(chat.received, dashboard?.chat_received),
     public_dispatches: readCounter(chat.public_dispatches, dashboard?.chat_public),
@@ -164,6 +179,8 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
     queued: readCounter(chat.queued, dashboard?.chat_queued),
     unavailable: readCounter(chat.unavailable, dashboard?.chat_unavailable),
     refused: readCounter(chat.refused, dashboard?.chat_refused),
+    ...(slow_mode_observed === undefined ? {} : { slow_mode_observed }),
+    ...(slow_mode_limited === undefined ? {} : { slow_mode_limited }),
   };
   if (dashboard) {
     if (
@@ -200,6 +217,8 @@ export function parseSnapshot(value: unknown, receiptUnixMs?: number): HubSnapsh
       product_id: PRODUCT_ID,
       name: PRODUCT_NAME,
       version: server.version,
+      ...(adcs_keyprint === undefined ? {} : { adcs_keyprint }),
+      ...(pinned_adcs_url === undefined ? {} : { pinned_adcs_url }),
       ...(instanceId === undefined ? {} : { instance_id: instanceId }),
       ...(server.hub_name === undefined ? {} : { hub_name: server.hub_name }),
       ...(server.hub_name_editable === undefined ? {} : { hub_name_editable: server.hub_name_editable }),

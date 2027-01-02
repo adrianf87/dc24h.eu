@@ -198,6 +198,46 @@ void chat_limits() {
     }
     const auto no_welcome=fx.write("[chat]\nwelcome_enabled=off\nwelcome_message=\n");
     require(!parse({"dc24h","--config",no_welcome.string()}).settings.network.chat.welcome_enabled, "Explicitly disabled empty welcome refused");
+    for (const auto option : {"guest_slow_mode=on", "guest_slow_mode=Observe", "guest_slow_mode_seconds=0",
+                              "guest_slow_mode_seconds=301", "guest_slow_mode=off\nguest_slow_mode=enforce"}) {
+        const auto bad = fx.write(std::string("[chat]\n") + option + '\n');
+        invalid([&] { (void)parse({"dc24h", "--config", bad.string(), "--check-config"}); });
+    }
+}
+
+void failover_addresses() {
+    using namespace dc24h::configuration;
+    Fixture fixture;
+    const auto load = [&](std::string_view addresses, std::string_view extra = {}) {
+        const auto path = fixture.write("[hub]\nfailover_addresses = " + std::string(addresses) + '\n' + std::string(extra));
+        return parse({"dc24h", "--config", path.string(), "--check-config"}).settings;
+    };
+    const auto valid = load("adcs://backup.example:1512, adcs://[2001:db8::1]:443/");
+    require(valid.hub_profile.failover_addresses.wire_value() == "adcs://backup.example:1512,adcs://[2001:db8::1]:443/",
+        "Failover endpoint order or wire format changed");
+    require(load("").hub_profile.failover_addresses.wire_value().empty(), "Empty failover setting should disable publication");
+    for (const auto text : {"adc://backup.example", "https://backup.example", "adcs://user@backup.example",
+         "adcs://backup.example#fragment", "adcs://backup.example:0", "adcs://backup.example,",
+         "adcs://backup.example,adcs://Backup.example:1511/", "adcs://[2001:db8::1],adcs://[2001:db8:0::1]:1511",
+         "adcs://a,adcs://b,adcs://c,adcs://d,adcs://e,adcs://f"}) {
+        invalid([&] { (void)load(text); });
+    }
+    invalid([&] { (void)load("adcs://BACKUP.example:1512/", "[hublist.identity]\naddress=adcs://backup.example:1512\n"); });
+
+    auto active = valid;
+    active.hublist_file = fixture.write("[hublist]\nenabled=off\n", "hublist.ini").string();
+    HubProfile profile(active);
+    Hublist hublist(active);
+    invalid([&] { hublist.edit([](auto& settings) { settings.address = "adcs://backup.example:1512"; }); });
+    require(hublist.get()->address.empty(), "A rejected hublist edit replaced the primary address");
+    active.hub_profile.failover_addresses = {};
+    reload_hub_files(active, profile, hublist);
+    hublist.edit([](auto& settings) { settings.address = "adcs://backup.example:1512"; });
+    require(hublist.get()->address == "adcs://backup.example:1512" &&
+        profile.get()->failover_addresses.wire_value().empty(), "Removed failover target still blocked a later address edit");
+    active.hub_profile.failover_addresses = valid.hub_profile.failover_addresses;
+    invalid([&] { reload_hub_files(active, profile, hublist); });
+    require(profile.get()->failover_addresses.wire_value().empty(), "Failed reload published a conflicting failover list");
 }
 void chat_welcome_ini_bounds() {
     Fixture fx;
@@ -308,6 +348,7 @@ int main() {
         transfer_limits();
         search_limits();
         chat_limits();
+        failover_addresses();
         chat_welcome_ini_bounds();
         logger_file();
         std::cout << "Configuration parsing, CLI overrides, limits and safe logging OK\n";

@@ -212,6 +212,7 @@ public:
             }
 #endif
             hub.poll_command_bot();
+            hub.poll_message_actions(iteration_started);
             const auto tls = std::atomic_load(&context);
             if (accept_cooldown != Clock::time_point{} && Clock::now() >= accept_cooldown) {
                 accept_cooldown = {};

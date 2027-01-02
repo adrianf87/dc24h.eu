@@ -33,7 +33,65 @@ No	No
 No data	No data
 Enter commands in the hub's main chat or send ! commands to the bot in a private message.	Enter commands in the hub's main chat or send ! commands to the bot in a private message.
 Show the commands you can use or help for one command.	Show the commands you can use or help for one command.
-Show the hub profile, software, uptime and user totals.	Show the hub profile, software, uptime and user totals.
+Show hub information, your session or live hub statistics.	Show hub information, your session or live hub statistics.
+motd shows the message of the day. limits shows your share limits.	motd shows the message of the day. limits shows your share limits.
+session shows your connection details. chat shows current chat restrictions.	session shows your connection details. chat shows current chat restrictions.
+capacity shows reserved and available slots. peaks shows records since hub startup.	capacity shows reserved and available slots. peaks shows records since hub startup.
+notices [list | on [command] | off [command] | preview <command> | snooze <minutes> | reset] controls optional announcements for this session.	notices [list | on [command] | off [command] | preview <command> | snooze <minutes> | reset] controls optional announcements for this session.
+Use !hubinfo notices [list | on [command] | off [command] | preview <command> | snooze <minutes> | reset].	Use !hubinfo notices [list | on [command] | off [command] | preview <command> | snooze <minutes> | reset].
+Use !hubinfo notices snooze <minutes> from 1 to 1440.	Use !hubinfo notices snooze <minutes> from 1 to 1440.
+Announcement preview	Announcement preview
+Announcements resume in	Announcements resume in
+Optional announcement preferences reset.	Optional announcement preferences reset.
+Optional announcements for this session	Optional announcements for this session
+No optional announcements for your role.	No optional announcements for your role.
+Optional announcement unavailable.	Optional announcement unavailable.
+On	On
+Off	Off
+Hub notice format	Hub notice format
+Plain text	Plain text
+Standard	Standard
+Use !hubinfo display [plain | standard].	Use !hubinfo display [plain | standard].
+display [plain | standard] changes the format of hub notices for this session.	display [plain | standard] changes the format of hub notices for this session.
+No message of the day is configured.	No message of the day is configured.
+Role	Role
+Declared share	Declared share
+Minimum share	Minimum share
+Maximum share	Maximum share
+No limit	No limit
+network shows the address and search reply path for your session.	network shows the address and search reply path for your session.
+Observed IP	Observed IP
+Address family	Address family
+Client TCP mode	Client TCP mode
+Declared UDP port	Declared UDP port
+Search reply path	Search reply path
+Through the hub	Through the hub
+External reachability	External reachability
+Unverified	Unverified
+Connection protocol	Connection protocol
+Session duration	Session duration
+Client	Client
+Declared files	Declared files
+Declared slots	Declared slots
+Public chat	Public chat
+Private chat	Private chat
+Action messages enabled	Action messages enabled
+Maximum chat message size	Maximum chat message size
+Guest slow mode	Guest slow mode
+Observe only	Observe only
+Enforced	Enforced
+Guest slow mode is active. Wait before sending another public message.	Guest slow mode is active. Wait before sending another public message.
+Restricted for this account	Restricted for this account
+Disabled by hub	Disabled by hub
+Muted for this session	Muted for this session
+Available	Available
+Hub user slots reserved	Hub user slots reserved
+Role slots reserved	Role slots reserved
+Available slots for your role	Available slots for your role
+Online users	Online users
+Peak online users	Peak online users
+Peak share	Peak share
+Total declared files	Total declared files
 Show the operating system, CPU count, memory and uptime.	Show the operating system, CPU count, memory and uptime.
 List or edit WebAdmin settings.	List or edit WebAdmin settings.
 List or edit numbered directory registration entries and their limit.	List or edit numbered directory registration entries and their limit.
@@ -148,6 +206,7 @@ Search recipient unavailable	Search recipient unavailable
 Search token already active	Search token already active
 Active search limit reached	Active search limit reached
 Invalid search query	Invalid search query
+SUDP search requires ADCS	SUDP search requires ADCS
 Private message recipient unavailable	Private message recipient unavailable
 Public chat is muted	Public chat is muted
 Private chat is muted	Private chat is muted
@@ -187,3 +246,105 @@ Private chat muted	Private chat muted
 Private chat unmuted	Private chat unmuted
 Public and private chat muted	Public and private chat muted
 Public and private chat unmuted	Public and private chat unmuted
+Manage the hub message actions.	Manage the hub message actions.
+Send a configured hub message.	Send a configured hub message.
+No message actions.	No message actions.
+Add flag values to combine 2 for PM, 4 for login, 8 for help, 16 for text, 32 for variables, 64 for broadcast, 128 for paused, 256 for optional broadcasts, and 512 for topic changes.	Add flag values to combine 2 for PM, 4 for login, 8 for help, 16 for text, 32 for variables, 64 for broadcast, 128 for paused, 256 for optional broadcasts, and 512 for topic changes.
+A timer uses interval_seconds and requires broadcast. Use 0 to turn the timer off.	A timer uses interval_seconds and requires broadcast. Use 0 to turn the timer off.
+Copy the JSON from !messages get to edit an existing action.	Copy the JSON from !messages get to edit an existing action.
+Wrap each variable name in %[ and ].	Wrap each variable name in %[ and ].
+User variables	User variables
+Hub variables	Hub variables
+Command variables	Command variables
+Date and time (UTC)	Date and time (UTC)
+Message action not found.	Message action not found.
+Message actions are read-only.	Message actions are read-only.
+Message action deleted.	Message action deleted.
+Message action saved.	Message action saved.
+Use !messages help for the available operations.	Use !messages help for the available operations.
+Use !messages pause <command> or !messages resume <command>.	Use !messages pause <command> or !messages resume <command>.
+Use !messages copy <source> <command> to create a paused copy.	Use !messages copy <source> <command> to create a paused copy.
+Paused message action copy saved.	Paused message action copy saved.
+Use !messages check <command> to find template warnings.	Use !messages check <command> to find template warnings.
+No template warnings.	No template warnings.
+Additional template warnings were omitted.	Additional template warnings were omitted.
+Sender label	Sender label
+Message text	Message text
+Variable substitution is disabled.	Variable substitution is disabled.
+Malformed variable placeholder.	Malformed variable placeholder.
+Unknown variable.	Unknown variable.
+This variable is unavailable in sender labels.	This variable is unavailable in sender labels.
+This variable is omitted in broadcasts.	This variable is omitted in broadcasts.
+This variable stays as written when the timer runs.	This variable stays as written when the timer runs.
+This variable stays as written when the hub topic changes.	This variable stays as written when the hub topic changes.
+Broadcasts need an XX fallback file.	Broadcasts need an XX fallback file.
+Message action paused.	Message action paused.
+Message action resumed.	Message action resumed.
+This message action is paused.	This message action is paused.
+Paused	Paused
+Enabled	Enabled
+Unavailable	Unavailable
+Never	Never
+Not applicable	Not applicable
+No active timer	No active timer
+Next timer run	Next timer run
+Executions	Executions
+Queued deliveries	Queued deliveries
+Message source	Message source
+Time since last execution	Time since last execution
+Broadcast cooldown remaining	Broadcast cooldown remaining
+Current broadcast audience	Current broadcast audience
+Muted sessions in range	Muted sessions in range
+Use !messages status [command].	Use !messages status [command].
+Use !messages status [command] to see live execution details.	Use !messages status [command] to see live execution details.
+Use !messages preview <command> [arguments] to render an action privately.	Use !messages preview <command> [arguments] to render an action privately.
+Use !messages preview <command> [arguments].	Use !messages preview <command> [arguments].
+Message preview	Message preview
+Message preview is unavailable.	Message preview is unavailable.
+Use !messages preview-timer <command>.	Use !messages preview-timer <command>.
+Use !messages preview-timer <command> to preview the scheduled message.	Use !messages preview-timer <command> to preview the scheduled message.
+Use !messages preview-topic <command> [topic].	Use !messages preview-topic <command> [topic].
+Use !messages preview-topic <command> [topic] to preview a topic announcement.	Use !messages preview-topic <command> [topic] to preview a topic announcement.
+This message action does not run on topic changes.	This message action does not run on topic changes.
+Invalid sample hub topic.	Invalid sample hub topic.
+Topic change preview	Topic change preview
+Available for some countries	Available for some countries
+Country preview	Country preview
+Schedule window (UTC)	Schedule window (UTC)
+Set schedule_window to UTC hours such as 08:00-22:00 or append @MO,WE to pick opening days.	Set schedule_window to UTC hours such as 08:00-22:00 or append @MO,WE to pick opening days.
+Message source reloaded.	Message source reloaded.
+Queued / eligible in last run	Queued / eligible in last run
+Missing message file	Missing message file
+Message could not be rendered	Message could not be rendered
+Blocked by chat settings	Blocked by chat settings
+Output queue refused the message	Output queue refused the message
+Last delivery run was interrupted.	Last delivery run was interrupted.
+This message action has no server file.	This message action has no server file.
+Use !messages reload-source <command>.	Use !messages reload-source <command>.
+Use !messages reload-source <command> to reload the files for one action.	Use !messages reload-source <command> to reload the files for one action.
+Use !messages check-draft <JSON> to check a draft.	Use !messages check-draft <JSON> to check a draft.
+Flag 1024 selects the broadcast file by recipient country when the file name contains %[CC].	Flag 1024 selects the broadcast file by recipient country when the file name contains %[CC].
+This message action has no country-specific broadcast.	This message action has no country-specific broadcast.
+Use !messages preview-country <command> <country code>.	Use !messages preview-country <command> <country code>.
+Use !messages preview-country <command> <country code> to preview a localized broadcast.	Use !messages preview-country <command> <country code> to preview a localized broadcast.
+Use !messages run-timer <command>.	Use !messages run-timer <command>.
+Use !messages run-timer <command> to send a scheduled message now.	Use !messages run-timer <command> to send a scheduled message now.
+This message action is in its broadcast cooldown.	This message action is in its broadcast cooldown.
+This message action has no timer.	This message action has no timer.
+Timer preview	Timer preview
+You cannot use this message command.	You cannot use this message command.
+You cannot broadcast this message.	You cannot broadcast this message.
+Message source file is unavailable.	Message source file is unavailable.
+Message action save result unknown. Refresh the list before retrying.	Message action save result unknown. Refresh the list before retrying.
+Message actions changed. Refresh the list before retrying.	Message actions changed. Refresh the list before retrying.
+Invalid message action. Use !messages help.	Invalid message action. Use !messages help.
+Message actions unavailable.	Message actions unavailable.
+guest	guest
+registered	registered
+vip	vip
+moderator	moderator
+operator	operator
+administrator	administrator
+owner	owner
+Active	Active
+Passive	Passive

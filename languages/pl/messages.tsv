@@ -33,7 +33,65 @@ No	Nie
 No data	Brak danych
 Enter commands in the hub's main chat or send ! commands to the bot in a private message.	Wpisz polecenie w głównym czacie huba lub wyślij polecenie z ! do bota w prywatnej wiadomości.
 Show the commands you can use or help for one command.	Pokaż dostępne polecenia lub pomoc do wskazanego polecenia.
-Show the hub profile, software, uptime and user totals.	Pokaż profil huba, wersję oprogramowania, czas działania i liczbę użytkowników.
+Show hub information, your session or live hub statistics.	Pokaż informacje o hubie, własnej sesji lub bieżące statystyki.
+motd shows the message of the day. limits shows your share limits.	motd pokazuje wiadomość dnia. limits pokazuje Twoje limity udostępniania.
+session shows your connection details. chat shows current chat restrictions.	session pokazuje dane Twojego połączenia. chat pokazuje bieżące ograniczenia czatu.
+capacity shows reserved and available slots. peaks shows records since hub startup.	capacity pokazuje zajęte i wolne miejsca. peaks pokazuje rekordy od uruchomienia huba.
+notices [list | on [command] | off [command] | preview <command> | snooze <minutes> | reset] controls optional announcements for this session.	notices [list | on [komenda] | off [komenda] | preview <komenda> | snooze <minuty> | reset] zmienia ustawienia opcjonalnych ogłoszeń dla tej sesji.
+Use !hubinfo notices [list | on [command] | off [command] | preview <command> | snooze <minutes> | reset].	Użyj !hubinfo notices [list | on [komenda] | off [komenda] | preview <komenda> | snooze <minuty> | reset].
+Use !hubinfo notices snooze <minutes> from 1 to 1440.	Użyj !hubinfo notices snooze <minuty> z wartością od 1 do 1440.
+Announcement preview	Podgląd ogłoszenia
+Announcements resume in	Ogłoszenia powrócą za
+Optional announcement preferences reset.	Przywrócono domyślne ustawienia opcjonalnych ogłoszeń.
+Optional announcements for this session	Opcjonalne ogłoszenia w tej sesji
+No optional announcements for your role.	Brak opcjonalnych ogłoszeń dla Twojej roli.
+Optional announcement unavailable.	Opcjonalne ogłoszenie jest niedostępne.
+On	Włączone
+Off	Wyłączone
+Hub notice format	Format komunikatów huba
+Plain text	Zwykły tekst
+Standard	Standardowy
+Use !hubinfo display [plain | standard].	Użyj !hubinfo display [plain | standard].
+display [plain | standard] changes the format of hub notices for this session.	display [plain | standard] zmienia format komunikatów huba dla bieżącej sesji.
+No message of the day is configured.	Nie ustawiono wiadomości dnia.
+Role	Rola
+Declared share	Zadeklarowany udział
+Minimum share	Minimalny udział
+Maximum share	Maksymalny udział
+No limit	Bez limitu
+network shows the address and search reply path for your session.	network pokazuje adres i trasę wyników wyszukiwania dla Twojej sesji.
+Observed IP	Adres IP widziany przez hub
+Address family	Rodzina adresów
+Client TCP mode	Tryb TCP klienta
+Declared UDP port	Zadeklarowany port UDP
+Search reply path	Trasa wyników wyszukiwania
+Through the hub	Przez hub
+External reachability	Osiągalność z zewnątrz
+Unverified	Niezweryfikowana
+Connection protocol	Protokół połączenia
+Session duration	Czas trwania sesji
+Client	Klient
+Declared files	Zadeklarowane pliki
+Declared slots	Zadeklarowane sloty transferu
+Public chat	Czat publiczny
+Private chat	Czat prywatny
+Action messages enabled	Wiadomości akcji włączone
+Maximum chat message size	Maksymalny rozmiar wiadomości
+Guest slow mode	Odstęp między wiadomościami gości
+Observe only	Tylko obserwacja
+Enforced	Egzekwowany
+Guest slow mode is active. Wait before sending another public message.	Czat publiczny ogranicza tempo wiadomości gości. Odczekaj przed wysłaniem kolejnej wiadomości.
+Restricted for this account	Ograniczony dla tego konta
+Disabled by hub	Wyłączony przez hub
+Muted for this session	Wyciszony dla tej sesji
+Available	Dostępny
+Hub user slots reserved	Zajęte miejsca na hubie
+Role slots reserved	Zajęte miejsca dla Twojej roli
+Available slots for your role	Wolne miejsca dla Twojej roli
+Online users	Użytkownicy online
+Peak online users	Rekord liczby użytkowników online
+Peak share	Rekord łącznego udziału
+Total declared files	Łączna liczba zadeklarowanych plików
 Show the operating system, CPU count, memory and uptime.	Pokaż system operacyjny, liczbę procesorów, pamięć i czas działania.
 List or edit WebAdmin settings.	Wyświetl lub zmień ustawienia WebAdmin.
 List or edit numbered directory registration entries and their limit.	Wyświetl lub zmień numerowane wpisy rejestracji huba oraz ich limit.
@@ -148,6 +206,7 @@ Search recipient unavailable	Odbiorca wyszukiwania jest niedostępny
 Search token already active	Token wyszukiwania jest już aktywny
 Active search limit reached	Osiągnięto limit aktywnych wyszukiwań
 Invalid search query	Nieprawidłowe zapytanie wyszukiwania
+SUDP search requires ADCS	Wyszukiwanie SUDP wymaga ADCS
 Private message recipient unavailable	Odbiorca wiadomości prywatnej jest niedostępny
 Public chat is muted	Czat publiczny jest wyciszony
 Private chat is muted	Czat prywatny jest wyciszony
@@ -187,3 +246,105 @@ Private chat muted	Wyciszono czat prywatny
 Private chat unmuted	Przywrócono czat prywatny
 Public and private chat muted	Wyciszono czat publiczny i prywatny
 Public and private chat unmuted	Przywrócono czat publiczny i prywatny
+Manage the hub message actions.	Zarządzaj regułami wiadomości huba.
+Send a configured hub message.	Wyślij skonfigurowaną wiadomość huba.
+No message actions.	Brak reguł wiadomości.
+Add flag values to combine 2 for PM, 4 for login, 8 for help, 16 for text, 32 for variables, 64 for broadcast, 128 for paused, 256 for optional broadcasts, and 512 for topic changes.	Dodaj wartości flag, aby je połączyć. 2 oznacza wiadomość prywatną, 4 logowanie, 8 pomoc, 16 tekst, 32 zmienne, 64 rozsyłanie, 128 wstrzymanie, 256 ogłoszenia opcjonalne, a 512 zmianę tematu.
+A timer uses interval_seconds and requires broadcast. Use 0 to turn the timer off.	Harmonogram korzysta z pola interval_seconds i wymaga rozsyłania wiadomości. Wpisz 0, aby go wyłączyć.
+Copy the JSON from !messages get to edit an existing action.	Skopiuj JSON z !messages get, aby edytować istniejącą regułę.
+Wrap each variable name in %[ and ].	Umieść nazwę zmiennej między %[ a ].
+User variables	Zmienne użytkownika
+Hub variables	Zmienne huba
+Command variables	Zmienne komendy
+Date and time (UTC)	Data i czas (UTC)
+Message action not found.	Nie znaleziono reguły wiadomości.
+Message actions are read-only.	Reguły wiadomości są dostępne tylko do odczytu.
+Message action deleted.	Usunięto regułę wiadomości.
+Message action saved.	Zapisano regułę wiadomości.
+Use !messages help for the available operations.	Użyj !messages help, aby zobaczyć dostępne operacje.
+Use !messages pause <command> or !messages resume <command>.	Użyj !messages pause <komenda> lub !messages resume <komenda>.
+Use !messages copy <source> <command> to create a paused copy.	Użyj !messages copy <źródło> <komenda>, aby utworzyć wstrzymaną kopię.
+Paused message action copy saved.	Zapisano wstrzymaną kopię reguły wiadomości.
+Use !messages check <command> to find template warnings.	Użyj !messages check <komenda>, aby sprawdzić szablon.
+No template warnings.	Brak uwag do szablonu.
+Additional template warnings were omitted.	Pominięto dalsze uwagi do szablonu.
+Sender label	Etykieta nadawcy
+Message text	Treść wiadomości
+Variable substitution is disabled.	Podstawianie zmiennych jest wyłączone.
+Malformed variable placeholder.	Nieprawidłowy zapis zmiennej.
+Unknown variable.	Nieznana zmienna.
+This variable is unavailable in sender labels.	Ta zmienna jest niedostępna w etykiecie nadawcy.
+This variable is omitted in broadcasts.	Ta zmienna jest pomijana w ogłoszeniach.
+This variable stays as written when the timer runs.	Harmonogram pozostawi tę zmienną w zapisanej postaci.
+This variable stays as written when the hub topic changes.	Zmiana tematu pozostawi tę zmienną w zapisanej postaci.
+Broadcasts need an XX fallback file.	Ogłoszenia wymagają pliku zapasowego XX.
+Message action paused.	Wstrzymano regułę wiadomości.
+Message action resumed.	Wznowiono regułę wiadomości.
+This message action is paused.	Ta reguła wiadomości jest wstrzymana.
+Paused	Wstrzymana
+Enabled	Aktywna
+Unavailable	Niedostępne
+Never	Nigdy
+Not applicable	Nie dotyczy
+No active timer	Brak aktywnego harmonogramu
+Next timer run	Następne wysłanie z harmonogramu
+Executions	Wykonania
+Queued deliveries	Wiadomości przekazane do kolejki
+Message source	Źródło wiadomości
+Time since last execution	Czas od ostatniego wykonania
+Broadcast cooldown remaining	Pozostały czas przerwy między ogłoszeniami
+Current broadcast audience	Bieżąca liczba odbiorców ogłoszenia
+Muted sessions in range	Wyciszone sesje w zakresie rang
+Use !messages status [command].	Użyj !messages status [komenda].
+Use !messages status [command] to see live execution details.	Użyj !messages status [komenda], aby sprawdzić bieżące wykonania.
+Use !messages preview <command> [arguments] to render an action privately.	Użyj !messages preview <komenda> [argumenty], aby zobaczyć prywatny podgląd reguły.
+Use !messages preview <command> [arguments].	Użyj !messages preview <komenda> [argumenty].
+Message preview	Podgląd wiadomości
+Message preview is unavailable.	Podgląd wiadomości jest niedostępny.
+Use !messages preview-timer <command>.	Użyj !messages preview-timer <komenda>.
+Use !messages preview-timer <command> to preview the scheduled message.	Użyj !messages preview-timer <komenda>, aby zobaczyć wiadomość z harmonogramu.
+Use !messages preview-topic <command> [topic].	Użyj !messages preview-topic <komenda> [temat].
+Use !messages preview-topic <command> [topic] to preview a topic announcement.	Użyj !messages preview-topic <komenda> [temat], aby zobaczyć ogłoszenie o zmianie tematu.
+This message action does not run on topic changes.	Ta reguła nie działa po zmianie tematu.
+Invalid sample hub topic.	Nieprawidłowy przykładowy temat huba.
+Topic change preview	Podgląd ogłoszenia o zmianie tematu
+Available for some countries	Dostępne dla części krajów
+Country preview	Podgląd dla kraju
+Schedule window (UTC)	Godziny wysyłki (UTC)
+Set schedule_window to UTC hours such as 08:00-22:00 or append @MO,WE to pick opening days.	W schedule_window podaj zakres godzin UTC, np. 08:00-22:00. Dopisz @MO,WE, aby wybrać dni otwarcia.
+Message source reloaded.	Ponownie wczytano pliki wiadomości.
+Queued / eligible in last run	W kolejce / uprawnieni odbiorcy ostatnio
+Missing message file	Brak pliku wiadomości
+Message could not be rendered	Nie udało się przygotować treści
+Blocked by chat settings	Zablokowane przez ustawienia czatu
+Output queue refused the message	Kolejka wyjściowa odrzuciła wiadomość
+Last delivery run was interrupted.	Ostatnia wysyłka została przerwana.
+This message action has no server file.	Ta reguła wiadomości nie korzysta z pliku serwera.
+Use !messages reload-source <command>.	Użyj !messages reload-source <komenda>.
+Use !messages reload-source <command> to reload the files for one action.	Użyj !messages reload-source <komenda>, aby ponownie wczytać pliki wybranej reguły.
+Use !messages check-draft <JSON> to check a draft.	Użyj !messages check-draft <JSON>, aby sprawdzić szkic.
+Flag 1024 selects the broadcast file by recipient country when the file name contains %[CC].	Flaga 1024 dobiera plik ogłoszenia do kraju odbiorcy, jeśli nazwa pliku zawiera %[CC].
+This message action has no country-specific broadcast.	Ta reguła nie dobiera ogłoszenia do kraju odbiorcy.
+Use !messages preview-country <command> <country code>.	Użyj !messages preview-country <komenda> <kod kraju>.
+Use !messages preview-country <command> <country code> to preview a localized broadcast.	Użyj !messages preview-country <komenda> <kod kraju>, aby zobaczyć ogłoszenie dla danego kraju.
+Use !messages run-timer <command>.	Użyj !messages run-timer <komenda>.
+Use !messages run-timer <command> to send a scheduled message now.	Użyj !messages run-timer <komenda>, aby wysłać zaplanowaną wiadomość od razu.
+This message action is in its broadcast cooldown.	Dla tej reguły trwa przerwa między ogłoszeniami.
+This message action has no timer.	Ta reguła nie ma harmonogramu.
+Timer preview	Podgląd harmonogramu
+You cannot use this message command.	Nie masz uprawnień do tej komendy.
+You cannot broadcast this message.	Nie masz uprawnień do rozesłania tej wiadomości.
+Message source file is unavailable.	Plik źródłowy wiadomości jest niedostępny.
+Message action save result unknown. Refresh the list before retrying.	Nie można potwierdzić zapisu reguły. Odśwież listę przed ponowną próbą.
+Message actions changed. Refresh the list before retrying.	Reguły wiadomości się zmieniły. Odśwież listę przed ponowną próbą.
+Invalid message action. Use !messages help.	Nieprawidłowa reguła wiadomości. Użyj !messages help.
+Message actions unavailable.	Reguły wiadomości są niedostępne.
+guest	Gość
+registered	Zarejestrowany
+vip	VIP
+moderator	Moderator
+operator	Operator
+administrator	Administrator
+owner	Właściciel
+Active	Aktywny
+Passive	Pasywny

@@ -19,11 +19,14 @@ std::string field(MMDB_entry_s& entry, Keys... keys) {
     return dc24h::text::valid_public_text(text) ? std::string(text) : std::string{};
 }
 
-std::string country_label(MMDB_entry_s& entry) {
-    const auto code = field(entry, "country", "iso_code");
-    const auto name = field(entry, "country", "names", "en");
-    if (code.empty()) { return name; }
-    return name.empty() ? code : code + '=' + name;
+void read_country(adc::UserLocation& location, MMDB_entry_s& entry) {
+    location.country_code = field(entry, "country", "iso_code");
+    location.country_name = field(entry, "country", "names", "en");
+    location.country = location.country_code;
+    if (!location.country_name.empty()) {
+        if (!location.country.empty()) { location.country += '='; }
+        location.country += location.country_name;
+    }
 }
 }
 
@@ -123,11 +126,11 @@ adc::UserLocation MaxMindLocation::lookup(const std::string& numeric_address) {
     if (!generation_) { return {}; }
     adc::UserLocation location;
     if (auto match = generation_->city.lookup(*address)) {
-        location.country = country_label(*match);
+        read_country(location, *match);
         location.city = field(*match, "city", "names", "en");
     }
     if (location.country.empty()) {
-        if (auto match = generation_->country.lookup(*address)) { location.country = country_label(*match); }
+        if (auto match = generation_->country.lookup(*address)) { read_country(location, *match); }
     }
     return location;
 }

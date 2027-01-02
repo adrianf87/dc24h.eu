@@ -109,7 +109,7 @@ function errorMessage(error: unknown, writes: boolean) {
   return writes ? labels.unknown : labels.down;
 }
 
-export function useOperation(successMessage = labels.saved) {
+export function useOperation(successMessage = labels.saved, describeError = errorMessage) {
   const current = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -125,7 +125,7 @@ export function useOperation(successMessage = labels.saved) {
       const result = await task(request.signal);
       if (!request.signal.aborted) { apply(result); if (writes) setMessage(messageOnSuccess); }
     } catch (error) {
-      if (!request.signal.aborted) setMessage(errorMessage(error, writes));
+      if (!request.signal.aborted) setMessage(describeError(error, writes));
     } finally {
       current.current = null;
       if (!request.signal.aborted) setBusy(false);
