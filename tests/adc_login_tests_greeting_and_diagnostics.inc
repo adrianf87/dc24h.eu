@@ -93,6 +93,88 @@ void pending_login_uses_current_hub_profile() {
             welcome[1].starts_with("BINF " + sid + ' '), "Guest kept stale hub information after login");
 }
 
+void hub_failover_publication() {
+    LoginLimits limits;
+    limits.welcome_text.reset();
+    limits.hub_profile.failover_addresses =
+        dc24h::hublist::FailoverAddresses::parse("adcs://first.example:1512,adcs://[2001:db8::2]:443");
+    LoginHub hub(limits);
+    const auto first = handshake(hub, 1);
+    auto claimed = identity(first, 1, "First");
+    claimed.parameters.emplace_back("FOadcs://client.example");
+    hub.receive(1, claimed);
+    const auto intro = drain(hub, 1);
+    require(intro.size() == 2 && intro.front().ends_with(" FOadcs://first.example:1512,adcs://[2001:db8::2]:443\n") &&
+        intro.back().find("client.example") == std::string::npos, "Hub INF omitted its failover list or accepted a peer's");
+
+    const auto joining = handshake(hub, 2, "127.0.0.1", dc24h::users::Transport::adcs);
+    hub.receive(2, identity(joining, 2, "Second"));
+    (void)drain(hub, 1);
+    auto updated = limits.hub_profile;
+    updated.failover_addresses = {};
+    hub.update_hub_profile(updated);
+    const auto cleared = "IINF CT32 NIdc24h.eu DEDirect\\sConnect\\shub FO\n";
+    require(drain(hub, 1) == std::vector<std::string>{cleared}, "Ready session did not receive an empty FO");
+    const auto joining_output = drain(hub, 2);
+    require(hub.ready(2) && joining_output.size() == 4 && joining_output.front().find("first.example") != std::string::npos &&
+        joining_output.back() == cleared, "A session awaiting own INF missed the failover removal");
+    const auto late = handshake(hub, 3);
+    hub.receive(3, identity(late, 3, "Third"));
+    const auto later = drain(hub, 3);
+    require(later.front().find(" FO") == std::string::npos, "A later login received a disabled FO extension");
+}
+
+void plain_notice_preference() {
+    using namespace dc24h::hub;
+    LoginLimits limits;
+    limits.welcome_text.reset();
+    const std::string notice = "Przed\n+--------+\n| Café |\n|   |\n| adcs://example.org  |\n+--------+\n"
+        "┌────┐\n│ Dalej │\n└────┘\n+---+\n| incomplete |";
+    const std::string plain = "Przed\nCafé\n\nadcs://example.org\nDalej\n+---+\n| incomplete |";
+    limits.motd_text = notice;
+    const MessageAction rule{.command = "+board", .definition = notice, .description = {}, .sender = {},
+        .flags = inline_text | broadcast | optional_broadcast};
+    limits.hub_profile.message_actions = std::make_shared<const MessageActions>(MessageActions{{rule.command, {rule, {}}}});
+    LoginHub hub(limits);
+    std::array<std::string, 3> sid{};
+    const auto raw = std::get<SharedHubMessageFrame>(make_hub_message(notice))->wire();
+    const auto readable = std::get<SharedHubMessageFrame>(make_hub_message(plain))->wire();
+    for (unsigned id = 1; id <= sid.size(); ++id) {
+        sid[id - 1] = handshake(hub, id);
+        hub.receive(id, identity(sid[id - 1], id, "Guest" + std::to_string(id)));
+        const auto welcome = drain(hub, id);
+        require(welcome.back() == raw, "A new session did not start in standard display mode");
+    }
+    (void)drain(hub, 1);
+    (void)drain(hub, 2);
+    const auto command = [&](unsigned id, std::string_view text) {
+        hub.receive(id, parse("BMSG " + sid[id - 1] + " " + std::string(text)));
+    };
+    for (const auto id : {1U, 2U}) {
+        command(id, R"(!hubinfo\sdisplay\splain)");
+        require(drain(hub, id).front().find("Plain\\stext") != std::string::npos, "Display setting was not acknowledged");
+    }
+    command(1, R"(!hubinfo\smotd)");
+    require(drain(hub, 1) == std::vector<std::string>{readable}, "Plain MOTD dropped text or failed to remove a complete box");
+    command(1, R"(!hubinfo\snotices\spreview\s+board)");
+    const auto preview_line = drain(hub, 1).front();
+    const auto preview = parse(std::string_view(preview_line).substr(0, preview_line.size() - 1));
+    require(preview.parameters.front() == "Announcement preview\n" + plain, "Announcement preview did not use the session preference");
+
+    command(3, "+board");
+    const auto variant = hub.output_for_write(1);
+    require(variant == readable && variant.data() == hub.output_for_write(2).data() && hub.output(3) == raw,
+        "Broadcast variants were not isolated or the plain encoding was copied");
+    for (const auto id : {1U, 2U, 3U}) { (void)drain(hub, id); }
+    command(2, R"(!hubinfo\sdisplay\sstandard)");
+    (void)drain(hub, 2);
+    command(2, R"(!hubinfo\smotd)");
+    require(drain(hub, 2) == std::vector<std::string>{raw}, "Returning to the standard display failed");
+    command(3, R"(+---+\n|\sPeer\s|\n+---+)");
+    require(drain(hub, 1) == std::vector<std::string>{"BMSG " + sid[2] + " +---+\\n|\\sPeer\\s|\\n+---+\n"},
+        "The notice formatter modified a user's chat message");
+}
+
 void localized_greeting_boundary() {
     LoginLimits limits;
     limits.hub_profile.name = "Café";

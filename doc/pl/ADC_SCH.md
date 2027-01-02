@@ -2,6 +2,12 @@
 
 Hub przyjmuje zapytanie SCH z `KY` przez ADCS i sprawdza jego zapis z [ADC-EXT SUDP](https://adc.sourceforge.io/ADC-EXT.html#_sudp_encrypting_udp_traffic). Klient może wysłać klucz bez deklaracji SUP, jak robi ncdc. Klucz otrzymują wyłącznie odbiorcy ADCS zgłaszający SUDP lub SUD1 w INF SU. Dla zwykłego wyszukiwania pozostali dostają tę samą ramkę z usuniętym `KY` i tym samym tokenem. Jeśli selektor FSCH wymaga SUDP lub SUD1, hub pomija odbiorców bez bezpiecznego transportu. Szyfrowanie i odbiór datagramów należą do klientów. [Zachowanie ncdc](https://g.blicky.net/ncdc.git/log/src/search.c?h=1.22.1&showmsg=1)
 
+SEGA obsługuje maskę `GR` od 1 do 63, dodatkowe rozszerzenia `EX` i wykluczenia `RX` z wybranych grup. Odbiorcy deklarujący `SEGA` otrzymują oryginalną reprezentację. Pozostali otrzymują równoważne `EX`, jeśli selektory na to pozwalają i rozwinięcie mieści się w limitach ramki. Pusty zbiór rozszerzeń po odjęciu `RX` daje odmowę. Każdy wariant przechodzi takie same kontrole SUDP. [ADC-EXT SEGA](https://adc.sourceforge.io/ADC-EXT.html#_sega_grouping_of_file_extensions_in_sch)
+
+Rozłączne warianty FSCH mogą współdzielić jedno aktywne `TO`. Hub wymaga tych samych warunków tekstowych, typu, rozmiaru, TTH i dodatkowych modyfikatorów. Jawne listy rozszerzeń mogą się różnić między wariantem `+SEGA` i `-SEGA` ze względu na zgodność klientów. Liczba części wynosi do ośmiu, a kolejne części korzystają z pierwotnego terminu wygaśnięcia tokena. Hub sprawdza aktualne możliwości odbiorcy przed zakolejkowaniem. [Wysyłanie wariantów przez AirDC++](https://github.com/airdcpp/airdcpp-core/blob/master/airdcpp/hub/AdcHub.cpp)
+
+W lokalnej próbie 120 syntetycznych klientów korzystało z ADC i ADCS przez IPv4 i IPv6. Hub dostarczył 20 zapytań `GR63` obejmujących 86 rozszerzeń do wszystkich klientów. W 1200 kopiach do odbiorców SEGA zapisał 39 000 bajtów ramek ADC. W 1200 kopiach do pozostałych zapisał 654 600 bajtów z rozwiniętymi `EX`. Pomiar obejmuje treść ramek przed narzutem TLS i TCP.
+
 **Bieżący etap — alpha-0.6.5:** [Protocol Negotiation](PROTOCOL_NEGOTIATION.md) dodaje do Transfer Core własne wartości protokołu i jawne rozróżnienie zwykłego ADC/1.0 oraz wymagającego TLS ADCS/1.0. Czysty wybór preferencji/możliwości nie obniża wymaganego TLS. CTM/RCM zachowują wybraną nazwę i zgodność rozszerzeń, a odpowiedzi błędów klientów zachowują tokeny. Rzeczywisty ncdc sprawdza TLS klientów z weryfikacją certyfikatu przez oba transporty huba; zachowano regresję pełnego terminala.
 
 **Etap dostarczony w alpha-0.6.4:** [Connection Routing](CONNECTION_ROUTING.md) łączy przyjmowanie i dostarczanie D/E CTM oraz RCM we wspólnym routerze SID, jednym typie niezmiennego pakietu i jednej ścieżce ograniczonych kolejek. Odbiorcami są ustalone okresy życia gotowych sesji: D tylko cel, E cel i niezależne echo źródła. Token nie wybiera odbiorców; zachowano role, walidację, błędy i prywatność. Testy równoległych par używają tego samego tokenu bez mieszania odbiorców.
@@ -51,7 +57,7 @@ Znaczenia odpowiadają [ADC SCH](https://adc.sourceforge.io/ADC.html): wielokrot
 | Pole | Reprezentacja i lokalna polityka |
 | --- | --- |
 | AN / NO | Własne odkodowane ciągi NFC UTF-8, po 1–256 bajtów, nie z samych spacji ASCII, łącznie do 32 terminów |
-| EX | Własny tekst po 1–32 bajty, do 20 wartości, bez początkowej kropki, ukośnika, odwrotnego ukośnika i spacji ASCII |
+| EX / GR / RX | Zwykłe SCH do 20 rozszerzeń. SEGA i jawny wariant `-SEGA` mają budżet do 96 rozszerzeń. Każde EX/RX ma 1–32 bajty bez początkowej kropki, ukośnika, odwrotnego ukośnika i spacji ASCII. GR jest pojedynczym polem. |
 | GE / LE / EQ | Opcjonalne nieujemne liczby całkowite ze znakiem 64-bit; bez przepełnienia/ułamków/plusa i sprzecznych granic; zero i INT64_MAX są dozwolone |
 | TY | Opcjonalna wartość dziesiętna 1 lub 2; brak oznacza `ItemType::any`; alias `01` jest odczytywany liczbowo, a oryginalny zapis zachowany |
 | TO | Opcjonalny niepusty odkodowany tekst NFC, 1–128 bajtów UTF-8; spacje i Unicode zachowane, kontrolki/formatowanie/separatory wierszy odrzucane |

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dc24h/adcs/keyprint.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <stop_token>
@@ -32,10 +34,12 @@ public:
     ~Context();
     Context(const Context&) = delete;
     Context& operator=(const Context&) = delete;
+    [[nodiscard]] const Keyprint& keyprint() const noexcept { return keyprint_; }
 
 private:
     friend class Connection;
     ssl_ctx_st* context_{nullptr};
+    Keyprint keyprint_{};
 };
 
 class Connection final {

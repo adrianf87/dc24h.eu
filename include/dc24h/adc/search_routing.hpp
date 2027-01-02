@@ -29,17 +29,22 @@ public:
             else { return value.plan(); }
         },admission_);
     }
-    [[nodiscard]] const SharedSearchFrame& frame() const noexcept { return frame_; }
-    [[nodiscard]] const SharedSearchFrame& unkeyed_frame() const noexcept { return unkeyed_frame_; }
+    [[nodiscard]] const SharedSearchFrame& frame() const noexcept { return frames_.native; }
+    [[nodiscard]] const SharedSearchFrame& recipient_frame(bool accepts_key, bool supports_sega) const noexcept {
+        if (frames_.grouped && !supports_sega) { return accepts_key ? frames_.expanded : frames_.expanded_unkeyed; }
+        return accepts_key ? frames_.native : frames_.unkeyed;
+    }
 private:
     friend class SearchRouter;
     struct Attempt { bool started{false}; };
-    RoutedSearch(std::variant<search::Plan,search::ActivePlan> admission, SharedSearchFrame frame,
-                 SharedSearchFrame unkeyed_frame, std::shared_ptr<Attempt> attempt)
-        : admission_(std::move(admission)), frame_(std::move(frame)), unkeyed_frame_(std::move(unkeyed_frame)),
-          attempt_(std::move(attempt)) {}
+    struct Frames {
+        SharedSearchFrame native, unkeyed, expanded, expanded_unkeyed;
+        bool grouped{};
+    };
+    RoutedSearch(std::variant<search::Plan,search::ActivePlan> admission, Frames frames, std::shared_ptr<Attempt> attempt)
+        : admission_(std::move(admission)), frames_(std::move(frames)), attempt_(std::move(attempt)) {}
     std::variant<search::Plan,search::ActivePlan> admission_;
-    SharedSearchFrame frame_, unkeyed_frame_;
+    Frames frames_;
     std::shared_ptr<Attempt> attempt_;
 };
 using SearchDispatch = std::variant<search::DispatchReport,SearchRoutingError>;

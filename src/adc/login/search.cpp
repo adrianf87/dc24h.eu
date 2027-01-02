@@ -137,14 +137,14 @@ void LoginHub::receive_search(Id id, const Message& message, users::TimePoint no
             }
         }
         const auto& routed = std::get<RoutedSearch>(result);
-        const auto enqueue_search = [&](users::SessionId recipient, const SharedSearchFrame& frame) {
+        const auto enqueue_search = [&](users::SessionId recipient, const SharedSearchFrame&) {
             const auto found = peers_.find(recipient.value());
             if (found == peers_.end()) { return false; }
             auto& target = *found->second;
             const auto& features = target.lifecycle.user()->profile().data().features;
             const bool accepts_key = !protected_search || (target.lifecycle.transport() == users::Transport::adcs &&
                 std::ranges::any_of(features, [](std::string_view name) { return name == "SUDP" || name == "SUD1"; }));
-            const auto& packet = accepts_key ? frame : routed.unkeyed_frame();
+            const auto& packet = routed.recipient_frame(accepts_key, std::ranges::find(features, "SEGA") != features.end());
             if (!packet) { return false; }
             try { return enqueue_shared(target, packet); }
             catch (const std::bad_alloc&) {

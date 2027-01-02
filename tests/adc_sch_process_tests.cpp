@@ -213,6 +213,53 @@ void sudp_transport_boundary(const std::string& binary, const std::string& opens
     expect_private_values_absent(fixture.hub.status().dump(), {fixture_key, "PrivateSearch"});
     expect_private_values_absent(fixture.hub.stop(), {fixture_key, "PrivateSearch"});
 }
+
+void sega_compatibility(const std::string& binary, const std::string& openssl) {
+    SearchFixture fixture(binary, openssl, true);
+    auto grouped = fixture.hub.connect(true);
+    grouped->login("GroupedRecipient", 3);
+    auto& source = *fixture.source;
+    auto& plain = *fixture.observer;
+    expect_prefix(source, "BINF " + grouped->sid + ' ');
+    expect_prefix(plain, "BINF " + grouped->sid + ' ');
+    const auto advertise = "BINF " + grouped->sid + " SUSEGA,SUD1";
+    grouped->send(advertise);
+    for (auto* peer : {&source, &plain, grouped.get()}) { expect_line(*peer, advertise); }
+
+    const std::string key = "JBSWY3DPEHPK3PXPJBSWY3DPEA";
+    const std::string extensions = " EXape EXflac EXm4a EXmid EXmpc EXogg EXopus EXra EXwav EXwma";
+    const auto base_search = "BSCH " + source.sid + " ANPrivateMusic TOGroupedBroadcast";
+    const auto compressed = base_search + " GR1 RXMP3 EXopus KY" + key;
+    source.send(compressed);
+    expect_line(*grouped, compressed);
+    expect_line(source, base_search + extensions);
+    expect_line(plain, base_search + extensions);
+
+    const auto paired = "FSCH " + source.sid;
+    const std::string criteria = " ANPrivateMusic TOPairedToken NT1700000000";
+    const auto first = paired + " +SEGA" + criteria + " GR1 RXMP3 EXopus";
+    const auto second = paired + " -SEGA" + criteria + extensions + " EXaac";
+    source.send(first);
+    expect_line(*grouped, first);
+    source.send(paired + " -SEGA ANPrivateMusic TOPairedToken NT1800000000" + extensions);
+    expect_line(source, R"(ISTA 100 Search\stoken\salready\sactive FCFSCH)");
+    source.send(second);
+    expect_line(source, second);
+    expect_line(plain, second);
+    source.send(second);
+    expect_line(source, R"(ISTA 100 Search\stoken\salready\sactive FCFSCH)");
+
+    for (auto* peer : {&plain, grouped.get()}) {
+        const auto reply = "DRES " + peer->sid + ' ' + source.sid + " FN/music.flac SI1 TR" + test_tth + " TOPairedToken";
+        peer->send(reply);
+        expect_line(source, reply);
+    }
+    const auto fence = "BSTA " + source.sid + " 000 SegaFence";
+    source.send(fence);
+    for (auto* peer : {&source, &plain, grouped.get()}) { expect_line(*peer, fence); }
+    expect_private_values_absent(fixture.hub.status().dump(), {key, "PrivateMusic", "PairedToken"});
+    expect_private_values_absent(fixture.hub.stop(), {key, "PrivateMusic", "PairedToken"});
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -226,6 +273,7 @@ int main(int argc, char** argv) {
             validation_recovery_and_privacy(argv[1], argv[2], encrypted);
         }
         sudp_transport_boundary(argv[1], argv[2]);
+        sega_compatibility(argv[1], argv[2]);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

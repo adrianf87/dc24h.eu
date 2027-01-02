@@ -10,26 +10,9 @@ std::string certificate_pin(const fs::path& chain) {
         pem(BIO_new_mem_buf(bytes.data(), static_cast<int>(bytes.size())), BIO_free);
     const std::unique_ptr<X509, decltype(&X509_free)>
         leaf(pem ? PEM_read_bio_X509(pem.get(), nullptr, nullptr, nullptr) : nullptr, X509_free);
-    std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
-    unsigned size{};
-    require(leaf && X509_digest(leaf.get(), EVP_sha256(), digest.data(), &size) == 1 && size == digest.size(),
-            "Cannot calculate ADCS certificate fingerprint");
-    constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    std::string pin;
-    unsigned bits = 0;
-    unsigned available = 0;
-    for (const auto byte : digest) {
-        bits = (bits << 8U) | byte;
-        available += 8;
-        while (available >= 5) {
-            available -= 5;
-            pin += alphabet[(bits >> available) & 31U];
-        }
-    }
-    if (available) {
-        pin += alphabet[(bits << (5U - available)) & 31U];
-    }
-    return pin;
+    const auto keyprint = adcs::certificate_keyprint(leaf.get());
+    require(keyprint.has_value(), "Cannot calculate ADCS certificate fingerprint");
+    return {keyprint->data(), keyprint->size()};
 }
 
 CertificateStore::CertificateStore(fs::path store, uid_t owner, fs::path live, fs::path archive, fs::path ca_file)

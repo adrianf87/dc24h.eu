@@ -83,7 +83,7 @@ void failures_and_bounds() {
     error(exact+"x",SchError::field_limit);
     std::string terms="BSCH AAAB"; for (std::size_t i=0;i<search::max_terms;++i) { terms+=" ANx"; }
     (void)checked(terms); error(terms+" NOx",SchError::field_limit);
-    std::string extensions="BSCH AAAB ANx"; for (std::size_t i=0;i<search::max_extensions;++i) { extensions+=" EXiso"; }
+    std::string extensions="BSCH AAAB ANx"; for (std::size_t i=0;i<max_base_sch_extensions;++i) { extensions+=" EXiso"; }
     (void)checked(extensions); error(extensions+" EXimg",SchError::field_limit);
     std::string selectors = "FSCH AAAB ";
     for (std::size_t count = 1; count <= max_feature_selectors + 1; ++count) {
@@ -125,6 +125,28 @@ void ncdc_file_type_filters() {
         " EXmpeg EXmpg EXogm EXpxp EXqt EXrm EXrmvb EXswf EXvob EXwebm EXwmv");
     require(video.criteria().extensions.size() == 20, "ncdc video extensions lost");
     require(std::holds_alternative<search::Query>(video.to_core_query()), "Core refused ncdc video filters");
+}
+void sega_group_filters() {
+    const auto request = checked("FSCH AAAB +SEGA ANmusic RXMP3 EXopus GR1");
+    const std::vector<std::string> expected{"ape", "flac", "m4a", "mid", "mpc", "ogg", "opus", "ra", "wav", "wma"};
+    require(request.grouped_extensions() && request.criteria().extensions == expected,
+        "SEGA extensions did not preserve the group, exclusion and explicit extension");
+    require(std::get<search::Query>(request.to_core_query()).data().extensions == expected,
+        "SEGA extension expansion was lost in the core query");
+    const auto all_groups = checked("BSCH AAAB GR63");
+    require(all_groups.criteria().extensions.size() == 86, "SEGA combined groups lost extensions");
+    std::string fallback = "FSCH AAAB -SEGA";
+    for (const auto& extension : all_groups.criteria().extensions) { fallback += " EX" + extension; }
+    const auto base_variant = checked(fallback);
+    require(!base_variant.grouped_extensions() && base_variant.criteria().extensions == all_groups.criteria().extensions,
+        "The expanded wire form cannot carry every group to a BASE recipient");
+    error("BSCH AAAB GR64", SchError::invalid_integer);
+    error("BSCH AAAB GR0", SchError::invalid_integer);
+    error("BSCH AAAB GR1 GR2", SchError::duplicate_field);
+    error("BSCH AAAB ANx RXmp3", SchError::invalid_extension);
+    error("BSCH AAAB GR1 RXexe", SchError::invalid_extension);
+    error("BSCH AAAB GR1 RXape RXflac RXm4a RXmid RXmp3 RXmpc RXogg RXra RXwav RXwma", SchError::invalid_extension);
+    error("FSCH AAAB -SEGA ANx GR1", SchError::invalid_features);
 }
 void request_assignment() {
     const auto original = checked("BSCH AAAB ANold GE1");
@@ -208,7 +230,7 @@ void receive_failure_isolation() {
 }
 }
 int main() {
-    try { fields_and_projection(); failures_and_bounds(); ncdc_file_type_filters(); request_assignment();
+    try { fields_and_projection(); failures_and_bounds(); ncdc_file_type_filters(); sega_group_filters(); request_assignment();
         hostile_objects_and_faults(); receive_failure_isolation();
         std::cout<<"PASS: typed SCH decoding, wire/semantic bounds, ownership and allocation isolation\n"; }
     catch (const std::exception& e) { allocation_budget=-1; std::cerr<<"FAIL: "<<e.what()<<'\n'; return 1; }

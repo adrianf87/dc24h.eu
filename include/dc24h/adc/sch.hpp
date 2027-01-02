@@ -8,6 +8,7 @@
 namespace dc24h::adc {
 // Local decoded payload bound, including two-byte field names and unknown fields.
 inline constexpr std::size_t max_sch_bytes = 4096;
+inline constexpr std::size_t max_base_sch_extensions = 20;
 enum class SchError {
     invalid_message, invalid_type, field_limit, duplicate_field, invalid_text,
     invalid_extension, invalid_integer, invalid_size, invalid_file_type,
@@ -24,6 +25,7 @@ public:
     [[nodiscard]] const Message& message() const noexcept { return message_; }
     [[nodiscard]] const search::QueryData& criteria() const noexcept { return criteria_; }
     [[nodiscard]] const search::Selection& selection() const noexcept { return selection_; }
+    [[nodiscard]] bool grouped_extensions() const noexcept { return grouped_extensions_; }
     [[nodiscard]] const std::optional<TigerDigest>& root() const noexcept { return criteria_.tth; }
     // Preserve TR and every other known criterion in both projections.
     [[nodiscard]] std::variant<search::Query, search::QueryError, SchError> to_core_query() const;
@@ -32,11 +34,13 @@ private:
     friend class SearchRouter;
     friend std::variant<SchRequest, SchError> validate_sch(const Message& message);
     friend std::variant<SchRequest, ParseError, SchError> parse_sch(std::string_view body);
-    SchRequest(Message message, search::QueryData criteria, search::Selection selection)
-        : message_(std::move(message)), criteria_(std::move(criteria)), selection_(std::move(selection)) {}
+    SchRequest(Message message, search::QueryData criteria, search::Selection selection, bool grouped_extensions)
+        : message_(std::move(message)), criteria_(std::move(criteria)), selection_(std::move(selection)),
+          grouped_extensions_(grouped_extensions) {}
     Message message_;
     search::QueryData criteria_;
     search::Selection selection_;
+    bool grouped_extensions_{};
 };
 using SchParseResult = std::variant<SchRequest, ParseError, SchError>;
 // Hub-side B/F/D/E profile. Body excludes LF; syntax errors retain ParseError.

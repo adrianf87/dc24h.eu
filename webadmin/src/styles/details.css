@@ -31,6 +31,10 @@
   font-weight: 400;
   color: #9faabd;
 }
+.details-card .adcs-keyprint {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .details-card dd > svg {
   color: #9ca9bd;
 }

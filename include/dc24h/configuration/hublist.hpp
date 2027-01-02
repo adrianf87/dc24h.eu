@@ -23,6 +23,7 @@ private:
     std::string filename_;
     std::mutex write_mutex_;
     std::string file_bytes_;
+    hublist::FailoverAddresses failover_addresses_;
     std::shared_ptr<const hublist::Settings> current_;
 };
 }

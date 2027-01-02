@@ -209,6 +209,9 @@ std::shared_ptr<const hub::Profile> HubProfile::edit(const std::function<void(hu
     auto profile = *previous;
     change(profile);
     if (!hub::valid_profile(profile)) { throw std::invalid_argument("Invalid hub profile update"); }
+    if (profile.failover_addresses != previous->failover_addresses) {
+        throw std::invalid_argument("Failover addresses must be changed in the hub configuration");
+    }
     if (!full_profile_ && (profile.description != previous->description || profile.topic != previous->topic ||
         profile.bot_nickname != previous->bot_nickname || profile.bot_description != previous->bot_description ||
         profile.share_limits != previous->share_limits || profile.user_capacity != previous->user_capacity ||

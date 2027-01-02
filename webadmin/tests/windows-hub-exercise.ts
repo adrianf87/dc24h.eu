@@ -129,6 +129,7 @@ export async function exercise(executable: string, directory: string) {
     assert.deepEqual(initial.chat_configuration, {
       max_text_bytes: 16384, public_enabled: true, private_enabled: true, actions_enabled: true,
       welcome_enabled: true, motd_enabled: false,
+      guest_slow_mode: { mode: "off", interval_seconds: 5 },
       anti_flood: { max_messages_per_second: 5, message_burst: 10, max_bytes_per_second: 32768, byte_burst: 131072 },
     });
     const readiness = execFileSync(executable, ["--ready", tokenFile], { encoding: "utf8", timeout: 5000 });

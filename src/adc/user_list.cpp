@@ -9,12 +9,14 @@ bool verified(const ClientInfo& info) noexcept {
     return identity && cid && TigerCid::parse(*cid) == identity->cid() && info.field("NI");
 }
 }
-Message hub_information(const hub::Profile& profile) {
+Message hub_information(const hub::Profile& profile, bool include_failover) {
     Message info{MessageType::info, "INF", Command::inf, {}, {}, {}, {}, {}};
-    info.parameters.reserve(3);
+    const auto failover = include_failover ? profile.failover_addresses.wire_value() : std::string_view{};
+    info.parameters.reserve(failover.empty() ? 3 : 4);
     info.parameters.emplace_back("CT32");
     info.parameters.emplace_back("NI").append(profile.name);
     info.parameters.emplace_back("DE").append(profile.description);
+    if (!failover.empty()) { info.parameters.emplace_back("FO").append(failover); }
     return info;
 }
 std::optional<Message> UserList::public_inf(const users::Session& member, const ClientInfo& info) {

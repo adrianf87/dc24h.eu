@@ -1,5 +1,11 @@
 # ADC SCH — alpha-0.5.2
 
+SEGA accepts a `GR` mask from 1 through 63, additional `EX` extensions and `RX` exclusions from the selected groups. Recipients that advertise `SEGA` get the original representation. Other recipients get equivalent explicit `EX` fields when selectors permit and the expanded frame fits the wire budgets. Removing the entire extension set is refused. Each frame variant passes the same SUDP checks. [ADC-EXT SEGA](https://adc.sourceforge.io/ADC-EXT.html#_sega_grouping_of_file_extensions_in_sch)
+
+Disjoint FSCH branches can share one active `TO`. The hub requires the same text, type, size, TTH and other search modifiers. Explicit extension lists may differ between `+SEGA` and `-SEGA` branches for client compatibility. The window accepts up to eight branches and keeps its original expiry. The hub checks each recipient's current capabilities before queueing. [AirDC++ branch generation](https://github.com/airdcpp/airdcpp-core/blob/master/airdcpp/hub/AdcHub.cpp)
+
+In a loopback rehearsal, 120 synthetic clients used ADC and ADCS over IPv4 and IPv6. The hub delivered twenty `GR63` searches covering 86 extensions to every client. The 1,200 copies received by SEGA clients totaled 39,000 ADC frame bytes. The 1,200 copies with expanded `EX` totaled 654,600 bytes. These counts measure frame content before TLS and TCP overhead.
+
 The hub accepts SCH with `KY` over ADCS and validates the [ADC-EXT SUDP](https://adc.sourceforge.io/ADC-EXT.html#_sudp_encrypting_udp_traffic) key format. A client can send a key without SUP advertisement, as ncdc does. Only ADCS receivers advertising SUDP or SUD1 in INF SU receive the key. For an ordinary search, other recipients get the same frame and token with `KY` removed. An FSCH requiring SUDP or SUD1 skips receivers without a secure transport. Clients encrypt and receive the UDP datagrams. [ncdc behavior](https://g.blicky.net/ncdc.git/log/src/search.c?h=1.22.1&showmsg=1)
 
 **Current increment — alpha-0.6.5:** [Protocol Negotiation](PROTOCOL_NEGOTIATION.md) gives Transfer Core owning protocol values and explicit ADC/1.0 plaintext / ADCS/1.0 TLS intent. Pure preference/capability selection never downgrades required TLS. Live CTM/RCM preserve the selected name and extension compatibility; peer failure replies retain opaque tokens. Real ncdc tests cover certificate-checked TLS peer handshakes over both hub transports, alongside the terminal-backpressure regression.
@@ -51,7 +57,7 @@ Field meanings follow [ADC SCH](https://adc.sourceforge.io/ADC.html): repeated A
 | Field | Checked representation / local policy |
 | --- | --- |
 | AN / NO | Owning decoded UTF-8/NFC strings, each 1–256 bytes; not ASCII-space-only; up to 32 combined terms |
-| EX | Up to 20 owning decoded values of 1–32 bytes each, with no leading period, slash, backslash or ASCII space |
+| EX / GR / RX | Ordinary SCH allows up to 20 extensions. SEGA and explicit `-SEGA` use a budget of 96 extensions. Each EX/RX is 1–32 bytes and excludes leading periods, slashes, backslashes and ASCII spaces. GR is singular. |
 | GE / LE / EQ | Optional nonnegative signed 64-bit integers; no overflow, fractional/plus spelling or inconsistent bounds; zero and INT64_MAX allowed |
 | TY | Optional decimal value 1 or 2; absent means `ItemType::any`; valid integer aliases such as `01` are interpreted numerically but raw spelling is retained |
 | TO | Optional nonempty decoded NFC text, 1–128 UTF-8 bytes; spaces and Unicode are retained, controls/format/line separators rejected |

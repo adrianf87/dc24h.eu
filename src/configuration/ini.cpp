@@ -85,6 +85,8 @@ Settings parse_file_data(const fs::path& path, const std::string& data, bool hub
                 settings.hub_profile.description = value;
             } else if (section == "hub" && key == "topic") {
                 settings.hub_profile.topic = value;
+            } else if (section == "hub" && key == "failover_addresses") {
+                settings.hub_profile.failover_addresses = hublist::FailoverAddresses::parse(value);
             } else if (section == "hub" && key == "bot_nickname") {
                 settings.hub_profile.bot_nickname = value;
             } else if (section == "hub" && key == "bot_description") {
@@ -135,6 +137,13 @@ Settings parse_file_data(const fs::path& path, const std::string& data, bool hub
                 settings.network.chat.policy.private_enabled = connection_logging(value);
             } else if (section == "chat" && key == "actions_enabled") {
                 settings.network.chat.policy.actions_enabled = connection_logging(value);
+            } else if (section == "chat" && key == "guest_slow_mode") {
+                const auto mode = std::ranges::find(chat::slow_mode_names, value);
+                if (mode == chat::slow_mode_names.end()) { throw std::invalid_argument("Invalid guest slow mode"); }
+                settings.network.chat.policy.guest_slow_mode = static_cast<chat::SlowMode>(mode - chat::slow_mode_names.begin());
+            } else if (section == "chat" && key == "guest_slow_mode_seconds") {
+                settings.network.chat.policy.guest_slow_mode_interval =
+                    std::chrono::seconds(positive_number(value, chat::max_slow_mode_seconds));
             } else if (section == "chat" && key == "welcome_enabled") {
                 settings.network.chat.welcome_enabled = connection_logging(value);
             } else if (section == "chat" && key == "welcome_message") {

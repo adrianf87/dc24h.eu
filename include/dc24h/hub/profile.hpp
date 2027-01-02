@@ -2,6 +2,7 @@
 
 #include "dc24h/hub/message_actions.hpp"
 #include "dc24h/hub/role_welcome.hpp"
+#include "dc24h/hublist/settings.hpp"
 #include "dc24h/text/public_text.hpp"
 #include "dc24h/users/limits.hpp"
 #include "dc24h/users/user.hpp"
@@ -44,6 +45,7 @@ struct Profile {
     std::string topic;
     std::string bot_nickname{text::default_hub_name};
     std::string bot_description{default_bot_description};
+    hublist::FailoverAddresses failover_addresses;
     users::ShareLimits share_limits{};
     std::optional<users::UserCapacity> user_capacity{};
     bool default_send_user_info{};

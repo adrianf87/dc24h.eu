@@ -92,13 +92,41 @@ test("the status projection preserves effective chat limits and strips message c
   assert.equal(parseSnapshot(snapshot).chat_configuration, undefined);
   assert.equal(parseSnapshot({ ...snapshot, chat_configuration: { ...chatConfiguration, anti_flood: null } })
     .chat_configuration?.anti_flood, null);
+  const slowMode = { ...candidate,
+    chat: { ...snapshot.chat, slow_mode_observed: "18446744073709551615", slow_mode_limited: "2" },
+    chat_configuration: { ...candidate.chat_configuration,
+      guest_slow_mode: { mode: "observe", interval_seconds: 25, peer: "private fixture" } },
+  };
+  const parsedSlowMode = parseSnapshot(slowMode);
+  assert.equal(parsedSlowMode.chat.slow_mode_observed, "18446744073709551615");
+  assert.equal(parsedSlowMode.chat.slow_mode_limited, "2");
+  assert.deepEqual(parsedSlowMode.chat_configuration?.guest_slow_mode, { mode: "observe", interval_seconds: 25 });
+  assert.deepEqual(parseRemoteSummary(slowMode), parseRemoteSummary(snapshot));
+  assert.throws(() => parseSnapshot({ ...slowMode, chat: { ...slowMode.chat, slow_mode_observed: "18446744073709551616" } }));
   for (const invalid of [
     { max_text_bytes: 0 }, { max_text_bytes: 16385 }, { private_enabled: "off" }, { welcome_enabled: undefined },
     { anti_flood: undefined }, { anti_flood: [] },
     { anti_flood: { ...chatConfiguration.anti_flood, message_burst: 1_000_001 } },
     { anti_flood: { ...chatConfiguration.anti_flood, max_bytes_per_second: 16_777_217 } },
     { anti_flood: { ...chatConfiguration.anti_flood, byte_burst: 16383 } },
+    { guest_slow_mode: { mode: "automatic", interval_seconds: 5 } },
+    { guest_slow_mode: { mode: "enforce", interval_seconds: 301 } },
   ]) assert.throws(() => parseSnapshot({ ...snapshot, chat_configuration: { ...chatConfiguration, ...invalid } }));
+});
+test("the local ADCS link carries the keyprint of the reported certificate", () => {
+  const adcs_keyprint = "SHA256/" + "A".repeat(51) + "Q";
+  const pinned_adcs_url = "adcs://[2001:db8::1]:1512/?kp=" + adcs_keyprint;
+  const candidate = { ...snapshot, server: { ...snapshot.server, adcs_keyprint, pinned_adcs_url } };
+  assert.equal(parseSnapshot(candidate).server.adcs_keyprint, adcs_keyprint);
+  assert.equal(parseSnapshot(candidate).server.pinned_adcs_url, pinned_adcs_url);
+  assert.deepEqual(parseRemoteSummary(candidate), parseRemoteSummary(snapshot));
+  for (const url of [
+    "https://example.test/?kp=" + adcs_keyprint,
+    "adcs://name@example.test/?kp=" + adcs_keyprint,
+    "adcs://example.test/somewhere/?kp=" + adcs_keyprint,
+    "adcs://example.test/?kp=SHA256/" + "A".repeat(52),
+  ]) assert.throws(() => parseSnapshot({ ...candidate, server: { ...candidate.server, pinned_adcs_url: url } }));
+  assert.throws(() => parseSnapshot({ ...candidate, server: { ...candidate.server, adcs_keyprint: undefined } }));
 });
 test("the local adapter measures source age with the server clock", () => {
   const observation = { schema: 1, observed_unix_ms: 12_000 };

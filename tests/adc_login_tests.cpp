@@ -476,6 +476,8 @@ int main() {
         scheduled_announcement_window();
         announcement_delivery_failures();
         pending_login_uses_current_hub_profile(); welcome_topic_under_queue_pressure();
+        hub_failover_publication();
+        plain_notice_preference();
         std::cout << "PASS: streamed guest login, queue bounds, registry and INF diagnostics\n";
     }
     catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }

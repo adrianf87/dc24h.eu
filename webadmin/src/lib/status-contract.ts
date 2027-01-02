@@ -24,6 +24,8 @@ export interface HubSnapshot {
     product_id: typeof PRODUCT_ID;
     name: typeof PRODUCT_NAME;
     version: string;
+    adcs_keyprint?: string;
+    pinned_adcs_url?: string;
     instance_id?: string;
     hub_name?: string;
     hub_name_editable?: boolean;
@@ -67,6 +69,8 @@ export interface HubSnapshot {
     queued: StatusCounter;
     unavailable: StatusCounter;
     refused: StatusCounter;
+    slow_mode_observed?: string;
+    slow_mode_limited?: string;
   };
   chat_configuration?: ChatConfiguration;
   kick?: KickSnapshot;

@@ -333,7 +333,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             (void)reply_to_command(peer, "The bot accepts only hub commands. Use !help.");
             return;
         }
-        route_chat(id,message,attempt);
+        route_chat(id, message, chat_now, attempt);
     } else if (message.kind == Command::sch) {
         receive_search(id, message, chat_now, search_attempt);
     } else if (message.kind == Command::res) {

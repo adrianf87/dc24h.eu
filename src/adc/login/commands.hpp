@@ -6,7 +6,7 @@ namespace dc24h::adc::login_detail {
 
 using admin::HubCommand;
 
-inline constexpr std::string_view hubinfo_usage = "!hubinfo [motd | limits | session | network | chat | capacity | peaks | notices]";
+inline constexpr std::string_view hubinfo_usage = "!hubinfo [motd | limits | session | network | chat | capacity | peaks | notices | display]";
 
 struct HubCommandInfo {
     HubCommand command;

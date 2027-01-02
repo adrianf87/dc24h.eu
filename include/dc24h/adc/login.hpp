@@ -308,7 +308,7 @@ private:
         MessageActionContext& context, std::string_view broadcast_country = {}) const;
     std::size_t publish_message_action(const hub::MessageActionSource& source, Peer* actor, std::string_view input,
         users::TimePoint now, hub::MessageActionTrigger trigger);
-    void route_chat(Id id, const Message& message, chat::Attempt& attempt);
+    void route_chat(Id id, const Message& message, users::TimePoint now, chat::Attempt& attempt);
     void relay(Peer& source, const std::shared_ptr<const PreparedFrame>& frame, bool include_source);
     void announce_departure(const Departure& departure, std::uint64_t recipient_cutoff);
     LoginLimits limits_;
@@ -335,6 +335,7 @@ private:
     SharedHubMessageFrame welcome_message_;
     std::array<SharedHubMessageFrame, accounts::role_catalog.size()> role_welcome_messages_;
     SharedHubMessageFrame motd_message_;
+    SharedHubMessageFrame plain_motd_message_;
     SharedHubMessageFrame topic_message_;
     const users::TimePoint started_at_{users::Clock::now()};
     UserList user_list_;

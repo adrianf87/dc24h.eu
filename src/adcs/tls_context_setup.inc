@@ -62,6 +62,9 @@ Context::Context(const std::string& certificate_chain, const std::string& privat
             throw std::runtime_error("TLS certificate and private key do not match");
         }
         if (!trusted_hostname.empty()) { require_trust(context_, trusted_hostname); }
+        const auto keyprint = certificate_keyprint(SSL_CTX_get0_certificate(context_));
+        if (!keyprint) { throw std::runtime_error("Cannot calculate ADCS certificate keyprint"); }
+        keyprint_ = *keyprint;
         check_running(shutdown);
     } catch (...) {
         SSL_CTX_free(context_);

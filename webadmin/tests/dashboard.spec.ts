@@ -131,6 +131,30 @@ test("Chat displays and exports a saturated queue counter in both locales", asyn
   await expect(dashboardChat.getByText(new Intl.NumberFormat("pl-PL").format(BigInt(queued)))).toBeVisible();
 });
 
+test("the local panel shows the active ADCS pin and guest slow mode", async ({ page }) => {
+  const adcs_keyprint = "SHA256/" + "A".repeat(51) + "Q";
+  const pinned_adcs_url = "adcs://[2001:db8::1]:1512/?kp=" + adcs_keyprint;
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
+    ...full,
+    server: { ...full.server, adcs_keyprint, pinned_adcs_url },
+    chat: { ...base.chat, slow_mode_observed: "12", slow_mode_limited: "3" },
+    chat_configuration: { ...chatConfiguration, guest_slow_mode: { mode: "observe", interval_seconds: 30 } },
+  } }));
+  await page.setViewportSize({ width: 320, height: 780 });
+  await page.goto("/#connections");
+  await expect(page.getByText(adcs_keyprint, { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Connect with keyprint" })).toHaveAttribute("href", pinned_adcs_url);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+  await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+  await page.getByRole("link", { name: "Chat", exact: true }).click();
+  await expect(page.getByText("Observe only (30 s)", { exact: true })).toBeVisible();
+  await expect(page.getByText("Observed slow mode matches", { exact: true })).toBeVisible();
+  await expect(page.getByText("Slow mode refusals", { exact: true })).toBeVisible();
+  await page.getByRole("combobox").selectOption("pl");
+  await expect(page.getByText("Tylko obserwacja (30 s)", { exact: true })).toBeVisible();
+});
+
 const monitoring = {
   available: true,
   cpu_user_ms: "1024", cpu_system_ms: "256", cpu_window_ms: "1000", cpu_delta_ms: "40", rss_bytes: "1048576",

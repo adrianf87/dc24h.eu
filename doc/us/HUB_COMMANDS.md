@@ -21,6 +21,7 @@ Enter commands in the main chat of an ADC or ADCS client. Send any `!` command d
 | `!hubinfo notices snooze <minutes>` | Suppress optional announcements for 1 to 1440 minutes during the current session. | Available in hub chat. |
 | `!hubinfo notices preview <command>` | Read a private preview of an optional announcement available to your role. | Available in hub chat. |
 | `!hubinfo notices reset` | Enable optional announcements and clear individual mutes for the current session. | Available in hub chat. |
+| `!hubinfo display [plain\|standard]` | Read or change the hub notice format for the current session. | Available in hub chat. |
 | `!sysinfo` | Operating system, kernel, architecture, logical CPUs, RAM, system uptime and process memory. Owner only. | `GET /stage4/v1/hub/status` exposes hub process metrics. Host information is available in hub chat. |
 | `!webadmin get config` or `!webadmin` | Show the current values of editable WebAdmin settings. Owner only. | `GET /stage4/v1/hub/status`, the `hublist.status` and `certificates.status` operations, `session.idle.get` and `GET /stage4/v1/tls/renewal`. |
 | `!webadmin get <key>` | Read one setting. Owner only. | Same reads as `!webadmin get config`. |
@@ -36,6 +37,8 @@ Enter commands in the main chat of an ADC or ADCS client. Send any `!` command d
 | `+unban <ban-id>` | Revoke a ban by ID. Requires ban moderation permissions. | `bans.revoke` takes the `id` and `revision` from `bans.list`. |
 
 Each login starts with optional announcements enabled. Turning them off for the entire session takes precedence over individual preferences. A snooze temporarily suppresses optional announcements and keeps individual preferences. `!hubinfo notices on` ends a snooze early. A preview uses your session and country variant even if the announcement is muted.
+
+`!hubinfo display plain` removes the borders from complete ASCII `+---+` boxes with vertical bars and Unicode `┌───┐` boxes with at least three horizontal strokes. It applies to `!hubinfo motd`, message actions and optional announcement previews. It preserves the text and line order. Each login starts in `standard` mode.
 
 Targets for `+ban` and `+tempban` can be a nickname, `account:<id>`, `cid:<CID>` or `ip:<address>`. Web API takes a `kind` of `account`, `cid` or `ip` and the value in `subject`. Moderation role and target rules apply. [Live bans](LIVE_BANS.md)
 
@@ -220,9 +223,13 @@ An entry becomes a registration destination when it has an address and port and 
 
 The `hublist.targets` key lists complete registration URLs. A bulk write to that key assigns the supplied URLs to positions starting at 1. `hublist.address` is the public address of your own hub, and `hublist.published` chooses the optional fields sent to directories.
 
+## ADCS failover addresses
+
+Set `[hub] failover_addresses` to up to five comma-separated `adcs://` addresses in retry order. The hub rejects duplicate endpoints and the primary endpoint configured in `[hublist.identity] address`. DNS names, IPv4 and bracketed IPv6 are supported. The hub publishes the list in the session's `FO` field. Clients that implement FO choose when to try the fallback addresses. `!reload` publishes changes to connected users. Removing the list sends an empty `FO` field. [ADC-EXT FO](https://adc.sourceforge.io/ADC-EXT.html#_fo_failover_hub_addresses)
+
 ## Reload and restart
 
-`!reload` reads the hub profile, share and user count limits, hublist settings, welcome and MOTD, chat policy (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) and `network.idle_timeout`. New logins see the updated welcome and MOTD. Connected users can read the updated MOTD with `!hubinfo motd`. The hub validates the files before applying changes and retains active settings if validation fails.
+`!reload` reads the hub profile, failover addresses, share and user count limits, hublist settings, welcome and MOTD, chat policy including guest slow mode, and `network.idle_timeout`. New logins see the updated welcome and MOTD. Connected users can read the updated MOTD with `!hubinfo motd`. The hub validates the files before applying changes and retains active settings if validation fails.
 
 `!restart` also applies startup settings such as listen ports, session limits and profile and hublist file paths. The hub checks the saved configuration before disconnecting users. If the new instance fails to start, the hub attempts to resume with the previous settings. WebAdmin and the account service keep running. The restart has a `hub.restart` audit entry.
 

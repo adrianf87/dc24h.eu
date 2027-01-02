@@ -100,6 +100,26 @@ std::string_view default_port(const Url& url) noexcept {
     return url.secure() ? "443" : "80";
 }
 
+std::string endpoint_key(const Url& url) {
+    const auto separator = port_separator(url.authority);
+    std::string host(url.authority.substr(0, separator));
+    if (host.starts_with('[')) {
+        in6_addr address{};
+        std::array<char, INET6_ADDRSTRLEN> normalized{};
+        if (::inet_pton(AF_INET6, host.substr(1, host.size() - 2).c_str(), &address) != 1 ||
+            !::inet_ntop(AF_INET6, &address, normalized.data(), normalized.size())) {
+            throw std::invalid_argument("Invalid failover address");
+        }
+        host = '[' + std::string(normalized.data()) + ']';
+    } else {
+        for (auto& ch : host) {
+            if (ch >= 'A' && ch <= 'Z') { ch = static_cast<char>(ch - 'A' + 'a'); }
+        }
+    }
+    const auto port = separator == std::string_view::npos ? default_port(url) : url.authority.substr(separator + 1);
+    return host + ':' + std::to_string(port_number(port));
+}
+
 Entry legacy_entry(std::string_view target) {
     const auto url = parse_url(target);
     if (!url) { throw std::invalid_argument("Invalid hublist target"); }
@@ -123,6 +143,36 @@ void validate_entry(const Entry& entry) {
         throw std::invalid_argument("Invalid hublist entry address");
     }
 }
+}
+
+FailoverAddresses FailoverAddresses::parse(std::string_view addresses) {
+    FailoverAddresses result;
+    if (addresses.empty()) { return result; }
+    for (;;) {
+        const auto comma = addresses.find(',');
+        auto item = addresses.substr(0, comma);
+        const auto first = item.find_first_not_of(" \t");
+        if (first != item.npos) { item = item.substr(first, item.find_last_not_of(" \t") - first + 1); }
+        const auto url = parse_url(item, true);
+        if (!url || !url->secure() || result.endpoints_.size() == max_targets) {
+            throw std::invalid_argument("Invalid ADCS failover list");
+        }
+        auto endpoint = endpoint_key(*url);
+        if (std::ranges::find(result.endpoints_, endpoint) != result.endpoints_.end()) {
+            throw std::invalid_argument("Duplicate ADCS failover endpoint");
+        }
+        result.endpoints_.push_back(std::move(endpoint));
+        if (!result.wire_.empty()) { result.wire_ += ','; }
+        result.wire_ += item;
+        if (comma == addresses.npos) { return result; }
+        addresses.remove_prefix(comma + 1);
+    }
+}
+
+bool FailoverAddresses::contains_endpoint(std::string_view address) const {
+    if (endpoints_.empty()) { return false; }
+    const auto url = parse_url(address, true);
+    return url && std::ranges::find(endpoints_, endpoint_key(*url)) != endpoints_.end();
 }
 
 std::string Entry::target() const {
@@ -181,6 +231,15 @@ std::optional<Url> parse_url(std::string_view text, bool hub_address) {
         return alnum(c) || std::string_view("/._~%+:@-").find(c) != std::string_view::npos;
     })) { return {}; }
     return url;
+}
+
+std::string pinned_adcs_url(std::string_view advertised_address, const adcs::Keyprint& keyprint) {
+    const auto url = parse_url(advertised_address, true);
+    if (!url || url->scheme != Scheme::adcs) { return {}; }
+    auto pinned = std::string("adcs://").append(url->authority).append("/?kp=").append(adcs::keyprint_prefix);
+    pinned.append(keyprint.data(), keyprint.size());
+    if (!parse_url(pinned, true)) { return {}; }
+    return pinned;
 }
 
 void apply_setting(Settings& s, std::string_view section, std::string_view key, std::string_view value) {

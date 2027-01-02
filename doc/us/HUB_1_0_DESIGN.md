@@ -97,6 +97,9 @@ Proposed mail, invitation, report, and notification tables use stable IDs, expli
 - **Fan-out budget.** A bounded counter tracks bytes times accepted recipients for searches and announcements. Under queue pressure, login, moderation, and status messages receive priority. Mixed workload tests verify responsiveness to small clients during a large fan-out.
 - **Private report summary.** Reporters can view the state of their own case. Moderator notes stay in the staff view. An opt-in, rate-limited PM can announce case closure.
 - **Client compatibility record.** Operators record results for specific versions of AirDC++, DC++, and ncdc. Synthetic tests cover SUP/SU, transport, PM, search, and redirects. A record can be published alongside the client download link.
+- **Failover readiness check.** The panel lets an Owner check an approved `FO` destination on demand. A short deadline bounds the check, which reports TLS, configured keyprint agreement, and ADC readiness independently. Publication of `FO` follows the operator's configuration. Acceptance covers an available backup, a renewed certificate, and a destination served by the current hub.
+- **ADCS address migration plan.** The panel builds an operator checklist from the current and planned public addresses. Include when to publish the new link, how long both addresses can coexist, and when to test IPv4 and IPv6. Session counts at both listeners help the operator decide when to retire the old address.
+- **Search coverage metrics.** Use fixed labels to count forwarded SEGA groups, expansion into EX, and variants skipped due to the frame limit. A mixed-client rehearsal compares availability of the same sample files and fan-out cost. The counters need no search text.
 
 ## Verification and rollout
 
@@ -105,12 +108,38 @@ Proposed mail, invitation, report, and notification tables use stable IDs, expli
 3. For migrations, verify an old binary can be restored before enabling writes to a new schema. For network services, verify permissions, expiry, memory use, and the feature off switch.
 4. Start on a private hub with test accounts. For routing and abuse controls, use observation mode where available. Operators expand rollout after comparing refusals, latency, and compatibility.
 
-## Status
+## Further proposals
 
-The design covers all proposed features, including extensions to existing PING, kick and bans, TLS reload, and role refresh.
+| Area | Prototype and acceptance |
+| --- | --- |
+| HBRI and ADCS/0.10 and 1.0 | Bind two verified IP families to one session lifetime. For CTM/RCM translation, record the name accepted by each side and verify that the peers negotiate TLS. Exercise address removal in INF and family changes on reconnect. [ADC-EXT](https://adc.sourceforge.io/ADC-EXT.html) |
+| Transfers between passive clients | Start with a separate pilot process for two consenting sessions and a single file-list transfer. Measure throughput, latency, and hub queue pressure when the relay reaches its budget. |
+| PROXY v2, overlay networks, and extra listeners | Use dedicated listeners for named L4 proxies and private networks. Verify that Proxy v2 addresses agree across bans and INF, and that the dedicated listener closes when its required header is missing. In WireGuard, Tailscale, and ZeroTier, select the overlay route for peers on the same configured segment. Qualify port 443 and .onion clients, session policies, and service isolation independently. |
+| Admission queue and brief connectivity loss | Pace handshakes and roster synchronization during a reconnect wave. Measure p95 admission latency and guest availability with staff priority enabled. For brief disconnects start by coalescing presence notices using CID and a short expiry. |
+| Transport performance | Measure allocations, queue size, and shared-frame write costs separately in TCP, TLS, and IOCP. Test timer coalescing on an empty and a lightly loaded hub. A TLS resumption pilot performs full ADC authentication after the handshake. Experimental ADCS over QUIC uses a separate profile with compatible clients and tests changing networks during an active session. |
+| Diagnostics and capacity planning | The ring buffer stores event classes, timestamps, queue sizes, and error codes. Histograms compute SQL, TLS, authentication, and fan-out p95/p99. The capacity calculator exposes assumptions behind memory, bandwidth, and descriptor estimates. Test controlled outages and expiration of buffered records. |
+| OS readiness | Start from the existing `READY=1`. Measure reactor heartbeat and service readiness with inherited systemd sockets. On Windows, map critical events to Event Log and counters to PerfMon, including service startup and shutdown. |
+| KEYP, mTLS, and transport privacy | The hub keyprint is already available locally. Qualify peer keyprints and track certificate changes in the hublist. Base the PQ-TLS pilot on a library-supported group and a negotiation matrix. Qualify staff mTLS on a dedicated listener with an account-bound certificate. Measure the cost of TLS record padding for private messages and login. |
+| UCMD, CCPM, ONID, and TYPE | Start with UCMD shortcuts to current information commands and recheck permissions when handling actions. Verify peer certificate identity and both IP families for CCPM. Publish ONID after an opt-in account link and qualify TYPE in trusted conversations. [ADC-EXT](https://adc.sourceforge.io/ADC-EXT.html) |
+| Portal, lobby, and shared identity | The lobby bridge labels message origin and shares chat budgets. A one-time code links a portal account and CID after confirmation on both sides. Export the agreed aggregates for badges. Test unlinking, private message boundaries, and duplicate bridge delivery. |
+| Web search and sharing | Pilot the opt-in catalog and Web-Search Lite with approved publications, revocable consent, and query budgets. The magnet bundle generator validates relative paths and supports manifest signature verification. An event's swarm view shows available sources and declared slots. |
+| Client setup and share hygiene | A 1-click configuration generator produces a favorite-hub entry for a specific client version. Analyze the file list supplied by its owner and suggest exclusions. The verified image catalog computes TTH and SHA-256 from the same verified file. |
+| Result hygiene and fair sharing | Mark common unsafe-looking names in RES using predictable rules and measure false positives in observation mode. CTM, RCM, and STA support aggregate connectivity estimates. Moderators assess suspected fake shares. Grant higher budgets for rare files after observing stable sources. |
+| Source selection and connectivity view | Pilot ordering hub-routed RES by compatible IP family and optionally by shared ASN. Direct UDP responses keep their client-side order. Show aggregate CTM and RCM counts by time interval and identify the attempts with a connection outcome known to the hub. Compare connection establishment and time to first result without recording file names. |
+| Trust and guest limits | Extend observation mode with a short-lived assessment of session stability and chat violations. The assessment can increase the SCH budget within guest policy. Show operators the current state and the reason for a budget change. Acceptance covers returning after an outage, explicit expiry, and independent treatment of guests sharing an address. |
+| Community tools | Expiring private rooms, a wishlist for approved publications, and volunteer mentor shifts use opt-in membership. Schedule a bot tip after a set number of human messages. During quiet hours, pilot a larger guest budget and measure queue impact. |
+| Privacy and language | `+privacy` can read effective retention periods. An approved policy job expires old IP addresses while preserving active account restrictions. Away notifications and chat translation start with consent and channel selection. Plain text already covers announcements and the requested MOTD. |
+| Plugins and federation | A resource-limited Lua or Wasm worker receives named event types and has bounded time and memory. Hub federation over mTLS starts with one shared channel and versioned rule identifiers. Run an NMDC bridge in a separate process with its own message label. Test partner loss and permission expiry. |
+| Compatibility and resilience | Native CI publishes client versions with TLS, IPv6, UTF-8, and transfer results. A development hub uses synthetic sessions and isolated resources. A session inspector records frame types and redacted fields. Exercise transport interruptions, database outages, and queue recovery. |
+| Audit, configuration, and backups | Show differences between verified configuration revisions and restore through the same validation path. Support checks of the audit hash chain with a periodic checkpoint stored in another trusted location. Encrypt backups to a designated recipient and rehearse recovery on an isolated host. |
+
+## Status
 
 - `!hubinfo network` privately shows the requester’s connection and available search reply path. Active port verification is a subsequent stage.
 - Login attempts share an IPv6 /64 budget. Account budgets and full-address CIDR matching follow their existing rules.
 - The hub confines the `KY` field to ADCS recipients advertising SUDP or SUD1. Ordinary requests still reach other recipients. Hub feature advertisement and encrypted reply interoperability are subsequent stages.
+- SEGA recognizes extension groups and exclusions, expands criteria for BASE recipients, and tracks disjoint branches under one token. [ADC SCH](ADC_SCH.md)
+- FO publishes an ordered ADCS failover list. WebAdmin shows the keyprint of the certificate used for new ADCS connections. [Commands and configuration](HUB_COMMANDS.md) · [ADCS](ADCS_TLS.md)
+- Guest slow mode supports observation and enforcement. Users can change how hub notices are displayed with `!hubinfo display`. [Chat configuration](CHAT_CONFIGURATION.md) · [Commands](HUB_COMMANDS.md)
 
 Production thresholds, load measurements, and client interoperability remain rollout work.

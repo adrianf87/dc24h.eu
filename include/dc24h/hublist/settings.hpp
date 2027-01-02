@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dc24h/adcs/keyprint.hpp"
+
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -74,6 +76,20 @@ struct Url {
 // Only authority and a bounded absolute path. Public hub addresses may also
 // carry an ADC TLS keyprint. No credentials, fragments or registration queries.
 [[nodiscard]] std::optional<Url> parse_url(std::string_view text, bool hub_address = false);
+[[nodiscard]] std::string pinned_adcs_url(std::string_view advertised_address, const adcs::Keyprint& keyprint);
+
+class FailoverAddresses {
+public:
+    static constexpr std::size_t max_targets = 5;
+    [[nodiscard]] static FailoverAddresses parse(std::string_view addresses);
+    [[nodiscard]] bool contains_endpoint(std::string_view address) const;
+    [[nodiscard]] std::string_view wire_value() const noexcept { return wire_; }
+    friend bool operator==(const FailoverAddresses&, const FailoverAddresses&) = default;
+private:
+    std::string wire_;
+    std::vector<std::string> endpoints_;
+};
+
 void apply_setting(Settings& settings, std::string_view section, std::string_view key, std::string_view value);
 // A field deletion returns false when the saved value differs from the request.
 bool edit_entry(Settings& settings, std::string_view action, std::string_view slot,

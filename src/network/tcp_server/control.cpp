@@ -47,6 +47,12 @@ void TcpServer::publish_authentication(std::shared_ptr<const adc::Authentication
     wake_reactor();
 }
 
+std::optional<adcs::Keyprint> TcpServer::tls_keyprint() const noexcept {
+    if (!listeners_started()) { return {}; }
+    const auto active = std::atomic_load(&tls_context_);
+    return active ? std::optional{active->keyprint()} : std::nullopt;
+}
+
 bool TcpServer::reload_tls() {
     if (options_.tls_reload_hostname.empty() || !listeners_started() || !std::atomic_load(&tls_context_)) {
         logger_.event_json(JsonCategory::admin, "tls_context_reload", {{"outcome", "unavailable"}});

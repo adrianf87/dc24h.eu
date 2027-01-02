@@ -8,7 +8,7 @@ void owner_reload(const Suite& suite) {
     guest.login("CommandsGuest", 81);
     const auto guest_help = guest.command("!help");
     includes(guest_help, R"(!help\s[command])");
-    constexpr auto hubinfo_usage = R"(!hubinfo\s[motd\s|\slimits\s|\ssession\s|\snetwork\s|\schat\s|\scapacity\s|\speaks\s|\snotices])";
+    constexpr auto hubinfo_usage = R"(!hubinfo\s[motd\s|\slimits\s|\ssession\s|\snetwork\s|\schat\s|\scapacity\s|\speaks\s|\snotices\s|\sdisplay])";
     includes(guest_help, hubinfo_usage);
     excludes(guest_help, {"!webadmin", "!restart", "!reload", "!sysinfo", "+kick"});
     includes(guest.command("!hubinfo"), R"(Hub:\sOriginal)");
@@ -52,7 +52,9 @@ void owner_reload(const Suite& suite) {
     write_private_file(profile, "name=Reloaded\ndescription=Direct Connect\ntopic=\n");
     write_private_file(config.directory.path / "motd.txt", "Reloaded MOTD\nSecond line\n");
     write_private_file(config.ini, replaced(read_file(config.ini), "welcome_message=Authentication ready.",
-                                            "welcome_message=New welcome.\nmotd_file=motd.txt\npublic_enabled=off"));
+        "welcome_message=New welcome.\nmotd_file=motd.txt\npublic_enabled=off\n"
+        "guest_slow_mode=observe\nguest_slow_mode_seconds=15") +
+        "\n[hub]\nfailover_addresses=adcs://backup.test:1512\n");
     write_private_file(hublist, "[hublist]\nregistration_interval=31536001\n");
     includes(owner.command("!reload"), R"(Configuration\sreload\srefused)");
     expect_equal(config.api().at("server").at("hub_name"), "Original");
@@ -62,15 +64,18 @@ void owner_reload(const Suite& suite) {
     owner.chat("!reload");
     const std::vector<std::string> replies{owner.line(), owner.line()};
     expect_equal(owner.bot_reply(pick_prefix(replies, "DMSG ")), R"(Hub\sconfiguration\sreloaded)");
-    includes(pick_prefix(replies, "IINF "), "NIReloaded");
+    const auto reloaded = pick_prefix(replies, "IINF ");
+    includes(reloaded, "NIReloaded");
+    includes(reloaded, "FOadcs://backup.test:1512");
     for (auto* peer : {&guest, &administrator}) {
-        includes(peer->line(), "NIReloaded");
+        expect_equal(peer->line(), reloaded);
     }
     expect_equal(config.api(hublist_api).at("registration_interval"), 3600);
     includes(guest.command("Regular chat"), R"(ISTA 125 Chat\soperation\sis\sdisabled)");
     auto active_chat = original_chat;
     active_chat["public_enabled"] = false;
     active_chat["motd_enabled"] = true;
+    active_chat["guest_slow_mode"] = Json{{"mode", "observe"}, {"interval_seconds", 15}};
     hub.wait_for([&] { return config.api().at("chat_configuration") == active_chat; });
     expect_equal(config.api().at("server").at("instance_id"), original_status.at("server").at("instance_id"));
     excludes(config.api().dump(), {"New welcome.", "Reloaded MOTD"});

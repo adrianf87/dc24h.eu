@@ -1,4 +1,5 @@
 #include "certificates.hpp"
+#include "../../adcs/certificate_keyprint.hpp"
 
 #include "dc24h/storage/file.hpp"
 

@@ -42,6 +42,10 @@ Build 54 returns decimal strings in `monitoring` for `tracked_ips`, `tracked_ipv
 
 The optional `chat_configuration` object in `/api/v1/status` describes the policy applied in the reactor observation. `max_text_bytes` is an integer. The `public_enabled`, `private_enabled`, `actions_enabled`, `welcome_enabled` and `motd_enabled` fields are booleans. `anti_flood` contains the four numeric `[chat]` budget keys or is `null` when the guard is disabled. [Chat configuration](CHAT_CONFIGURATION.md)
 
+`chat_configuration.guest_slow_mode` contains the `mode` and numeric `interval_seconds`. `chat.slow_mode_observed` and `chat.slow_mode_limited` are decimal strings with counts since startup. They record simulated and enforced refusals respectively.
+
+`server.adcs_keyprint` contains the leaf certificate keyprint for new ADCS connections. It uses `SHA256/` and 52 Base32 characters. `server.pinned_adcs_url` appears when an ADCS address is configured in the hublist identity and the resulting address fits that format. Both values use the same active TLS context. [ADCS certificates](ADCS_TLS.md)
+
 The Unix API accepts `application/x-www-form-urlencoded` with `name` for a rename or all three fields for a profile update. The name can contain up to 64 UTF-8 bytes. The single-line `description` and `topic` can contain up to 256 UTF-8 bytes each and can be empty. The hub saves the change and sends it to connected ADC and ADCS clients.
 
 The Stage IV WebAdmin uses `POST /stage4/v1/admin` with operation `hub.profile.set` and the three profile fields. Operation `hub.name.set` accepts `name`. Both require a WebAdmin session, its CSRF token and the configuration permission.

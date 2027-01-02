@@ -155,11 +155,12 @@ void LoginHub::reply_hub_info(Peer& peer, std::string_view topic, accounts::Role
             notify("No message of the day is configured.");
             return;
         }
-        const auto& text = motd_message_->message().parameters.front();
+        const auto& packet = peer.plain_notices ? plain_motd_message_ : motd_message_;
+        const auto& text = packet->message().parameters.front();
         if (auto reply = bot_ ? bot_->private_message(peer.session.sid(), text) : std::nullopt) {
             (void)enqueue_prepared(peer, std::move(reply->message), std::move(reply->wire), Completion::observe);
         } else {
-            (void)enqueue_shared(peer, motd_message_);
+            (void)enqueue_shared(peer, packet);
         }
         return;
     }
@@ -216,10 +217,17 @@ void LoginHub::reply_hub_info(Peer& peer, std::string_view topic, accounts::Role
         };
         const auto& policy = limits_.chat;
         const auto mute = peer.lifecycle.chat_mute();
+        constexpr std::array<std::string_view, 3> slow_mode_labels{"Off", "Observe only", "Enforced"};
+        const auto mode = static_cast<std::size_t>(policy.guest_slow_mode);
+        auto slow_mode = std::string(t(slow_mode_labels[mode]));
+        if (policy.guest_slow_mode != chat::SlowMode::off) {
+            slow_mode += " (" + std::to_string(policy.guest_slow_mode_interval.count()) + " s)";
+        }
         notify(field("Public chat", state(bans::Feature::public_chat, policy.public_enabled, mute.public_chat)) + '\n' +
             field("Private chat", state(bans::Feature::private_chat, policy.private_enabled, mute.private_chat)) + '\n' +
             field("Action messages enabled", t(policy.actions_enabled ? "Yes" : "No")) + '\n' +
-            field("Maximum chat message size", bytes(static_cast<std::int64_t>(policy.max_text_bytes))));
+            field("Maximum chat message size", bytes(static_cast<std::int64_t>(policy.max_text_bytes))) + '\n' +
+            field("Guest slow mode", slow_mode));
         return;
     }
     if (topic == "capacity") {
@@ -245,8 +253,19 @@ void LoginHub::reply_hub_info(Peer& peer, std::string_view topic, accounts::Role
         return;
     }
     auto preference = topic;
-    if (take_word(preference) == "notices") {
+    const auto setting = take_word(preference);
+    if (setting == "notices") {
         reply_message_notices(peer, preference, role, now);
+        return;
+    }
+    if (setting == "display") {
+        if (preference == "plain" || preference == "standard") {
+            peer.plain_notices = preference == "plain";
+        } else if (!preference.empty()) {
+            notify("Use !hubinfo display [plain | standard].");
+            return;
+        }
+        notify(field("Hub notice format", t(peer.plain_notices ? "Plain text" : "Standard")));
         return;
     }
     if (!topic.empty()) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dc24h/chat/policy.hpp"
+#include "dc24h/adcs/keyprint.hpp"
 #include "dc24h/chat/statistics.hpp"
 #include "dc24h/admin/kick.hpp"
 #include "dc24h/bans/bans.hpp"
@@ -129,6 +130,8 @@ struct Snapshot {
     std::optional<std::uint64_t> observed_uptime_ms{};
     std::string instance_id{};
     PolicyRefreshObservation account_refresh{};
+    std::optional<adcs::Keyprint> adcs_keyprint{};
+    std::string pinned_adcs_url{};
 };
 // An opaque observation identifier allocated once per hub run.
 [[nodiscard]] std::string make_status_instance_id();

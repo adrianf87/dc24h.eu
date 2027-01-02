@@ -38,7 +38,7 @@ private:
     long double shared_bytes_;
 };
 using UserListResult = std::variant<InitialUserList, UserListError>;
-[[nodiscard]] Message hub_information(const hub::Profile& profile);
+[[nodiscard]] Message hub_information(const hub::Profile& profile, bool include_failover = true);
 
 // The trusted owner may supply the cache for the given lifetime. It clears the
 // cached frame whenever the client's validated public information changes.

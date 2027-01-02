@@ -9,9 +9,11 @@ using logging::JsonCategory;
 void LoginHub::update_hub_profile(const hub::Profile& profile) {
     const auto& previous = limits_.hub_profile;
     if (profile == previous) { return; }
-    const bool changed_info = profile.name != previous.name || profile.description != previous.description;
+    const bool changed_failover = profile.failover_addresses != previous.failover_addresses;
+    const bool changed_info = profile.name != previous.name || profile.description != previous.description || changed_failover;
     const bool changed_topic = profile.topic != previous.topic;
-    const auto info = changed_info ? std::optional(hub_information(profile)) : std::nullopt;
+    auto info = changed_info ? std::optional(hub_information(profile)) : std::nullopt;
+    if (changed_failover && profile.failover_addresses.wire_value().empty()) { info->parameters.emplace_back("FO"); }
     const auto frame = info && peers_.size() > 1 ? prepare_presence_frame(*info) : nullptr;
     auto next_topic = changed_topic || profile.message("Topic") != previous.message("Topic") ? topic_packet(profile) : topic_message_;
     const auto announcement = changed_topic && !next_topic ? welcome_packet(std::string(profile.message("Topic cleared."))) : next_topic;

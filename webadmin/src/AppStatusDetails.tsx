@@ -110,6 +110,14 @@ export function Details({ snapshot, t, locale }: { snapshot: HubSnapshot | null;
           <dt>{t.serverVersion}</dt>
           <dd>{snapshot ? <code>{snapshot.server.version}</code> : "—"}</dd>
         </div>
+        {snapshot?.server.adcs_keyprint && <div>
+          <dt>{t.adcsKeyprint}</dt>
+          <dd className="adcs-keyprint"><code>{snapshot.server.adcs_keyprint}</code></dd>
+        </div>}
+        {snapshot?.server.pinned_adcs_url && <div>
+          <dt>{t.adcsPinnedLink}</dt>
+          <dd><a href={snapshot.server.pinned_adcs_url}>{t.adcsOpenPinnedLink}</a></dd>
+        </div>}
         <div>
           <dt>{t.coreState}</dt>
           <dd>

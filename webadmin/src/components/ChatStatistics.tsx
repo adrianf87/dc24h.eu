@@ -11,6 +11,8 @@ export function ChatStatistics({ snapshot, t, number }: {
   const chat = snapshot?.chat;
   const settings = snapshot?.chat_configuration;
   const flood = settings?.anti_flood;
+  const slowMode = settings?.guest_slow_mode;
+  const slowModeLabels = { off: t.disabled, observe: t.chatSlowModeObserve, enforce: t.chatSlowModeEnforce };
   const switchLabel = (enabled: boolean) => enabled ? t.enabled : t.disabled;
   const fields = settings ? [
     [t.chatTextLimit, number(settings.max_text_bytes)],
@@ -20,6 +22,8 @@ export function ChatStatistics({ snapshot, t, number }: {
     [t.chatWelcome, switchLabel(settings.welcome_enabled)],
     [t.chatMotd, switchLabel(settings.motd_enabled)],
     [t.chatAntiFlood, switchLabel(Boolean(flood))],
+    ...(slowMode ? [[t.chatSlowMode, slowMode.mode === "off" ? slowModeLabels.off :
+      `${slowModeLabels[slowMode.mode]} (${number(slowMode.interval_seconds)} s)`]] : []),
     ...(flood ? [
       [t.chatMessagesPerSecond, number(flood.max_messages_per_second)],
       [t.chatMessageBurst, number(flood.message_burst)],
@@ -39,6 +43,10 @@ export function ChatStatistics({ snapshot, t, number }: {
           <Metric icon={ShieldCheck} label={t.chatRejected} value={number(chat?.rejected)} hint={t.chatRejectedHint} color="amber" />
           <Metric icon={ShieldCheck} label={t.chatFlood} value={number(chat?.flood_limited)} hint={t.chatFloodHint} color="amber" />
           <Metric icon={Activity} label={t.chatErrors} value={number(chat?.errors)} hint={t.chatErrorsHint} color="amber" />
+          {chat?.slow_mode_observed !== undefined &&
+            <Metric icon={Activity} label={t.chatSlowModeObserved} value={number(chat.slow_mode_observed)} hint={t.chatSlowModeObservedHint} />}
+          {chat?.slow_mode_limited !== undefined &&
+            <Metric icon={ShieldCheck} label={t.chatSlowModeLimited} value={number(chat.slow_mode_limited)} hint={t.chatSlowModeLimitedHint} color="amber" />}
         </div>
       </section>
       <section aria-labelledby="chat-queues-title">

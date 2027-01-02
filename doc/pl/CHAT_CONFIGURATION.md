@@ -12,6 +12,8 @@ Etap bazuje bezpośrednio na main `6d61edfdd2057a77f8c4722a1495cfa37bea7b19`, po
 | `public_enabled` | on | on/off; BMSG klienta |
 | `private_enabled` | on | on/off; DMSG i EMSG klienta |
 | `actions_enabled` | on | on/off; rzeczywiste akcje ME1 w B/D/E |
+| `guest_slow_mode` | off | `off`, `observe` lub `enforce` dla publicznego czatu gości |
+| `guest_slow_mode_seconds` | 5 | Odstęp od 1 do 300 sekund |
 | `welcome_enabled` | on | on/off; początkowe powitanie IMSG klienta |
 | `welcome_message` | `Welcome <user-login> to <hub-name>` | Domyślne podsumowanie lub własny tekst UTF-8/NFC do 4096 bajtów |
 | `motd_file` | brak | Opcjonalny plik UTF-8/NFC do 4096 bajtów wczytywany przy starcie |
@@ -28,6 +30,8 @@ max_text_bytes = 16384
 public_enabled = on
 private_enabled = on
 actions_enabled = on
+guest_slow_mode = off
+guest_slow_mode_seconds = 5
 welcome_enabled = on
 welcome_message = Welcome <user-login> to <hub-name>
 # motd_file = motd
@@ -62,6 +66,12 @@ Przed dodaniem do kolejki hub sprawdza długość, zakres i flagę akcji przygot
 Kody 100 i 125 używają odwracalnej powagi oraz kategorii ogólnej/odmowy dostępu z [ADC STA](https://adc.sourceforge.io/ADC.html). Stałe opisy nie zawierają tekstu klienta ani powitania. Odmowa nie publikuje pakietu publicznego/prywatnego ani echa EMSG i pozostawia gotową sesję. Kolejne dozwolone wiadomości mogą przejść. Przełączniki czatu nie wyłączają INF/QUI listy, keepalive ani zaufanych systemowych IMSG. PM nie staje się broadcastem, a akcje są odrzucane zamiast po cichu zmieniać się w zwykły tekst.
 
 Anti-Flood pozostaje włączony w rzeczywistych połączeniach Network i obciąża poprawne próby B/D/E przed polityką/odmową i routingiem. Ponawianie odmów nie omija więc budżetów liczby/bajtów ani ograniczeń wyjścia. Gotowość odbiorcy, własne plany życia/domeny, FIFO i ponowna walidacja dispatch pozostają obowiązkowe. Zaufane niskopoziomowe Core/systemowe API są oddzielone od polityki klienta.
+
+## Odstęp między wiadomościami gości
+
+`observe` symuluje minimalny odstęp między poprawnymi wiadomościami publicznymi gościa i zlicza przypadki, które spowodowałyby odmowę. `enforce` odrzuca zbyt wczesną wiadomość przed utworzeniem listy odbiorców. Punkt odniesienia to ostatnia zakwalifikowana do wysyłki wiadomość tego połączenia. Kolejne odmowy nie przesuwają terminu. Gość otrzymuje prywatne `ISTA 100` maksymalnie raz na ustawiony odstęp. Komendy huba, PM i wiadomości uwierzytelnionych użytkowników korzystają z dotychczasowej polityki czatu i Anti-Flood.
+
+Owner stosuje oba ustawienia przez `!reload`. `!hubinfo chat` pokazuje tryb i odstęp. Lokalny WebAdmin pokazuje liczniki obserwacji i odmów od uruchomienia. Licznik odmów jest też ujęty w ogólnych odrzuceniach czatu. [Pola API](API_ENDPOINTS.md)
 
 ## Powitanie i własność
 

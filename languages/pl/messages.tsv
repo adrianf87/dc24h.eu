@@ -48,6 +48,11 @@ No optional announcements for your role.	Brak opcjonalnych ogłoszeń dla Twojej
 Optional announcement unavailable.	Opcjonalne ogłoszenie jest niedostępne.
 On	Włączone
 Off	Wyłączone
+Hub notice format	Format komunikatów huba
+Plain text	Zwykły tekst
+Standard	Standardowy
+Use !hubinfo display [plain | standard].	Użyj !hubinfo display [plain | standard].
+display [plain | standard] changes the format of hub notices for this session.	display [plain | standard] zmienia format komunikatów huba dla bieżącej sesji.
 No message of the day is configured.	Nie ustawiono wiadomości dnia.
 Role	Rola
 Declared share	Zadeklarowany udział
@@ -72,6 +77,10 @@ Public chat	Czat publiczny
 Private chat	Czat prywatny
 Action messages enabled	Wiadomości akcji włączone
 Maximum chat message size	Maksymalny rozmiar wiadomości
+Guest slow mode	Odstęp między wiadomościami gości
+Observe only	Tylko obserwacja
+Enforced	Egzekwowany
+Guest slow mode is active. Wait before sending another public message.	Czat publiczny ogranicza tempo wiadomości gości. Odczekaj przed wysłaniem kolejnej wiadomości.
 Restricted for this account	Ograniczony dla tego konta
 Disabled by hub	Wyłączony przez hub
 Muted for this session	Wyciszony dla tej sesji

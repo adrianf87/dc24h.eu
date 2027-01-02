@@ -170,6 +170,7 @@ public:
     [[nodiscard]] bool restart_requested() const noexcept { return restart_requested_; }
     // Called by the private API worker. Only a fully validated context is published.
     [[nodiscard]] bool reload_tls();
+    [[nodiscard]] std::optional<adcs::Keyprint> tls_keyprint() const noexcept;
     // Worker publishes only complete immutable SQL snapshots; reactor owns application.
     void publish_bans(std::shared_ptr<const bans::Directory> policy) noexcept;
     void publish_authentication(std::shared_ptr<const adc::AuthenticationSource> policy) noexcept;

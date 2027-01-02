@@ -48,6 +48,11 @@ No optional announcements for your role.	No optional announcements for your role
 Optional announcement unavailable.	Optional announcement unavailable.
 On	On
 Off	Off
+Hub notice format	Hub notice format
+Plain text	Plain text
+Standard	Standard
+Use !hubinfo display [plain | standard].	Use !hubinfo display [plain | standard].
+display [plain | standard] changes the format of hub notices for this session.	display [plain | standard] changes the format of hub notices for this session.
 No message of the day is configured.	No message of the day is configured.
 Role	Role
 Declared share	Declared share
@@ -72,6 +77,10 @@ Public chat	Public chat
 Private chat	Private chat
 Action messages enabled	Action messages enabled
 Maximum chat message size	Maximum chat message size
+Guest slow mode	Guest slow mode
+Observe only	Observe only
+Enforced	Enforced
+Guest slow mode is active. Wait before sending another public message.	Guest slow mode is active. Wait before sending another public message.
 Restricted for this account	Restricted for this account
 Disabled by hub	Disabled by hub
 Muted for this session	Muted for this session

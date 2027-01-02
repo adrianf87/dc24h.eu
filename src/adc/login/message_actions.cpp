@@ -205,7 +205,10 @@ void LoginHub::reply_message_notices(Peer& peer, std::string_view input, account
         const auto country = needs_recipient_country(source) && limits_.locate_user ?
             limits_.locate_user(peer.numeric_address).country_code : std::string{};
         MessageActionContext context{&peer, {}, now};
-        const auto body = render_message_action(source, context, country).text;
+        auto body = render_message_action(source, context, country).text;
+        if (peer.plain_notices) {
+            if (auto plain = plain_notice_text(body)) { body = std::move(*plain); }
+        }
         if (body.empty()) { (void)reply_to_command(peer, "Message preview is unavailable."); }
         else { (void)send_command_reply(peer, std::string(profile.message("Announcement preview")) + '\n' + body); }
         return;
@@ -636,6 +639,7 @@ std::size_t LoginHub::publish_message_action(const hub::MessageActionSource& sou
         SharedHubMessageFrame frame;
         std::string bot_text;
         std::optional<MessageDeliveryFailure> failure;
+        SharedHubMessageFrame plain_frame{};
     };
     const auto prepare = [&](std::string_view country) -> PreparedAction {
         auto [message, missing_source] = render_message_action(source, context, country);
@@ -651,7 +655,7 @@ std::size_t LoginHub::publish_message_action(const hub::MessageActionSource& sou
     const bool localized = needs_recipient_country(source) && limits_.locate_user;
     std::optional<PreparedAction> fallback;
     std::map<std::string_view, PreparedAction> variants;
-    const auto prepared_for = [&](const Peer& recipient) -> const PreparedAction& {
+    const auto prepared_for = [&](const Peer& recipient) -> PreparedAction& {
         if (localized) {
             const auto code = limits_.locate_user(recipient.numeric_address).country_code;
             const auto file = source.files.find(code);
@@ -668,16 +672,22 @@ std::size_t LoginHub::publish_message_action(const hub::MessageActionSource& sou
         if (!matches_message_audience(rule, recipient.lifecycle) ||
             ((rule.flags & hub::optional_broadcast) && !receives_optional_broadcast(recipient, source, now))) { return; }
         ++run.eligible;
-        const auto& prepared = prepared_for(recipient);
+        auto& prepared = prepared_for(recipient);
         if (prepared.failure) {
             ++run.failures[static_cast<std::size_t>(*prepared.failure)];
             return;
         }
         bool queued = false;
         if (prepared.frame) {
-            queued = enqueue_shared(recipient, prepared.frame, OutputPolicy::best_effort);
+            if (recipient.plain_notices && !prepared.plain_frame) {
+                prepared.plain_frame = plain_notice_packet(prepared.frame);
+            }
+            queued = enqueue_shared(recipient, recipient.plain_notices ? prepared.plain_frame : prepared.frame,
+                OutputPolicy::best_effort);
         } else if (!prepared.bot_text.empty()) {
-            if (auto reply = bot_->private_message(recipient.session.sid(), prepared.bot_text)) {
+            const auto plain = recipient.plain_notices ? plain_notice_text(prepared.bot_text) : std::nullopt;
+            const auto& content = plain ? *plain : prepared.bot_text;
+            if (auto reply = bot_->private_message(recipient.session.sid(), content)) {
                 queued = enqueue_prepared(recipient, std::move(reply->message), std::move(reply->wire),
                                            Completion::observe, OutputPolicy::best_effort);
             }

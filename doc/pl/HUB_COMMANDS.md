@@ -21,6 +21,7 @@ Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Polecenia `!` możesz 
 | `!hubinfo notices snooze <minuty>` | Wycisza opcjonalne ogłoszenia na czas od 1 do 1440 minut w bieżącej sesji. | Polecenie działa na czacie huba. |
 | `!hubinfo notices preview <komenda>` | Pokazuje prywatny podgląd opcjonalnego ogłoszenia dostępnego dla Twojej roli. | Polecenie działa na czacie huba. |
 | `!hubinfo notices reset` | Włącza w bieżącej sesji wszystkie opcjonalne ogłoszenia i usuwa wyciszenia pojedynczych reguł. | Polecenie działa na czacie huba. |
+| `!hubinfo display [plain\|standard]` | Pokazuje lub zmienia format komunikatów huba dla bieżącej sesji. | Polecenie działa na czacie huba. |
 | `!sysinfo` | System, jądro, architektura, liczba procesorów logicznych, RAM, czas pracy systemu i pamięć procesu. Tylko Owner. | `GET /stage4/v1/hub/status` udostępnia metryki procesu huba. Dane systemu są dostępne przez polecenie na czacie. |
 | `!webadmin get config` lub `!webadmin` | Bieżące wartości ustawień WebAdmin dostępnych do edycji. Tylko Owner. | `GET /stage4/v1/hub/status`, operacje `hublist.status` `certificates.status` i `session.idle.get` oraz `GET /stage4/v1/tls/renewal`. |
 | `!webadmin get <klucz>` | Odczyt pojedynczego ustawienia. Tylko Owner. | Te same odczyty co dla `!webadmin get config`. |
@@ -36,6 +37,8 @@ Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Polecenia `!` możesz 
 | `+unban <id-bana>` | Cofnięcie bana po ID. Wymaga uprawnień moderacji banów. | Operacja `bans.revoke` przyjmuje `id` i `revision` z `bans.list`. |
 
 Opcjonalne ogłoszenia są włączone przy każdym logowaniu. Wyłączenie ich dla całej sesji ma pierwszeństwo przed ustawieniami poszczególnych ogłoszeń. Wyciszenie na czas zachowuje ustawienia pojedynczych ogłoszeń. Polecenie `!hubinfo notices on` może zakończyć wyciszenie przed czasem. Podgląd korzysta z Twojej sesji i wariantu krajowego także dla wyciszonych ogłoszeń.
+
+`!hubinfo display plain` usuwa obramowanie z kompletnych bloków ASCII `+---+` z pionowymi kreskami oraz z prostokątów Unicode `┌───┐` z co najmniej trzema kreskami w poziomie. Działa dla `!hubinfo motd`, reguł wiadomości i podglądu opcjonalnych ogłoszeń. Zachowuje treść i kolejność wierszy. Każde logowanie rozpoczyna się w trybie `standard`.
 
 Cel `+ban` i `+tempban` może być nickiem, `account:<id>`, `cid:<CID>` lub `ip:<adres>`. Web API przyjmuje typ celu `account`, `cid` albo `ip` i jego wartość w `subject`. Obowiązują reguły hierarchii i uprawnień moderatorów. [Bany na żywo](LIVE_BANS.md)
 
@@ -220,9 +223,13 @@ Hub korzysta z pozycji, gdy ma ona adres i port, a rejestracja jest włączona. 
 
 Klucz `hublist.targets` zwraca kompletne adresy rejestracji. Zapis całej listy przez ten klucz przypisuje adresy do kolejnych pozycji od 1. `hublist.address` to publiczny adres własnego huba, a `hublist.published` wybiera pola opcjonalne wysyłane do katalogów.
 
+## Adresy zapasowe ADCS
+
+Ustaw `[hub] failover_addresses` na maksymalnie pięć adresów `adcs://` oddzielonych przecinkiem, w kolejności prób. Hub odrzuca duplikaty oraz adres odpowiadający głównemu punktowi końcowemu z `[hublist.identity] address`. Można używać nazw DNS, adresów IPv4 oraz IPv6 w nawiasach kwadratowych. Hub publikuje listę jako `FO` w danych sesji. Klient obsługujący FO sam decyduje o kolejnych próbach połączenia. `!reload` rozsyła zmianę do połączonych użytkowników. Usunięcie listy wysyła puste pole `FO`. [ADC-EXT FO](https://adc.sourceforge.io/ADC-EXT.html#_fo_failover_hub_addresses)
+
 ## Przeładowanie i restart
 
-`!reload` wczytuje profil huba, limity udziału i liczby użytkowników, ustawienia hublisty, powitanie i MOTD, politykę czatu (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) oraz `network.idle_timeout`. Zmiany powitania i MOTD zobaczą nowo logujący się użytkownicy. Połączeni użytkownicy mogą odczytać zaktualizowaną wiadomość dnia przez `!hubinfo motd`. Hub waliduje pliki przed zastosowaniem zmian, a przy błędzie zachowuje działające ustawienia.
+`!reload` wczytuje profil huba, adresy zapasowe, limity udziału i liczby użytkowników, ustawienia hublisty, powitanie i MOTD, politykę czatu z odstępem dla gości oraz `network.idle_timeout`. Zmiany powitania i MOTD zobaczą nowo logujący się użytkownicy. Połączeni użytkownicy mogą odczytać zaktualizowaną wiadomość dnia przez `!hubinfo motd`. Hub waliduje pliki przed zastosowaniem zmian, a przy błędzie zachowuje działające ustawienia.
 
 `!restart` stosuje również ustawienia startowe, takie jak porty nasłuchu, limity sesji oraz ścieżki plików profilu i hublisty. Hub sprawdza zapisaną konfigurację przed rozłączeniem sesji. Jeśli nowa instancja nie może wystartować, hub podejmuje próbę uruchomienia z poprzednimi ustawieniami. Panel i usługa kont pozostają uruchomione. Restart ma wpis `hub.restart` w audycie.
 

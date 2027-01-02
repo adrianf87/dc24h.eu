@@ -23,13 +23,15 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
             [&network] { return network.statistics().ban_refresh.degraded; });
     }
     return std::make_unique<dc24h::api::Server>(logger, settings.api,
-        [&network, &hub_profile, &stopping, &server, &started, database_enabled, &settings,
+        [&network, &hub_profile, &hublist, &stopping, &server, &started, database_enabled, &settings,
              &transfer_settings, &public_settings, &database_status,
              instance_id = dc24h::api::make_status_instance_id()] {
         const auto process = dc24h::monitoring::read_process();
         const auto stats = network.statistics();
         const auto profile = hub_profile->get();
         const auto database = database_status.read();
+        const auto keyprint = network.tls_keyprint();
+        auto pinned_url = keyprint ? dc24h::hublist::pinned_adcs_url(hublist->get()->address, *keyprint) : std::string{};
         std::optional<std::uint64_t> observed_uptime_ms;
         if (stats.observed_at && *stats.observed_at >= started) {
             observed_uptime_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -56,7 +58,7 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
             stats.connection_capacity_available, stats.accept_pauses, stats.transport_security,
             database.database, stats.user_capacity_status,
             profile->user_limit_revision, stats.observed_unix_ms, stats.observed_at, stats.chat_settings, observed_uptime_ms,
-            instance_id, database.account_refresh};
+            instance_id, database.account_refresh, keyprint, std::move(pinned_url)};
     }, dc24h::api::FailureHandler{},
     database_enabled && stage4_private_auth
         ? dc24h::api::public_account_access_handler(database_options)

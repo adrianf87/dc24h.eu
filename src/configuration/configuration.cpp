@@ -64,6 +64,9 @@ void validate(const Settings& settings) {
         settings.api.socket_path, settings.authentication.key_file, settings.webadmin_auth.token_file,
         settings.webadmin_auth.socket_path}, "Hub profile must use a separate file");
     hublist::validate(settings.hublist);
+    if (settings.hublist_file.empty() && settings.hub_profile.failover_addresses.contains_endpoint(settings.hublist.address)) {
+        throw std::invalid_argument("Failover addresses include the primary hub endpoint");
+    }
     reject_alias(settings.hublist_file, {settings.source_file, profile_file, net.tls_certificate,
         net.tls_private_key, settings.database.password_file, settings.database.socket, settings.api.token_file,
         settings.api.socket_path, settings.authentication.key_file, settings.webadmin_auth.token_file,

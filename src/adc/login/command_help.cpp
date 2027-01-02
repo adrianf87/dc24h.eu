@@ -197,7 +197,8 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
                 .append("\n").append(t("session shows your connection details. chat shows current chat restrictions."))
                 .append("\n").append(t("network shows the address and search reply path for your session."))
                 .append("\n").append(t("capacity shows reserved and available slots. peaks shows records since hub startup."))
-                .append("\n").append(t("notices [list | on [command] | off [command] | preview <command> | snooze <minutes> | reset] controls optional announcements for this session."));
+                .append("\n").append(t("notices [list | on [command] | off [command] | preview <command> | snooze <minutes> | reset] controls optional announcements for this session."))
+                .append("\n").append(t("display [plain | standard] changes the format of hub notices for this session."));
         } else if (entry.command == HubCommand::messages) {
             reply.append("\n").append(t("Use !messages preview <command> [arguments] to render an action privately."))
                 .append("\n").append(t("Use !messages preview-timer <command> to preview the scheduled message."))

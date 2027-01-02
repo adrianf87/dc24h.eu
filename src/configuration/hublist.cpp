@@ -3,7 +3,8 @@
 namespace dc24h::configuration {
 using namespace detail;
 
-Hublist::Hublist(const Settings& settings) : filename_(settings.hublist_file) {
+Hublist::Hublist(const Settings& settings)
+    : filename_(settings.hublist_file), failover_addresses_(settings.hub_profile.failover_addresses) {
     auto current = settings.hublist;
     if (editable()) {
         auto loaded = load_ini(filename_, true);
@@ -11,6 +12,9 @@ Hublist::Hublist(const Settings& settings) : filename_(settings.hublist_file) {
         file_bytes_ = std::move(loaded.file_bytes);
     }
     hublist::validate(current);
+    if (failover_addresses_.contains_endpoint(current.address)) {
+        throw std::invalid_argument("Failover addresses include the primary hub endpoint");
+    }
     current_ = std::make_shared<const hublist::Settings>(std::move(current));
 }
 
@@ -27,6 +31,9 @@ void Hublist::edit(const std::function<void(hublist::Settings&)>& change) {
     auto settings = *previous;
     change(settings);
     hublist::validate(settings);
+    if (failover_addresses_.contains_endpoint(settings.address)) {
+        throw std::invalid_argument("Failover addresses include the primary hub endpoint");
+    }
     if (*previous == settings) { return; }
     auto bytes = hublist::ini(settings);
     auto updated = std::make_shared<const hublist::Settings>(std::move(settings));
@@ -63,6 +70,7 @@ void reload_hub_files(const Settings& settings, HubProfile& profile, Hublist& hu
     }
     profile.file_bytes_ = std::move(loaded.file_bytes);
     hublist.file_bytes_ = std::move(proposed_hublist.file_bytes_);
+    hublist.failover_addresses_ = std::move(proposed_hublist.failover_addresses_);
     if (*hublist.get() != *proposed_hublist.get()) { std::atomic_store(&hublist.current_, proposed_hublist.get()); }
 }
 
