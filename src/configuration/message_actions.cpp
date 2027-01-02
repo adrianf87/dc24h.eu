@@ -1,0 +1,208 @@
+#include "internal.hpp"
+#ifndef _WIN32
+#include "storage.hpp"
+#endif
+#include "dc24h/adc/hub_commands.hpp"
+#include "dc24h/configuration/message_actions.hpp"
+#include "dc24h/security/roles.hpp"
+
+#include <nlohmann/json.hpp>
+#include <openssl/sha.h>
+
+namespace dc24h::configuration {
+namespace {
+
+constexpr std::string_view config_prefix = "%[CFG]/";
+constexpr std::string_view country_marker = "%[CC]";
+
+std::string_view public_filename(std::string_view name) {
+    if (name.starts_with(config_prefix)) { name.remove_prefix(config_prefix.size()); }
+    const auto marker = name.find(country_marker);
+    if (name.empty() || name.size() > 120 || name.front() == '.' || name.back() == '.' ||
+        name.find("..") != name.npos || !name.ends_with(".txt")) { throw std::invalid_argument("Invalid message file name"); }
+    for (std::size_t index = 0; index < name.size(); ++index) {
+        if (index == marker) {
+            index += country_marker.size() - 1;
+            continue;
+        }
+        const auto ch = name[index];
+        if ((ch < 'A' || ch > 'Z') && (ch < 'a' || ch > 'z') && (ch < '0' || ch > '9') &&
+            ch != '.' && ch != '_' && ch != '-') { throw std::invalid_argument("Invalid message file name"); }
+    }
+    return name;
+}
+
+bool valid_definition_text(std::string_view input) {
+    if (input.size() > hub::max_message_definition_bytes || !text::valid_chat_text(input)) { return false; }
+    while (!input.empty()) {
+        const auto end = input.find('\n');
+        if (!text::valid_public_text(input.substr(0, end))) { return false; }
+        input.remove_prefix(end == input.npos ? input.size() : end + 1);
+    }
+    return true;
+}
+
+std::string message_file_text(std::string_view bytes) {
+    const auto content = text::without_utf8_bom(bytes);
+    std::string normalized;
+    for (std::size_t i = 0; i < content.size(); ++i) {
+        if (content[i] == '\r' && i + 1 < content.size() && content[i + 1] == '\n') { continue; }
+        normalized += content[i];
+    }
+    if (normalized.size() > hub::max_message_definition_bytes || !valid_definition_text(normalized)) {
+        throw std::invalid_argument("Invalid message file content");
+    }
+    return normalized;
+}
+
+bool number_in_range(const nlohmann::json& value, unsigned limit) {
+    if (value.is_number_unsigned()) { return value.get<std::uint64_t>() <= limit; }
+    if (!value.is_number_integer()) { return false; }
+    const auto number = value.get<std::int64_t>();
+    return number >= 0 && static_cast<std::uint64_t>(number) <= limit;
+}
+
+} // namespace
+
+nlohmann::json message_action_json(const hub::MessageAction& rule) {
+    return {{"command", rule.command}, {"definition", rule.definition}, {"description", rule.description},
+        {"sender", rule.sender}, {"minimum", accounts::role_key(rule.minimum)}, {"maximum", accounts::role_key(rule.maximum)},
+        {"flags", rule.flags}, {"interval_seconds", rule.interval_seconds}};
+}
+
+hub::MessageAction parse_message_action(const nlohmann::json& value) {
+    try {
+        if (!value.is_object() || value.size() != 8) { throw std::invalid_argument("Invalid message action fields"); }
+        hub::MessageAction rule;
+        rule.command = hub::canonical_message_command(value.at("command").get_ref<const std::string&>());
+        rule.definition = value.at("definition").get<std::string>();
+        rule.description = value.at("description").get<std::string>();
+        rule.sender = value.at("sender").get<std::string>();
+        const auto minimum = accounts::parse_role(value.at("minimum").get_ref<const std::string&>());
+        const auto maximum = accounts::parse_role(value.at("maximum").get_ref<const std::string&>());
+        const auto& flags = value.at("flags");
+        const auto& interval = value.at("interval_seconds");
+        if (!hub::valid_message_command(rule.command) || adc::reserved_hub_command(rule.command) || !minimum || !maximum ||
+            !security::role_rank(*minimum) || !security::role_rank(*maximum) ||
+            security::role_rank(*minimum) > security::role_rank(*maximum) ||
+            !number_in_range(flags, hub::message_action_flags) || !number_in_range(interval, hub::max_message_interval_seconds) ||
+            rule.description.size() > 160 || !text::valid_public_text(rule.description) ||
+            rule.sender.size() > 64 || !text::valid_public_text(rule.sender)) {
+            throw std::invalid_argument("Invalid message action");
+        }
+        rule.minimum = *minimum;
+        rule.maximum = *maximum;
+        rule.flags = flags.get<unsigned>();
+        rule.interval_seconds = interval.get<unsigned>();
+        if ((rule.flags & ~hub::message_action_flags) ||
+            (rule.interval_seconds && (!(rule.flags & hub::broadcast) || rule.interval_seconds < hub::min_message_interval_seconds))) {
+            throw std::invalid_argument("Invalid message action flags or interval");
+        }
+        if (rule.flags & hub::inline_text) {
+            if (!valid_definition_text(rule.definition)) {
+                throw std::invalid_argument("Invalid message action text");
+            }
+        } else {
+            (void)public_filename(rule.definition);
+        }
+        return rule;
+    } catch (const nlohmann::json::exception&) {
+        throw std::invalid_argument("Invalid message action fields");
+    }
+}
+
+hub::MessageAction parse_message_action_line(std::string_view value) {
+    if (value.size() > 3072) { throw std::invalid_argument("Message action exceeds the definition limit"); }
+    return parse_message_action(nlohmann::json::parse(value, nullptr, false));
+}
+
+std::string message_actions_revision(const hub::MessageActions* actions) {
+    std::string bytes;
+    if (actions) {
+        for (const auto& [name, action] : *actions) {
+            bytes.append(message_action_json(action.rule).dump()).append("\n");
+        }
+    }
+    std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
+    if (!SHA256(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size(), digest.data())) {
+        throw std::runtime_error("Cannot compute the message actions revision");
+    }
+    constexpr std::string_view hex = "0123456789abcdef";
+    std::string revision;
+    revision.reserve(digest.size() * 2);
+    for (const auto byte : digest) {
+        revision += hex[byte >> 4];
+        revision += hex[byte & 15];
+    }
+    return revision;
+}
+
+namespace detail {
+
+static void load_message_action_files(hub::MessageActionSource& result, const std::string& profile_file) {
+    if (result.rule.flags & hub::inline_text) { return; }
+    const auto root = file_path(profile_file).parent_path() / "messages";
+    std::error_code error;
+    if (!fs::is_directory(fs::symlink_status(root, error)) || error) {
+        throw std::invalid_argument("Public message directory is unavailable");
+    }
+    // Pin the Linux directory while opening each leaf; Windows read_file pins and verifies every ancestor.
+#ifndef _WIN32
+    const OwnedFd directory(::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (directory.fd < 0) { throw std::invalid_argument("Public message directory is unavailable"); }
+#endif
+    const auto read_named = [&](std::string_view name) {
+#ifdef _WIN32
+        return message_file_text(read_file(path_text_utf8(root / file_path(name))));
+#else
+        const auto leaf = file_path(name);
+        const OwnedFd file(::openat(directory.fd, leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY));
+        struct stat state{};
+        if (file.fd < 0 || ::fstat(file.fd, &state) != 0 || state.st_nlink != 1) {
+            throw std::invalid_argument("Unsafe public message file");
+        }
+        auto bytes = read_fd(file.fd);
+        struct stat after{};
+        if (::fstat(file.fd, &after) != 0 || !unchanged(state, after)) {
+            throw std::invalid_argument("Public message file changed during the read");
+        }
+        return message_file_text(bytes);
+#endif
+    };
+    const auto filename = public_filename(result.rule.definition);
+    const auto marker = filename.find(country_marker);
+    if (marker == filename.npos) {
+        result.files.emplace("", read_named(filename));
+        return;
+    }
+    const auto prefix = filename.substr(0, marker);
+    const auto suffix = filename.substr(marker + country_marker.size());
+    const auto uppercase = [](char ch) { return ch >= 'A' && ch <= 'Z'; };
+    for (const auto& entry : fs::directory_iterator(root)) {
+        const auto name = path_text_utf8(entry.path().filename());
+        if (name.size() != prefix.size() + 2 + suffix.size() || !name.starts_with(prefix) || !name.ends_with(suffix)) {
+            continue;
+        }
+        const auto code = name.substr(prefix.size(), 2);
+        if (!uppercase(code[0]) || !uppercase(code[1])) { continue; }
+        result.files.emplace(code, read_named(name));
+    }
+    if (result.files.empty()) { throw std::invalid_argument("No country-specific message files found"); }
+}
+
+hub::MessageActionSource load_message_action(hub::MessageAction rule, const std::string& profile_file, bool required) {
+    hub::MessageActionSource result{std::move(rule), {}};
+    try { load_message_action_files(result, profile_file); }
+    catch (const std::runtime_error&) {
+        if (required) { throw std::invalid_argument("Message source file is unavailable"); }
+        result.files.clear();
+    }
+    catch (const std::invalid_argument&) {
+        if (required) { throw; }
+        result.files.clear();
+    }
+    return result;
+}
+
+} // namespace detail
+} // namespace dc24h::configuration

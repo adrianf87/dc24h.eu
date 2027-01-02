@@ -69,7 +69,7 @@ add_library(dc24h_configuration
 target_compile_features(dc24h_configuration PUBLIC cxx_std_20)
 set_target_properties(dc24h_configuration PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_configuration PUBLIC include)
-target_link_libraries(dc24h_configuration PUBLIC dc24h_network dc24h_logging dc24h_database dc24h_api PRIVATE dc24h_text OpenSSL::Crypto)
+target_link_libraries(dc24h_configuration PUBLIC dc24h_network dc24h_logging dc24h_database dc24h_api PRIVATE dc24h_adc dc24h_text OpenSSL::Crypto nlohmann_json::nlohmann_json)
 
 add_library(dc24h_core
     src/core/server.cpp
@@ -123,6 +123,7 @@ add_library(dc24h_account_api
     src/api/webadmin/host.cpp
     src/api/webadmin/hublist.cpp
     src/api/webadmin/settings.cpp
+    src/api/webadmin/message_actions.cpp
 )
 target_compile_features(dc24h_account_api PUBLIC cxx_std_20)
 target_include_directories(dc24h_account_api PUBLIC include)

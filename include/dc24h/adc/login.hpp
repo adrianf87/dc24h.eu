@@ -62,6 +62,7 @@ public:
     void transport_ready(Id id, users::TimePoint now = users::Clock::now(), std::string_view tls_version = {});
     void update_hub_profile(const hub::Profile& profile);
     void poll_command_bot();
+    void poll_message_actions(users::TimePoint now = users::Clock::now());
     void update_hublist(std::shared_ptr<const hublist::Settings> settings) noexcept;
     void update_chat(chat::Policy policy, std::optional<std::string> welcome, const std::optional<std::string>& motd);
     [[nodiscard]] hublist::Statistics hublist_statistics(users::TimePoint now = users::Clock::now()) const noexcept;
@@ -272,6 +273,12 @@ private:
     admin::MuteError mute(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now, Peer* reply_to);
     admin::MuteError mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now, Peer* reply_to);
     [[nodiscard]] bool bot_nickname_reserved(std::string_view nickname) const noexcept;
+    const hub::MessageActionSource* find_message_action(const Message& message, bool to_bot) const;
+    void sync_message_actions(users::TimePoint now);
+    void observe_message_statistics() noexcept;
+    void run_message_actions(unsigned event, Peer& peer, std::string_view input, users::TimePoint now);
+    void route_message_action(const hub::MessageActionSource& source, Peer& peer, std::string_view input, users::TimePoint now);
+    void publish_message_action(const hub::MessageActionSource& source, Peer* actor, std::string_view input, users::TimePoint now);
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
     void relay(Peer& source, const std::shared_ptr<const PreparedFrame>& frame, bool include_source);
     void announce_departure(const Departure& departure, std::uint64_t recipient_cutoff);
@@ -306,6 +313,13 @@ private:
     InfUpdates inf_updates_;
     UserDisconnect user_disconnect_;
     std::unordered_map<Id, std::unique_ptr<Peer>> peers_;
+    struct MessageActionTimer {
+        users::TimePoint due, next_broadcast;
+    };
+    std::shared_ptr<const hub::MessageActions> live_message_actions_;
+    std::map<std::string, MessageActionTimer, std::less<>> message_action_timers_;
+    std::size_t message_action_user_peak_{};
+    std::uint64_t message_action_share_peak_{};
     std::uint64_t last_publication_{0};
     std::size_t queued_{0};
     admin::KickStatistics kick_statistics_{};

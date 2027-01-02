@@ -27,6 +27,8 @@ std::jthread start_hub_commands(dc24h::logging::Logger& logger, dc24h::core::Ser
                     job->error = "This command requires an active Owner";
                 } else if (job->command == HubCommand::webadmin) {
                     job->reply = api::webadmin_reply(*job, connection, *hub_profile, *hublist, settings.webadmin_auth, stop);
+                } else if (job->command == HubCommand::messages) {
+                    job->reply = api::message_actions_reply(*job, connection, *hub_profile);
                 } else if (job->command == HubCommand::hublist) {
                     job->reply = api::hublist_reply(*job, connection, *hublist);
                 } else if (job->command == HubCommand::sysinfo) {
@@ -79,15 +81,21 @@ std::jthread start_hub_commands(dc24h::logging::Logger& logger, dc24h::core::Ser
             } catch (const configuration::WriteOutcomeUnknown&) {
                 job->error = job->command == HubCommand::hublist ?
                     "Hublist save result unknown. Run !hublist before retrying." :
+                    job->command == HubCommand::messages ? "Message action save result unknown. Refresh the list before retrying." :
                     "WebAdmin save result unknown. Read the setting before retrying.";
             } catch (const configuration::StaleReview&) {
                 job->error = job->command == HubCommand::hublist ?
                     "Hublist entry differs from the requested value. Run !hublist to check it." :
+                    job->command == HubCommand::messages ? "Message actions changed. Refresh the list before retrying." :
                     "WebAdmin setting changed during save. Read the setting before retrying.";
             } catch (const std::exception& error) {
                 switch (job->command) {
                 case HubCommand::webadmin:
                     job->error = dynamic_cast<const std::invalid_argument*>(&error) ? "Invalid WebAdmin value" : "WebAdmin settings unavailable";
+                    break;
+                case HubCommand::messages:
+                    job->error = dynamic_cast<const std::invalid_argument*>(&error) ? "Invalid message action. Use !messages help." :
+                        "Message actions unavailable.";
                     break;
                 case HubCommand::hublist:
                     job->error = dynamic_cast<const std::invalid_argument*>(&error) ?

@@ -81,6 +81,18 @@ async function exerciseLive(backend: PublicBackendTransport, session: string, re
   const forbidden = (error: unknown) => error instanceof PublicUpstreamError && error.status === 403;
   await assert.rejects(post("/api/v1/stage4/hublist/status", {}, registeredSession), forbidden);
   await assert.rejects(post("/api/v1/stage4/hub/name", { name: "Unauthorised" }, registeredSession), forbidden);
+  const messages = "/api/v1/stage4/hub/messages";
+  const listMessages = { operation: "hub.messages.list" };
+  await assert.rejects(post(messages, listMessages, registeredSession), forbidden);
+  const initialMessages = await post(messages, listMessages) as { revision: string; rules: unknown[] };
+  assert.deepEqual(initialMessages.rules, []);
+  const addMessage = { operation: "hub.messages.add", expected: initialMessages.revision, command: "+rules",
+    definition: "Witaj %[NICK]\nRegulamin", description: "", sender: "", flags: "50", interval_seconds: "0",
+    minimum: "guest", maximum: "owner" };
+  const savedMessages = await post(messages, addMessage) as { revision: string; rules: { command: string; definition: string }[] };
+  assert.equal(savedMessages.rules[0]?.definition, addMessage.definition);
+  await assert.rejects(post(messages, addMessage), error => error instanceof PublicUpstreamError && error.status === 409);
+  await post(messages, { operation: "hub.messages.delete", expected: savedMessages.revision, command: "+rules" });
   const welcome = "/api/v1/stage4/hub/welcome";
   const getGuest = { operation: "hub.welcome.get", role: "guest" };
   await assert.rejects(post(welcome, getGuest, registeredSession), forbidden);

@@ -30,7 +30,8 @@ int hex(char c) {
 }
 } // namespace
 
-void form(std::string_view body, Fields& fields, std::size_t maximum_fields, std::size_t maximum_bytes) {
+void form(std::string_view body, Fields& fields, std::size_t maximum_fields, std::size_t maximum_bytes,
+          std::string_view multiline_field) {
     if (body.empty() || body.size() > maximum_bytes) { bad(); }
     while(!body.empty()) {
         auto end=body.find('&');auto part=body.substr(0,end);auto equal=part.find('=');
@@ -43,7 +44,9 @@ void form(std::string_view body, Fields& fields, std::size_t maximum_fields, std
             char c=encoded[i];if(c=='+'){c=' ';}else if(c=='%'){
                 if(i+2>=encoded.size()){bad();}c=static_cast<char>(hex(encoded[i+1])*16+hex(encoded[i+2]));i+=2;
             }
-            if(c=='\0'||static_cast<unsigned char>(c)<32||c==127){bad();}value+=c;
+            const bool line_feed = c == '\n' && it->first == multiline_field;
+            if ((!line_feed && static_cast<unsigned char>(c) < 32) || c == 127) { bad(); }
+            value += c;
         }
         if(value.size()>(it->first=="entries"?3500U:1024U)){bad();}
         if(end==std::string_view::npos){break;}body.remove_prefix(end+1);if(body.empty()){bad();}

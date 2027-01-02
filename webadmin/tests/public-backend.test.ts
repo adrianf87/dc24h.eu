@@ -16,6 +16,10 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
   const socket = join(directory, "api.sock");
   const token = "c".repeat(64), grant = "d".repeat(64);
   const cSession = "e".repeat(32), csrf = "f".repeat(64);
+  const messageRule = { command: "+rules", definition: "Cześć & witaj!\n%[NICK]", description: "", sender: "",
+    minimum: "guest", maximum: "owner", flags: 50, interval_seconds: 0 };
+  const messageResponse = { rules: [messageRule], revision: "a".repeat(64), editable: true, unavailable: [] };
+  const messageForm = { ...messageRule, flags: "50", interval_seconds: "0", expected: "b".repeat(64) };
   let roleRevoked = false;
   let statusReply: ((res: ServerResponse) => void) | undefined;
   const seen: string[] = [];
@@ -98,6 +102,13 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
         });
         res.end(JSON.stringify({ limits: { global: 100, guest: 10 }, editable: true })); return;
       }
+      if (req.url === "/api/v1/stage4/hub/messages") {
+        assert.equal(req.method, "POST");
+        assert.deepEqual(Object.fromEntries(new URLSearchParams(form)), {
+          ...messageForm, operation: "hub.messages.add", session_digest: "e".repeat(64),
+        });
+        res.end(JSON.stringify(messageResponse)); return;
+      }
       if (req.url === "/api/v1/stage4/hub/welcome") {
         assert.equal(req.method, "POST");
         assert.deepEqual(Object.fromEntries(new URLSearchParams(form)), {
@@ -169,13 +180,14 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
       { limits: { global: 100, guest: 10 }, editable: true });
     assert.deepEqual(await adapter.adminOperation("hub.welcome.set", { role: "operator", message: "Cześć & witaj!", expected: "" }, "e".repeat(64)),
       { role: "operator", message: "Cześć & witaj!", editable: true });
+    assert.deepEqual(await adapter.adminOperation("hub.messages.add", messageForm, "e".repeat(64)), messageResponse);
     roleRevoked = true;
     assert.equal(await adapter.reauthorize(account), false);
     assert.equal(await adapter.verifyPassword("7", "synthetic-correct"), null);
     assert.deepEqual(new Set(seen), new Set([
       "POST /api/v1/admin/access", "GET /api/v1/management", "GET /api/v1/status", "GET /api/v1/stage4/identity-summary",
       "GET /api/v1/stage4/hub/users", "POST /api/v1/stage4/admin", "POST /api/v1/stage4/hub/name",
-      "POST /api/v1/stage4/hub/user-limits", "POST /api/v1/stage4/hub/welcome",
+      "POST /api/v1/stage4/hub/user-limits", "POST /api/v1/stage4/hub/welcome", "POST /api/v1/stage4/hub/messages",
     ]));
   } finally {
     if (api.listening)

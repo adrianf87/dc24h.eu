@@ -66,7 +66,7 @@ std::string fixture_database_password(const MariaDb& database) {
     return value;
 }
 
-void run_adc(const Suite& suite, const std::string& seeder, bool live_only) {
+void run_adc(const Suite& suite, const std::string& seeder, std::string_view mode) {
     const auto db_password = fixture_database_password(suite.database);
     suite.database.sql("CREATE USER 'adc_runtime'@'localhost' IDENTIFIED BY '" + db_password + "';" R"SQL(
         GRANT SELECT,INSERT,UPDATE ON dc24h.dc24h_bans TO 'adc_runtime'@'localhost';
@@ -89,12 +89,16 @@ void run_adc(const Suite& suite, const std::string& seeder, bool live_only) {
     run_command({seeder, suite.database.socket.string(), suite.database.password_file.string(), suite.key.string()},
                 log, "ADC credential fixture seeding", 45s);
     excludes(read_file(log), {password, owner_password, db_password, "Access denied"});
-    if (live_only) {
+    if (mode == "live") {
         live_ip_exception_expiry(suite);
         live_accounts(suite);
         return;
     }
     seed_web_sessions(suite);
+    if (mode == "messages") {
+        message_actions(suite);
+        return;
+    }
     // Keep case names in CTest output without logging wire data or the terminal transcript.
     for (const auto& [name, test] : {std::pair{"Stage IV direct kick after a stale instance", &stage4_kick_after_stale_instance},
               {"Stage IV delayed kick", stage4_delayed_kick},

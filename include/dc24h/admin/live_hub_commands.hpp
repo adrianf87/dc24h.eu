@@ -19,7 +19,7 @@ inline constexpr std::string_view hublist_usage =
 
 enum class HubCommand {
     help, hubinfo, sysinfo, webadmin, hublist, reload, restart, banlist, kick, mute, unmute, ban, tempban, unban,
-    warn, kickcheck, kickconfirm, kicklater, kickcancel, kickwatch, modstatus, kickpause,
+    warn, kickcheck, kickconfirm, kicklater, kickcancel, kickwatch, modstatus, kickpause, messages,
 };
 
 struct HubCommandJob {

@@ -56,6 +56,10 @@ void reload_hub_files(const Settings& settings, HubProfile& profile, Hublist& hu
         *proposed_profile.language_pack == *previous_profile->language_pack) {
         proposed_profile.language_pack = previous_profile->language_pack;
     }
+    if (proposed_profile.message_actions && previous_profile->message_actions &&
+        *proposed_profile.message_actions == *previous_profile->message_actions) {
+        proposed_profile.message_actions = previous_profile->message_actions;
+    }
     HubProfile::assign_user_limit_revision(proposed_profile, *previous_profile);
     if (*previous_profile != proposed_profile) {
         std::atomic_store(&profile.current_, std::make_shared<const hub::Profile>(std::move(proposed_profile)));

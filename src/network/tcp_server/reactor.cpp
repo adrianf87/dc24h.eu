@@ -243,6 +243,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         const auto now = Clock::now();
         peer_limiter.expire_history(now);
         login.expire_searches(now);
+        if (!drain_deadline) { login.poll_message_actions(now); }
         reactor.publish_statistics(busy_from);
         busy_from.reset();
         // The 250 ms ceiling also serves owner-thread polls for other subsystems.

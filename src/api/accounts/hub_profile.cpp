@@ -1,5 +1,8 @@
 #include "internal.hpp"
 #include "../webadmin/audit.hpp"
+#include "dc24h/configuration/message_actions.hpp"
+
+#include <nlohmann/json.hpp>
 
 namespace dc24h::api {
 using namespace accounts;
@@ -40,16 +43,70 @@ std::string role_welcome(const Request& request, configuration::HubProfile& prof
         ",\"message\":" + (message ? json_string(*message) : "null") +
         ",\"editable\":" + (profile.profile_editable() ? "true}" : "false}"));
 }
+
+std::string message_actions(const Request& request, configuration::HubProfile& profile, const database::Options& options) {
+    if (!options.enabled) { throw HttpError{404, "not_found"}; }
+    Fields fields;
+    form(request.body, fields, 12, max_form_bytes, "definition");
+    const auto operation = fields.get("operation");
+    const bool create = operation == "hub.messages.add";
+    const bool save = create || operation == "hub.messages.set";
+    const bool remove = operation == "hub.messages.delete";
+    if (save) {
+        fields.exact({"operation", "session_digest", "expected", "command", "definition", "description",
+                      "sender", "minimum", "maximum", "flags", "interval_seconds"});
+    } else if (remove) {
+        fields.exact({"operation", "session_digest", "expected", "command"});
+    } else {
+        if (operation != "hub.messages.list") { bad(); }
+        fields.exact({"operation", "session_digest"});
+    }
+
+    database::Connection connection(options);
+    const auto actor = stage4_actor(connection, fields.get("session_digest"), stage4_now());
+    if (!security::allows(actor.role, security::Permission::manage_configuration)) {
+        throw HttpError{403, "forbidden"};
+    }
+    auto current = profile.get();
+    if (save || remove) {
+        if (!profile.profile_editable()) { throw HttpError{403, "forbidden"}; }
+        const auto expected = fields.get("expected");
+        if (expected.size() != 64 || expected.find_first_not_of("0123456789abcdef") != expected.npos) { bad(); }
+        const auto command = hub::canonical_message_command(fields.get("command"));
+        std::optional<hub::MessageAction> rule;
+        if (save) {
+            rule = configuration::parse_message_action({
+                {"command", command}, {"definition", fields.get("definition")}, {"description", fields.get("description")},
+                {"sender", fields.get("sender")}, {"minimum", fields.get("minimum")}, {"maximum", fields.get("maximum")},
+                {"flags", number(fields.get("flags"), true)}, {"interval_seconds", number(fields.get("interval_seconds"), true)}});
+        }
+        webadmin_detail::write_hub_setting(connection, actor.account.id, [&] {
+            current = profile.set_message_action(command, std::move(rule), expected, create);
+        });
+    }
+    auto rules = nlohmann::json::array();
+    auto unavailable = nlohmann::json::array();
+    if (current->message_actions) {
+        for (const auto& [name, source] : *current->message_actions) {
+            rules.push_back(configuration::message_action_json(source.rule));
+            if (!(source.rule.flags & hub::inline_text) && source.files.empty()) { unavailable.push_back(name); }
+        }
+    }
+    return response(200, nlohmann::json{{"rules", std::move(rules)}, {"editable", profile.profile_editable()},
+        {"revision", configuration::message_actions_revision(current->message_actions.get())},
+        {"unavailable", std::move(unavailable)}}.dump());
+}
 }
 
 AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> profile, database::Options options) {
     return [profile=std::move(profile), options=std::move(options)](const Request& request) {
         const bool language = request.target == stage4_hub_language_path;
         const bool welcome = request.target == stage4_hub_welcome_path;
+        const bool messages = request.target == stage4_hub_messages_path;
         const bool full = request.target == hub_profile_path || request.target == stage4_hub_profile_path;
         const bool share = request.target == hub_share_limits_path || request.target == stage4_hub_share_limits_path;
         const bool capacity = request.target == hub_user_limits_path || request.target == stage4_hub_user_limits_path;
-        const bool web = language || welcome || request.target == stage4_hub_name_path || request.target == stage4_hub_profile_path ||
+        const bool web = language || welcome || messages || request.target == stage4_hub_name_path || request.target == stage4_hub_profile_path ||
             request.target == stage4_hub_share_limits_path || request.target == stage4_hub_user_limits_path;
         const bool editable = (full || share || capacity) ? profile->profile_editable() : profile->editable();
         const auto result = [&](const hub::Profile& current) {
@@ -76,6 +133,7 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             if (!web && request.method == "GET") { return result(*profile->get()); }
             if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
             if (welcome) { return role_welcome(request, *profile, options); }
+            if (messages) { return message_actions(request, *profile, options); }
             if (language) {
                 if (!options.enabled) { throw HttpError{404,"not_found"}; }
                 Fields fields;
@@ -222,6 +280,7 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
           catch (const configuration::StaleReview&) { return response(409, "{\"error\":\"stale\"}"); }
           catch (const configuration::WriteOutcomeUnknown&) { return response(503, "{\"error\":\"outcome_unknown\"}"); }
           catch (const std::invalid_argument&) {
+            if (messages) { return response(400, "{\"error\":\"invalid_message_action\"}"); }
             if (language || welcome) { return response(400, "{\"error\":\"invalid_input\"}"); }
             if (share) { return response(400, "{\"error\":\"invalid_share_limits\"}"); }
             if (capacity) { return response(400, "{\"error\":\"invalid_user_limits\"}"); }

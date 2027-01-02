@@ -1,0 +1,63 @@
+#pragma once
+
+#include "dc24h/accounts/account.hpp"
+
+#include <cstddef>
+#include <map>
+#include <string>
+#include <string_view>
+
+namespace dc24h::hub {
+
+inline constexpr std::size_t max_message_actions = 16;
+inline constexpr std::size_t max_message_definition_bytes = 1024;
+inline constexpr std::size_t max_rendered_message_bytes = 4096;
+inline constexpr unsigned min_message_interval_seconds = 10;
+inline constexpr unsigned max_message_interval_seconds = 604800;
+inline constexpr std::string_view message_action_key = "message_action=";
+
+enum MessageActionFlag : unsigned {
+    private_message = 2,
+    on_login = 4,
+    on_help = 8,
+    inline_text = 16,
+    substitute = 32,
+    broadcast = 64,
+};
+inline constexpr unsigned message_action_flags = private_message | on_login | on_help | inline_text | substitute | broadcast;
+
+struct MessageAction {
+    std::string command, definition, description, sender;
+    accounts::Role minimum{accounts::Role::guest};
+    accounts::Role maximum{accounts::Role::owner};
+    unsigned flags{inline_text};
+    unsigned interval_seconds{};
+    bool operator==(const MessageAction&) const = default;
+};
+
+struct MessageActionSource {
+    MessageAction rule;
+    // Country-coded files are keyed by uppercase ISO code. "XX" is the fallback.
+    std::map<std::string, std::string, std::less<>> files;
+    bool operator==(const MessageActionSource&) const = default;
+};
+
+using MessageActions = std::map<std::string, MessageActionSource, std::less<>>;
+
+[[nodiscard]] inline std::string canonical_message_command(std::string_view command) {
+    std::string name(command);
+    for (char& ch : name) {
+        if (ch >= 'A' && ch <= 'Z') { ch = static_cast<char>(ch - 'A' + 'a'); }
+    }
+    return name;
+}
+
+[[nodiscard]] inline bool valid_message_command(std::string_view name) noexcept {
+    if (name.size() < 2 || name.size() > 32 || (name.front() != '+' && name.front() != '!')) { return false; }
+    for (const char ch : name.substr(1)) {
+        if ((ch < 'a' || ch > 'z') && (ch < '0' || ch > '9') && ch != '_' && ch != '-') { return false; }
+    }
+    return true;
+}
+
+} // namespace dc24h::hub

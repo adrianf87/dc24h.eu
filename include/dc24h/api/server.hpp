@@ -152,6 +152,7 @@ inline constexpr std::string_view hub_profile_path = "/api/v1/hub/profile";
 inline constexpr std::string_view stage4_hub_profile_path = "/api/v1/stage4/hub/profile";
 inline constexpr std::string_view stage4_hub_language_path = "/api/v1/stage4/hub/language";
 inline constexpr std::string_view stage4_hub_welcome_path = "/api/v1/stage4/hub/welcome";
+inline constexpr std::string_view stage4_hub_messages_path = "/api/v1/stage4/hub/messages";
 inline constexpr std::string_view hub_share_limits_path = "/api/v1/hub/share-limits";
 inline constexpr std::string_view stage4_hub_share_limits_path = "/api/v1/stage4/hub/share-limits";
 inline constexpr std::string_view hub_user_limits_path = "/api/v1/hub/user-limits";

@@ -13,6 +13,7 @@ import { KickHistory } from "./operations/kick-history.tsx";
 import { ModerationCases, ModerationRecords } from "./operations/moderation-cases.tsx";
 import { ApprovedRedirects, BanExceptions, ModerationDuties } from "./operations/moderation-settings.tsx";
 import { ChatPanel, HubMetricsPanel, HubPanel, OnlineUsersPanel, type SelectedBan } from "./operations/live.tsx";
+import { MessageActionsPanel } from "./operations/message-actions.tsx";
 import { MaxMindPanel } from "./operations/maxmind.tsx";
 import { HubProfilePanel } from "./operations/profile.tsx";
 import { WindowsHubService, WindowsStartupSettings } from "./operations/windows-maintenance.tsx";
@@ -33,6 +34,8 @@ const views = {
   bans: { title: t.bansTitle, label: t.bans, icon: Ban },
   cases: { title: local("Moderation cases", "Sprawy moderacyjne"), label: local("Cases", "Sprawy"), icon: ClipboardList },
   audit: { title: t.auditTitle, label: t.audit, icon: ClipboardList },
+  messages: { title: local("Hub message actions", "Reguły wiadomości huba"),
+    label: local("Message actions", "Reguły wiadomości"), icon: MessageSquare },
   profile: { title: local("Hub profile", "Profil huba"), icon: Server },
   configuration: { title: local("Startup configuration", "Konfiguracja startowa"),
     label: local("Startup settings", "Parametry startowe"), icon: Settings2 },
@@ -46,7 +49,7 @@ const navigation: { label: string; items: View[] }[] = [
   { label: t.monitoring, items: ["overview", "hub", "users", "chat", "search", "transfers"] },
   { label: t.navAccess, items: ["accounts", "permissions"] },
   { label: t.navModeration, items: ["moderation", "bans", "cases", "audit"] },
-  { label: t.navSettings, items: ["profile", "configuration", "hublist", "maxminddb", "certificates", "renewal"] },
+  { label: t.navSettings, items: ["profile", "messages", "configuration", "hublist", "maxminddb", "certificates", "renewal"] },
 ];
 const viewLabel = (view: typeof views[View]) => "label" in view ? view.label : view.title;
 const currentView = (): View => {
@@ -63,7 +66,7 @@ export function Operations({ csrf, role, overview, capabilities }:
   const available = (view: View) => {
     if (view === "hub" || view === "configuration") return capabilities.hubMonitor || capabilities.windowsMaintenance === true;
     if (["users", "chat", "search", "transfers"].includes(view)) return capabilities.hubMonitor;
-    if (["profile", "hublist"].includes(view)) return capabilities.hubControl;
+    if (["profile", "messages", "hublist"].includes(view)) return capabilities.hubControl;
     if (["certificates", "renewal"].includes(view)) return capabilities.tlsControl;
     return view !== "maxminddb" || capabilities.geoip !== "none";
   };
@@ -141,6 +144,7 @@ export function Operations({ csrf, role, overview, capabilities }:
         {section === "audit" && <AuditPanel csrf={csrf}/>}
         {section === "permissions" && <PermissionsPanel csrf={csrf}/>}
         {section === "profile" && <HubProfilePanel csrf={csrf}/>}
+        {section === "messages" && <MessageActionsPanel csrf={csrf}/>}
         {section === "hublist" && <HublistPanel csrf={csrf} owner={owner}/>}
         {section === "maxminddb" && <MaxMindPanel csrf={csrf} owner={owner && capabilities.geoip === "manage"}/>}
         {section === "certificates" && <CertificateSettings csrf={csrf} owner={owner}/>}

@@ -251,3 +251,82 @@ test("WebAdmin saves global and per-role share limits", async ({ page }) => {
   await expect(maximum).toHaveValue("8192");
   expect(writes).toEqual(["global", "administrator"]);
 });
+
+test("message actions support bilingual editing, stale writes and deletion", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const settings = { revision: "1".repeat(64), editable: true, unavailable: [],
+    rules: [] as { command: string; definition: string; description: string; sender: string; minimum: string;
+      maximum: string; flags: number; interval_seconds: number }[] };
+  const writes: string[] = [];
+  let refuseEdit = true;
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
+    if (path.endsWith("/admin")) {
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      const { operation, expected, ...rule } = request.postDataJSON();
+      if (operation !== "hub.messages.list") {
+        writes.push(operation);
+        expect(expected).toBe(settings.revision);
+      }
+      if (operation === "hub.messages.add") {
+        expect(rule).toMatchObject({ command: "+rules", definition: "Witaj %[NICK]\nRegulamin", flags: "54",
+          minimum: "guest", maximum: "vip", interval_seconds: "0" });
+        settings.rules = [{ ...rule, flags: Number(rule.flags), interval_seconds: Number(rule.interval_seconds) }];
+        settings.revision = "2".repeat(64);
+      }
+      if (operation === "hub.messages.set") {
+        if (refuseEdit) return route.fulfill({ status: 409, json: { error: "operation_refused" } });
+        expect(rule).toMatchObject({ command: "+rules", flags: "112", interval_seconds: "60" });
+        settings.rules = [{ ...rule, flags: Number(rule.flags), interval_seconds: Number(rule.interval_seconds) }];
+        settings.revision = "3".repeat(64);
+      }
+      if (operation === "hub.messages.delete") {
+        expect(rule).toEqual({ command: "+rules" });
+        settings.rules = [];
+      }
+      return route.fulfill({ json: { schema: 1, data: settings } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("link", { name: "Reguły wiadomości", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Manage messages" })).toBeVisible();
+  await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("pl");
+  await expect(page.getByRole("heading", { name: "Zarządzaj wiadomościami" })).toBeVisible();
+  await page.getByLabel("Komenda czatu").fill("+RULES");
+  await page.getByLabel("Wczytaj treść z pliku").setInputFiles({
+    name: "rules.txt", mimeType: "text/plain", buffer: Buffer.from("Witaj %[NICK]\r\nRegulamin"),
+  });
+  await expect(page.getByRole("textbox", { name: "Treść wiadomości", exact: true })).toHaveValue("Witaj %[NICK]\nRegulamin");
+  await page.getByLabel("Najwyższa ranga").selectOption("vip");
+  await page.getByLabel("Sposób dostarczenia").selectOption("private");
+  await page.getByRole("checkbox", { name: "Wyślij po zalogowaniu" }).check();
+  await page.getByRole("checkbox", { name: "Podstaw zmienne w wiadomości" }).check();
+  const save = page.getByRole("button", { name: "Zapisz regułę wiadomości", exact: true });
+  await save.click();
+  await expect(page.getByText("Zapisano zmianę.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Reguła wiadomości", exact: true })).toHaveValue("+rules");
+  const timer = async () => {
+    await page.getByLabel("Sposób dostarczenia").selectOption("chat");
+    await page.getByRole("checkbox", { name: "Wyślij po zalogowaniu" }).uncheck();
+    await page.getByRole("checkbox", { name: "Wyślij do wszystkich w zakresie rang" }).check();
+    await page.getByLabel("Powtarzaj co (sekundy)").fill("60");
+  };
+  await timer();
+  await save.click();
+  await expect(page.getByText("Reguły wiadomości się zmieniły. Odśwież listę przed ponowną próbą.")).toBeVisible();
+  await page.getByRole("button", { name: "Odśwież", exact: true }).click();
+  await expect(page.getByLabel("Sposób dostarczenia")).toHaveValue("private");
+  refuseEdit = false;
+  await timer();
+  await save.click();
+  await expect(page.getByText("Zapisano zmianę.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Usuń regułę wiadomości" }).click();
+  await page.getByRole("button", { name: "Potwierdź usunięcie" }).click();
+  await expect(page.getByRole("combobox", { name: "Reguła wiadomości", exact: true })).toHaveValue("");
+  expect(writes).toEqual(["hub.messages.add", "hub.messages.set", "hub.messages.set", "hub.messages.delete"]);
+});

@@ -66,7 +66,8 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
         const bool valid_flags = message.parameters.size() == 1 || plain_bot_message;
         if (!valid_flags || input.find('\n') != std::string_view::npos ||
             ((command == HubCommand::webadmin || command == HubCommand::hublist) && input.size() > hublist::max_bulk_target_bytes + 64) ||
-            (command != HubCommand::help && command != HubCommand::webadmin && command != HubCommand::hublist && has_arguments)) {
+            (command == HubCommand::messages && input.size() > 3100) ||
+            (command != HubCommand::help && command != HubCommand::webadmin && command != HubCommand::hublist && command != HubCommand::messages && has_arguments)) {
             notify(command == HubCommand::webadmin ? admin::webadmin_usage : "Use !help " + std::string(name));
             return;
         }
@@ -78,6 +79,7 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
             } else { input = {}; }
             const auto role = actor ? actor->role : accounts::Role::guest;
             notify(hub_help(input, role, limits_));
+            run_message_actions(hub::on_help, sender, message.parameters.front(), now);
             return;
         }
         if (command == HubCommand::hubinfo) {

@@ -34,7 +34,7 @@ Server::Impl::Impl(logging::Logger& log, Options config, StatusProvider provider
     if (live_kick) { form_paths.push_back("/api/v1/stage4/kick"); }
     if (hub_profile) {
         form_paths.insert(form_paths.end(), {hub_name_path, stage4_hub_name_path, hub_profile_path, stage4_hub_profile_path,
-            stage4_hub_language_path, stage4_hub_welcome_path, hub_share_limits_path, stage4_hub_share_limits_path, hub_user_limits_path,
+            stage4_hub_language_path, stage4_hub_welcome_path, stage4_hub_messages_path, hub_share_limits_path, stage4_hub_share_limits_path, hub_user_limits_path,
             stage4_hub_user_limits_path});
     }
     if (hublist) {

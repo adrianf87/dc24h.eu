@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dc24h/hub/message_actions.hpp"
 #include "dc24h/hub/role_welcome.hpp"
 #include "dc24h/text/public_text.hpp"
 #include "dc24h/users/limits.hpp"
@@ -50,6 +51,7 @@ struct Profile {
     std::optional<std::string> saved_language;
     std::shared_ptr<const LanguagePack> language_pack;
     RoleWelcomes role_welcomes{};
+    std::shared_ptr<const MessageActions> message_actions;
     // Runtime metadata assigned by HubProfile. The on-disk profile format is independent.
     std::uint64_t user_limit_revision{};
 

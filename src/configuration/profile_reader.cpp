@@ -1,5 +1,6 @@
 #include "internal.hpp"
 #include "dc24h/security/roles.hpp"
+#include "dc24h/configuration/message_actions.hpp"
 
 namespace dc24h::configuration::detail {
 
@@ -72,6 +73,7 @@ LoadedProfile load_initial_profile(const Settings& settings, std::string_view de
         }
         profile.role_welcomes = {};
         std::unordered_set<std::string_view> user_keys;
+        hub::MessageActions actions;
         while (!remaining.empty()) {
             const auto end = remaining.find('\n');
             const auto line = remaining.substr(0, end);
@@ -83,6 +85,15 @@ LoadedProfile load_initial_profile(const Settings& settings, std::string_view de
             const auto key_name = line.substr(0, equal);
             auto value = line.substr(equal + 1);
             if (value.ends_with('\r')) { value.remove_suffix(1); }
+            if (line.starts_with(hub::message_action_key)) {
+                auto rule = parse_message_action_line(value);
+                auto command = rule.command;
+                if (actions.size() >= hub::max_message_actions || actions.contains(command)) {
+                    throw std::invalid_argument("Too many or duplicate saved message actions");
+                }
+                actions.emplace(std::move(command), load_message_action(std::move(rule), filename, false));
+                continue;
+            }
             if (key_name.starts_with(hub::role_welcome_key_prefix)) {
                 const auto role = accounts::parse_role(key_name.substr(hub::role_welcome_key_prefix.size()));
                 const auto index = role ? security::role_rank(*role) : std::nullopt;
@@ -105,6 +116,7 @@ LoadedProfile load_initial_profile(const Settings& settings, std::string_view de
                 throw std::invalid_argument("Invalid saved user limit key");
             }
         }
+        profile.message_actions = actions.empty() ? nullptr : std::make_shared<const hub::MessageActions>(std::move(actions));
     } else if (!filename.empty()) {
         loaded.file_bytes = read_file(filename);
         profile.name = loaded.file_bytes;

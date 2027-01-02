@@ -205,6 +205,10 @@ elseif(MARIADBD_EXECUTABLE AND MARIADB_INSTALL_DB_EXECUTABLE AND MARIADB_CLIENT_
             "${MARIADB_CLIENT_EXECUTABLE}" "${MARIADB_ADMIN_EXECUTABLE}")
         add_test(NAME accounts.adc_authentication.process COMMAND adc_authentication_process_tests
             ${adc_auth_test_arguments} "$<TARGET_FILE:adc_credential_tests>" adc "$<TARGET_FILE:dc24h-owner>")
+        add_test(NAME accounts.message_actions.process COMMAND adc_authentication_process_tests
+            ${adc_auth_test_arguments} "$<TARGET_FILE:adc_credential_tests>" messages "$<TARGET_FILE:dc24h-owner>")
+        set_tests_properties(accounts.message_actions.process PROPERTIES RUN_SERIAL TRUE TIMEOUT 65
+            ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         add_test(NAME accounts.live_refresh.process COMMAND adc_authentication_process_tests
             ${adc_auth_test_arguments} "$<TARGET_FILE:adc_credential_tests>" live "$<TARGET_FILE:dc24h-owner>")
         add_test(NAME accounts.management.process COMMAND adc_authentication_process_tests

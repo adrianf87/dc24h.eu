@@ -24,6 +24,8 @@ public:
     void set_language(std::string_view code, std::string_view expected = {});
     std::shared_ptr<const hub::Profile> set_role_welcome(accounts::Role role, std::string_view message,
                                                          std::string_view expected);
+    std::shared_ptr<const hub::Profile> set_message_action(std::string_view command,
+        std::optional<hub::MessageAction> rule, std::string_view expected, bool create = false);
     void update(hub::Profile profile);
     std::shared_ptr<const hub::Profile> edit(const std::function<void(hub::Profile&)>& change);
 private:

@@ -52,6 +52,8 @@ export async function handleAuthenticatedRoutes(state: PublicDatabaseState, req:
       if (error instanceof PublicUpstreamError) {
         if (error.status === 401) return sessionExpired(res);
         if (error.status === 429) return rateLimited();
+        if (input?.operation.startsWith("hub.messages.") && error.status === 400 && error.code === "invalid_message_action")
+          return reply(res, 400, { error: "invalid_message_action" });
         if (input?.operation === "hub.share.set" && error.status === 400 && error.code === "invalid_share_limits")
           return reply(res, 400, { error: "invalid_share_limits" });
         if (input?.operation === "hublist.limit.set" && error.status === 409 && error.code === "hublist_limit_in_use")

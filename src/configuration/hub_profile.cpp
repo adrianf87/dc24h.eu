@@ -1,5 +1,8 @@
 #include "internal.hpp"
 #include "dc24h/security/roles.hpp"
+#include "dc24h/configuration/message_actions.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <limits>
 
@@ -73,6 +76,27 @@ std::shared_ptr<const hub::Profile> HubProfile::set_role_welcome(accounts::Role 
     });
 }
 
+std::shared_ptr<const hub::Profile> HubProfile::set_message_action(std::string_view command,
+        std::optional<hub::MessageAction> rule, std::string_view expected, bool create) {
+    if (!profile_editable() || !hub::valid_message_command(command) || (create && !rule) || (rule && rule->command != command)) {
+        throw std::invalid_argument("Invalid message action or read-only profile");
+    }
+    if (rule) { *rule = parse_message_action(message_action_json(*rule)); }
+    return edit([&](auto& profile) {
+        if (message_actions_revision(profile.message_actions.get()) != expected) { throw StaleReview(); }
+        auto actions = profile.message_actions ? *profile.message_actions : hub::MessageActions{};
+        const auto existing = actions.find(command);
+        if ((create && existing != actions.end()) || (!create && existing == actions.end())) { throw StaleReview(); }
+        if (rule) {
+            if (actions.size() >= hub::max_message_actions && create) { throw std::invalid_argument("Too many message actions"); }
+            actions.insert_or_assign(std::string(command), load_message_action(std::move(*rule), filename_, true));
+        } else {
+            actions.erase(existing);
+        }
+        profile.message_actions = actions.empty() ? nullptr : std::make_shared<const hub::MessageActions>(std::move(actions));
+    });
+}
+
 void HubProfile::update(hub::Profile profile) {
     edit([&](auto& current) { current = std::move(profile); });
 }
@@ -90,7 +114,7 @@ std::shared_ptr<const hub::Profile> HubProfile::edit(const std::function<void(hu
         profile.default_send_user_info != previous->default_send_user_info ||
         profile.saved_send_user_info != previous->saved_send_user_info ||
         profile.saved_language != previous->saved_language || profile.language_pack != previous->language_pack ||
-        profile.role_welcomes != previous->role_welcomes)) {
+        profile.role_welcomes != previous->role_welcomes || profile.message_actions != previous->message_actions)) {
         throw std::invalid_argument("Only the hub name is editable");
     }
     assign_user_limit_revision(profile, *previous);
@@ -118,6 +142,11 @@ std::shared_ptr<const hub::Profile> HubProfile::edit(const std::function<void(hu
                 bytes.append(hub::role_welcome_key_prefix).append(accounts::role_key(accounts::role_catalog[index]))
                     .append("=").append(*message).append("\n");
             }
+        }
+    }
+    if (full_profile_ && updated->message_actions) {
+        for (const auto& [name, action] : *updated->message_actions) {
+            bytes.append(hub::message_action_key).append(message_action_json(action.rule).dump()).append("\n");
         }
     }
     try { persist_live_file(filename_, bytes, file_bytes_); }

@@ -38,6 +38,53 @@ W **WebAdmin → Ustawienia → Profil huba → Powitania według rangi** właś
 
 Hub zapisuje tekst pod kluczem `welcome.<ranga>` w pliku wskazanym przez `[hub] profile_file`. Po ręcznej edycji pliku wczytaj go poleceniem `!reload` przed zapisaniem kolejnych zmian w panelu. Ustawienie czatu `welcome_enabled=off` wyłącza powitanie ogólne i powitania poszczególnych rang.
 
+## Reguły wiadomości huba
+
+Otwórz **Ustawienia → Reguły wiadomości** w WebAdminie po zalogowaniu. Osoby z uprawnieniem do zarządzania konfiguracją mogą przeglądać, dodawać, zmieniać i usuwać reguły na hubie z edytowalnym profilem. Właściciel może używać poniższych komend na czacie. Zmiany zaczynają działać na bieżąco i zachowują się po restarcie.
+
+| Komenda właściciela | Działanie |
+| --- | --- |
+| `!messages list` | Wyświetla komendy i notatki administratora |
+| `!messages get +rules` | Wyświetla pełną definicję w formacie JSON |
+| `!messages add <JSON>` | Tworzy definicję |
+| `!messages set <JSON>` | Aktualizuje definicję przypisaną do komendy |
+| `!messages delete +rules` | Usuwa definicję |
+| `!messages help` | Wyświetla pomoc dotyczącą flag i zmiennych |
+
+Nazwa komendy zaczyna się od **+** lub **!** i zawiera od 1 do 31 liter ASCII, cyfr, podkreśleń lub łączników. Wielkość liter nie ma znaczenia. Najniższa i najwyższa ranga wyznaczają zakres zarówno dla wywołującego, jak i dla odbiorców. Komendy z harmonogramem mogą uruchamiać ręcznie operatorzy i wyższe rangi mieszczące się w tym zakresie. Komendę można również wysłać do bota w wiadomości prywatnej.
+
+Aby połączyć opcje, dodaj wartości flag. Wartość **0** wysyła pojedynczą wiadomość na czat główny z pliku tekstowego na serwerze.
+
+| Wartość | Działanie |
+| --- | --- |
+| 2 | Wysyła wiadomość prywatną od bota huba |
+| 4 | Wysyła po zakończeniu logowania użytkownika |
+| 8 | Wysyła po !help lub +help |
+| 16 | Zapisuje tekst wiadomości bezpośrednio w definicji |
+| 32 | Podstawia zmienne w treści |
+| 64 | Wysyła do wszystkich obecnych użytkowników w zakresie rang |
+
+Podaj w polu **interval_seconds** wartość od 10 do 604800, aby rozsyłać wiadomość cyklicznie. Ustaw 0, aby wyłączyć harmonogram. Pierwsza wiadomość pojawia się po upływie ustawionego czasu od uruchomienia huba lub zmiany harmonogramu. Hub wznawia harmonogram po restarcie bez odtwarzania pominiętych wysyłek. Rozsyłanie uruchamiane ręcznie lub przez zdarzenie ma odstęp co najmniej 10 sekund dla danej reguły.
+
+Poniższa komenda dodaje prywatną odpowiedź z nickiem wywołującego.
+
+    !messages add {"command":"+rules","definition":"Witaj %[NICK]. Przeczytaj regulamin huba.","description":"Regulamin na żądanie","sender":"","minimum":"guest","maximum":"owner","flags":50,"interval_seconds":0}
+
+Opcja **Plik tekstowy na serwerze** korzysta z pliku .txt w UTF-8 w folderze **messages** obok zapisanego profilu. Umieść tam publiczne treści i nadaj hubowi prawo odczytu. W definicji można podać samą nazwę pliku lub użyć prefiksu %[CFG]/ dla tego publicznego folderu. Przykładowa definicja **rules_%[CC].txt** może korzystać z plików **rules_PL.txt** i **rules_XX.txt**. Wariant XX zastępuje plik dla nieznanego kraju lub gdy brakuje pliku dla danego kraju. Hub wczytuje plik przy wczytaniu profilu, zapisaniu reguły lub po komendzie !reload. Hub uruchomi się także wtedy, gdy brakuje pliku z wcześniej zapisanej reguły. Ręczne wywołanie tej reguły zwróci komunikat o braku pliku do chwili jego przywrócenia i ponownego wczytania. Hub obsługuje do 16 reguł. Wpisana treść i każdy plik mogą zawierać do 1024 bajtów UTF-8 po konwersji końców wierszy. WebAdmin może też wczytać treść lokalnego pliku bezpośrednio do edytora.
+
+Przy fladze 32 nazwę zmiennej umieszcza się w składni **%[NAZWA]**. Nieznane nazwy pozostają w treści. Etykieta nadawcy może używać **%[NICK]** i **%[PAR1]** bez flagi 32. Etykieta pojawia się w treści, a nadawcą wiadomości prywatnych w protokole pozostaje bot huba.
+
+| Dane | Dostępne zmienne |
+| --- | --- |
+| Wywołujący | NICK, CLASS, CLASSNAME, IP, HOST, CC, CN, CITY, TLS, CLI_TLS, CLI_NAT, MODE, SHARE, SHARE_EXACT |
+| Hub | HUBNAME, HUBTOPIC, HUBDESC, USERS, USERS_ACTIVE, USERS_PASSIVE, USERSPEAK, TOTAL_SHARE, SHAREPEAK, UPTIME, VERSION, VERSION_DATE |
+| Wpisana komenda | PARALL to wszystkie argumenty, PAR1 to pierwszy argument, a END1 to pełna komenda |
+| Data i czas UTC | DD, MM, YY, HH, mm, ss |
+
+CLASS odpowiada numerowi rangi w hubie. HOST zwraca adres numeryczny znany hubowi. Kraj i miasto pochodzą z zainstalowanych baz GeoLite2. VERSION_DATE to data kompilacji. Harmonogram nie ma wywołującego, więc zmienne użytkownika i argumenty pozostają w pierwotnej postaci. Rozsyłanie wywołane logowaniem lub komendą pomija adres IP, lokalizację, wersję TLS połączenia i argumenty komendy. Przy rozsyłaniu hub używa wariantu XX pliku krajowego.
+
+[Dokumentacja Verlihuba 2.0](https://github.com/verlihub/verlihub/wiki/Triggers) opisuje mechanizm wiadomości, który zainspirował te reguły. Flaga 1 jest zarezerwowana.
+
 ## Dane po zalogowaniu
 
 Owner włącza prywatną wiadomość poleceniem `!webadmin set hub.send_user_info 1` i wyłącza ją poleceniem `!webadmin set hub.send_user_info 0`. Opcja jest domyślnie wyłączona, a zmiana obowiązuje od następnego logowania. Ten sam przełącznik jest dostępny w **WebAdmin → Ustawienia → Profil huba**. [Web API](API.md)

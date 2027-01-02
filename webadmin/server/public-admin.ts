@@ -11,6 +11,10 @@ import {
   HUBLIST_INTERVAL_MAX, isHublistAddress, isHublistEntryAddress, isHublistEntryNumber, isHublistMetadata,
   isHublistPort, isHublistPublished, isHublistTargets, isHublistWebsite, parseHublistSettings,
 } from "../src/lib/hublist.ts";
+import {
+  MESSAGE_BYTE_LIMIT, messageActionText, messageCommand, messageFlagMask, messageInterval, messageRevision,
+  messageRole, parseMessageActions,
+} from "../src/lib/message-actions.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import {
   kickOutcomes, kickSources, moderationCategories, moderationInstance, operationId,
@@ -92,6 +96,15 @@ const hublistEntryValue = { entry: (value: string) => value === "", address: isH
 const botFields = { bot_nickname: isBotNickname, bot_description: isHubDescription };
 const sendUserInfoField = { send_user_info: (value: string) => value === "0" || value === "1" };
 
+const messageWriteFields = {
+  command: messageCommand, expected: messageRevision,
+  definition: (value: string) => value.length > 0 && messageActionText(value, MESSAGE_BYTE_LIMIT, true),
+  description: (value: string) => messageActionText(value, 160), sender: (value: string) => messageActionText(value, 64),
+  minimum: messageRole, maximum: messageRole,
+  flags: (value: string) => decimal(value) && messageFlagMask(Number(value)),
+  interval_seconds: (value: string) => decimal(value) && messageInterval(Number(value)),
+};
+
 const operations = {
   "management": { fields: {}, parse: parseManagement },
   "session.idle.get": { fields: {}, parse: parseSessionIdle },
@@ -105,6 +118,10 @@ const operations = {
   "hub.welcome.get": { fields: { role: isWelcomeRole }, parse: parseRoleWelcome },
   "hub.welcome.set": { writes: true, fields: { role: isWelcomeRole, message: isRoleWelcomeText, expected: isRoleWelcomeText },
     parse: parseRoleWelcome },
+  "hub.messages.list": { fields: {}, parse: parseMessageActions },
+  "hub.messages.add": { writes: true, fields: messageWriteFields, parse: parseMessageActions },
+  "hub.messages.set": { writes: true, fields: messageWriteFields, parse: parseMessageActions },
+  "hub.messages.delete": { writes: true, fields: { command: messageCommand, expected: messageRevision }, parse: parseMessageActions },
   "hub.share.set": { writes: true, fields: { scope: isLimitScope, min_share: isShareBytes, max_share: isShareBytes },
     parse: parseShareLimitsResult },
   "hub.users.set": { writes: true, fields: { scope: isLimitScope, max_users: value => value === "default" || isUserLimitCount(value) },

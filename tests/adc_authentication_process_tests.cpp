@@ -196,6 +196,7 @@ std::string decode_form_field(std::string_view field) {
 
 #include "adc_authentication_process_tests_host_settings.inc"
 #include "adc_authentication_process_tests_role_welcomes.inc"
+#include "adc_authentication_process_tests_message_actions.inc"
 
 #include "adc_authentication_process_tests_reload_and_stage4_kicks.inc"
 
@@ -280,17 +281,17 @@ int main(int argc, char** argv) {
         const Options options{argv[1], argv[2], argv[3], argv[4], argv[5], argv[12]};
         const MariaDbTools tools{argv[6], argv[7], argv[8], argv[9]};
         const std::string_view mode = argv[11];
-        require(mode == "adc" || mode == "live" || mode == "management", "Unknown process test mode");
+        require(mode == "adc" || mode == "live" || mode == "management" || mode == "messages", "Unknown process test mode");
         MariaDb database(tools);
         const auto base = database.directory.path / "hub.ini";
         write_private_file(base, "[network]\nlisten=127.0.0.1:0\n" + database.config());
         run_command({options.hub, "--config", base.string(), "--migrate-database"},
                     database.directory.path / "migrate.log", "Hub database migration");
         const auto key = database.directory.path / "adc.key";
-        write_private_file(key, replaced(std::string(32, 'x'), "x", mode == "adc" ? "01" : "02") + "\n");
+        write_private_file(key, replaced(std::string(32, 'x'), "x", mode == "adc" || mode == "messages" ? "01" : "02") + "\n");
         const Suite suite{options, database, key};
         if (mode != "management") {
-            run_adc(suite, argv[10], mode == "live");
+            run_adc(suite, argv[10], mode);
         } else {
             run_management(suite, argv[10]);
         }
