@@ -57,7 +57,7 @@ jobs:
         run: |
           test "$(id -u)" != '0'
           cmake -S cmake/stage3 -B "$RUNNER_TEMP/stage3-native" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-          cmake --build "$RUNNER_TEMP/stage3-native" --target stage3_qualification --parallel 2
+          cmake --build "$RUNNER_TEMP/stage3-native" --target stage3_qualification --parallel "$(nproc)"
           "$RUNNER_TEMP/stage3-native/stage3_qualification" run offline --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
             --output "$RUNNER_TEMP/results" --parallel "$(nproc)"
       - name: Upload sanitized offline results
@@ -113,7 +113,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh build-essential cmake pkg-config libgcrypt20-dev libssl-dev libexpat1-dev nlohmann-json3-dev
           cmake -S cmake/stage3 -B "$RUNNER_TEMP/stage3-native" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-          cmake --build "$RUNNER_TEMP/stage3-native" --target stage3_qualification --parallel 2
+          cmake --build "$RUNNER_TEMP/stage3-native" --target stage3_qualification --parallel "$(nproc)"
           "$RUNNER_TEMP/stage3-native/stage3_qualification" run sandbox --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
             --output "$RUNNER_TEMP/results" --sudo-result "$FIXTURE_OUTCOME"
       - name: Upload sanitized systemd results
@@ -164,7 +164,7 @@ jobs:
           RUNNER_IMAGE: ${{ matrix.os }}
         run: |
           cmake -S cmake/stage3 -B "$RUNNER_TEMP/stage3-native" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-          cmake --build "$RUNNER_TEMP/stage3-native" --target stage3_qualification --parallel 2
+          cmake --build "$RUNNER_TEMP/stage3-native" --target stage3_qualification --parallel "$(nproc)"
           "$RUNNER_TEMP/stage3-native/stage3_qualification" run "$TEST_GROUP" --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
             --binary "$RUNNER_TEMP/binary" --output "$RUNNER_TEMP/results"
       - name: Upload sanitized loopback results
@@ -202,7 +202,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh build-essential cmake pkg-config libgcrypt20-dev libssl-dev libexpat1-dev nlohmann-json3-dev
           cmake -S cmake/stage3 -B "$RUNNER_TEMP/stage3-native" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-          cmake --build "$RUNNER_TEMP/stage3-native" --target stage3_qualification --parallel 2
+          cmake --build "$RUNNER_TEMP/stage3-native" --target stage3_qualification --parallel "$(nproc)"
           "$RUNNER_TEMP/stage3-native/stage3_qualification" report --mode "$REPORT_MODE" --sha "$SOURCE_SHA" --run-id "$GITHUB_RUN_ID" \
             --attempt "$GITHUB_RUN_ATTEMPT" --input "$RUNNER_TEMP/bundles" --output "$RUNNER_TEMP/report"
       - name: Publish qualification report

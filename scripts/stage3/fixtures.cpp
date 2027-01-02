@@ -183,7 +183,9 @@ void two_clients(Suite& suite, const fs::path& binary, const fs::path& work) {
 void stability(Suite& suite, const fs::path& binary, const fs::path& work) {
     const LocalCredentials trust(work);
     const auto config = work / "hub.ini";
-    write_config(config, trust.original);
+    // Allow the scripted handshake burst even when loopback is fast enough
+    // to run the join, reconnect and observation cases before tokens refill.
+    write_config(config, trust.original, 25, 0, "[security]\ntls_start_burst=64\n");
     suite.check("stability.config", [&] {
         checked({binary.string(), "--config", config.string(), "--check-config"}, 30s, work);
         const auto generated = read_file(config);
