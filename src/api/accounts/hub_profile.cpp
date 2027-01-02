@@ -57,7 +57,7 @@ std::string message_status_response(const hub::MessageActionSource& source, cons
         const auto age = std::chrono::duration_cast<std::chrono::seconds>(now - std::min(now, run.at));
         auto failures = Json::object();
         for (std::size_t n = 0; n < run.failures.size(); ++n) {
-            if (run.failures[n]) { failures[hub::message_delivery_failure_keys[n]] = run.failures[n]; }
+            if (run.failures[n]) { failures[std::string(hub::message_delivery_failure_keys[n])] = run.failures[n]; }
         }
         last = {{"trigger", hub::message_trigger_key(run.trigger)}, {"seconds_ago", age.count()},
             {"eligible", run.eligible}, {"queued", run.queued}, {"completed", run.completed}, {"failures", std::move(failures)}};
