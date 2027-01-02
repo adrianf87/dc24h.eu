@@ -20,7 +20,7 @@ env:
 jobs:
   guest:
     name: Windows Server 2019 QEMU/KVM guest tests
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 180
     steps:
       - name: Verify the GitHub-hosted QEMU/KVM host
@@ -31,13 +31,13 @@ jobs:
           test "$ID" = ubuntu
           test "$VERSION_ID" = 24.04
           test -c /dev/kvm
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: useblacksmith/checkout@v1 # v5
         with:
           ref: ${{ env.SOURCE_SHA }}
           fetch-depth: 0
           persist-credentials: false
       - name: Check out the published Build 95 upgrade source
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: useblacksmith/checkout@v1 # v5
         with:
           repository: adrianf87/dc24h.eu
           ref: d3321c731d1e1ae204a3b117bd0c3b41ac806b15
@@ -117,14 +117,14 @@ jobs:
     name: Windows Server 2019 QEMU/KVM — Full Qualification
     needs: guest
     if: ${{ always() }}
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
       - name: Require successful Windows guest tests
         env:
           GUEST_RESULT: ${{ needs.guest.result }}
         run: test "$GUEST_RESULT" = success
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: useblacksmith/checkout@v1 # v5
         with:
           ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false

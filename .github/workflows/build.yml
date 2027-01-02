@@ -26,9 +26,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
+        os: [blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2604]
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: useblacksmith/checkout@v1 # v5
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -105,10 +105,10 @@ jobs:
   webadmin-static-preview:
     name: webadmin-static-preview
     if: github.repository == 'adrianf87/dc24h.eu'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: useblacksmith/checkout@v1 # v5
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -149,10 +149,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
+        os: [blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2604]
         sanitizer: [address, undefined]
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: useblacksmith/checkout@v1 # v5
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -181,7 +181,7 @@ jobs:
     needs: [application, sanitizers, webadmin-static-preview]
     if: ${{ !cancelled() }}
     # The final required check still fails closed when a preceding job fails.
-    runs-on: ubuntu-22.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
       - name: Require all Ubuntu 22.04 24.04 and 26.04 tests to pass

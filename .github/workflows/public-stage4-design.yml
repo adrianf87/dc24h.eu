@@ -96,7 +96,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
+        os: [blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2604]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -108,7 +108,7 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = 'github-hosted'
           . /etc/os-release
           test "$ID" = ubuntu && test "$VERSION_ID" = "${EXPECTED_IMAGE#ubuntu-}"
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: useblacksmith/checkout@v1 # v5
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -145,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
+        os: [blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2604]
     steps:
       - name: Verify GitHub-hosted Ubuntu image
         shell: bash
@@ -155,7 +155,7 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = 'github-hosted'
           . /etc/os-release
           test "$ID" = ubuntu && test "$VERSION_ID" = "${EXPECTED_IMAGE#ubuntu-}"
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: useblacksmith/checkout@v1 # v5
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -182,7 +182,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
+        os: [blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2604]
     steps:
       - name: Verify GitHub-hosted Ubuntu image
         shell: bash
@@ -197,7 +197,7 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = 'github-hosted'
           test "$(id -u)" != '0'
           test "$(sudo -n id -u)" = '0'
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: useblacksmith/checkout@v1 # v5
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -229,7 +229,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
+        os: [blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2604]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -241,7 +241,7 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = 'github-hosted'
           . /etc/os-release
           test "$ID" = ubuntu && test "$VERSION_ID" = "${EXPECTED_IMAGE#ubuntu-}"
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: useblacksmith/checkout@v1 # v5
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false

@@ -25,10 +25,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2022
+          - os: blacksmith-4vcpu-windows-2025
             build: '20348'
             generator: Visual Studio 17 2022
-          - os: windows-2025
+          - os: blacksmith-4vcpu-windows-2025
             build: '26100'
             generator: Visual Studio 18 2026
     steps:

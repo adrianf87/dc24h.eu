@@ -23,14 +23,14 @@ concurrency:
 jobs:
   integration:
     name: Debian ${{ matrix.version }} QEMU/KVM - Stage III Integration
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         version: ${{ fromJSON(inputs.include_bullseye && '["11","12","13"]' || '["12","13"]') }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: useblacksmith/checkout@v1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -69,7 +69,7 @@ jobs:
     name: Debian QEMU/KVM - Stage III Integration
     needs: integration
     if: ${{ always() }}
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
       - name: Require every guest integration job to succeed

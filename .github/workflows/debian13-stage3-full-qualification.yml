@@ -31,7 +31,7 @@ permissions:
 jobs:
   owner-gate:
     name: Verify OWNER dispatch and candidate SHA
-    runs-on: ubuntu-22.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
       - name: Verify GitHub-hosted Ubuntu 22.04 runner
@@ -65,7 +65,7 @@ jobs:
     name: Extended stability with exact-commit evidence
     needs: owner-gate
     if: inputs.confirmation == 'RUN_STAGE3_PUBLIC_EXTENDED_STABILITY' && inputs.production_restarts_ack == false
-    runs-on: ubuntu-22.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 50
     concurrency:
       group: stage3-public-guests
@@ -76,7 +76,7 @@ jobs:
           . /etc/os-release
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$ID" = ubuntu && test "$VERSION_ID" = 22.04
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: useblacksmith/checkout@v1 # v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -113,7 +113,7 @@ jobs:
     name: OWNER before/after external snapshot
     needs: owner-gate
     if: inputs.confirmation == 'RUN_STAGE3_UBUNTU2204_EXTERNAL_ONLY' && inputs.production_restarts_ack == false
-    runs-on: ubuntu-22.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     concurrency:
       group: stage3-public-guests
@@ -124,7 +124,7 @@ jobs:
           . /etc/os-release
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$ID" = ubuntu && test "$VERSION_ID" = 22.04
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: useblacksmith/checkout@v1 # v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
