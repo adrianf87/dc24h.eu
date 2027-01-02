@@ -62,28 +62,61 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
         };
         auto input = std::string_view(message.parameters.front());
         const auto name = take_word(input);
-        const bool has_arguments = input.find_first_not_of(' ') != std::string_view::npos;
+        const auto first_argument = input.find_first_not_of(' ');
+        const bool has_arguments = first_argument != std::string_view::npos;
         const bool valid_flags = message.parameters.size() == 1 || plain_bot_message;
+        const bool accepts_arguments = command == HubCommand::help || command == HubCommand::hubinfo ||
+            command == HubCommand::webadmin || command == HubCommand::hublist || command == HubCommand::messages;
         if (!valid_flags || input.find('\n') != std::string_view::npos ||
             ((command == HubCommand::webadmin || command == HubCommand::hublist) && input.size() > hublist::max_bulk_target_bytes + 64) ||
             (command == HubCommand::messages && input.size() > 3100) ||
-            (command != HubCommand::help && command != HubCommand::webadmin && command != HubCommand::hublist && command != HubCommand::messages && has_arguments)) {
+            (!accepts_arguments && has_arguments)) {
             notify(command == HubCommand::webadmin ? admin::webadmin_usage : "Use !help " + std::string(name));
             return;
         }
         const auto actor = authenticated_session(id);
+        const auto role = actor ? actor->role : accounts::Role::guest;
+        if (command == HubCommand::help || command == HubCommand::hubinfo) {
+            input = has_arguments ? input.substr(first_argument, input.find_last_not_of(' ') - first_argument + 1)
+                                  : std::string_view{};
+        }
         if (command == HubCommand::help) {
-            if (has_arguments) {
-                const auto first = input.find_first_not_of(' ');
-                input = input.substr(first, input.find_last_not_of(' ') - first + 1);
-            } else { input = {}; }
-            const auto role = actor ? actor->role : accounts::Role::guest;
             notify(hub_help(input, role, limits_));
             run_message_actions(hub::on_help, sender, message.parameters.front(), now);
             return;
         }
         if (command == HubCommand::hubinfo) {
             const auto& profile = limits_.hub_profile;
+            if (input == "motd") {
+                if (!motd_message_) {
+                    notify("No message of the day is configured.");
+                    return;
+                }
+                const auto& text = motd_message_->message().parameters.front();
+                if (auto reply = bot_ ? bot_->private_message(sender.session.sid(), text) : std::nullopt) {
+                    (void)enqueue_prepared(sender, std::move(reply->message), std::move(reply->wire), Completion::observe);
+                } else {
+                    (void)enqueue_shared(sender, motd_message_);
+                }
+                return;
+            }
+            if (input == "limits") {
+                const auto range = profile.share_limits.effective(role);
+                const auto declared = sender.lifecycle.user()->profile().data().shared_bytes.value_or(0);
+                const auto bytes = [](std::int64_t size) { return std::to_string(size) + " B"; };
+                const auto bound = [&](std::int64_t size) {
+                    return size ? bytes(size) : std::string(profile.message("No limit"));
+                };
+                notify(message_field(profile, "Role", profile.message(accounts::role_key(role))) + '\n' +
+                    message_field(profile, "Declared share", bytes(declared)) + '\n' +
+                    message_field(profile, "Minimum share", bound(range.minimum)) + '\n' +
+                    message_field(profile, "Maximum share", bound(range.maximum)));
+                return;
+            }
+            if (has_arguments) {
+                notify(hubinfo_usage);
+                return;
+            }
             const auto stats = hublist_statistics(now);
             const auto text = message_field(profile, "Hub", profile.name) + '\n' + message_field(profile, "Description", profile.description) +
                 '\n' + message_field(profile, "Topic", profile.topic) + '\n' +

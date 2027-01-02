@@ -33,7 +33,13 @@ No	No
 No data	No data
 Enter commands in the hub's main chat or send ! commands to the bot in a private message.	Enter commands in the hub's main chat or send ! commands to the bot in a private message.
 Show the commands you can use or help for one command.	Show the commands you can use or help for one command.
-Show the hub profile, software, uptime and user totals.	Show the hub profile, software, uptime and user totals.
+Show hub information, the message of the day or your share limits.	Show hub information, the message of the day or your share limits.
+No message of the day is configured.	No message of the day is configured.
+Role	Role
+Declared share	Declared share
+Minimum share	Minimum share
+Maximum share	Maximum share
+No limit	No limit
 Show the operating system, CPU count, memory and uptime.	Show the operating system, CPU count, memory and uptime.
 List or edit WebAdmin settings.	List or edit WebAdmin settings.
 List or edit numbered directory registration entries and their limit.	List or edit numbered directory registration entries and their limit.

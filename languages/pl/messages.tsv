@@ -33,7 +33,13 @@ No	Nie
 No data	Brak danych
 Enter commands in the hub's main chat or send ! commands to the bot in a private message.	Wpisz polecenie w głównym czacie huba lub wyślij polecenie z ! do bota w prywatnej wiadomości.
 Show the commands you can use or help for one command.	Pokaż dostępne polecenia lub pomoc do wskazanego polecenia.
-Show the hub profile, software, uptime and user totals.	Pokaż profil huba, wersję oprogramowania, czas działania i liczbę użytkowników.
+Show hub information, the message of the day or your share limits.	Pokaż informacje o hubie, wiadomość dnia lub swoje limity udostępniania.
+No message of the day is configured.	Nie ustawiono wiadomości dnia.
+Role	Rola
+Declared share	Zadeklarowany udział
+Minimum share	Minimalny udział
+Maximum share	Maksymalny udział
+No limit	Bez limitu
 Show the operating system, CPU count, memory and uptime.	Pokaż system operacyjny, liczbę procesorów, pamięć i czas działania.
 List or edit WebAdmin settings.	Wyświetl lub zmień ustawienia WebAdmin.
 List or edit numbered directory registration entries and their limit.	Wyświetl lub zmień numerowane wpisy rejestracji huba oraz ich limit.

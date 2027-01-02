@@ -8,6 +8,8 @@ Enter commands in the main chat of an ADC or ADCS client. Send any `!` command d
 | --- | --- | --- |
 | `!help [command]` | List commands or read help for one command. Available to everyone. | Help is available in hub chat. |
 | `!hubinfo` | Hub name, description, topic, version, uptime, users and declared share. Available to everyone. | `GET /stage4/v1/hub/status` exposes the hub profile and metrics. |
+| `!hubinfo motd` | Show the current message of the day privately. Available to everyone. | Available in hub chat. |
+| `!hubinfo limits` | Show your role, declared share and effective minimum and maximum share in bytes. Available to everyone. | Available in hub chat. |
 | `!sysinfo` | Operating system, kernel, architecture, logical CPUs, RAM, system uptime and process memory. Owner only. | `GET /stage4/v1/hub/status` exposes hub process metrics. Host information is available in hub chat. |
 | `!webadmin get config` or `!webadmin` | Show the current values of editable WebAdmin settings. Owner only. | `GET /stage4/v1/hub/status`, the `hublist.status` and `certificates.status` operations, `session.idle.get` and `GET /stage4/v1/tls/renewal`. |
 | `!webadmin get <key>` | Read one setting. Owner only. | Same reads as `!webadmin get config`. |
@@ -161,7 +163,7 @@ The `hublist.targets` key lists complete registration URLs. A bulk write to that
 
 ## Reload and restart
 
-`!reload` reads the hub profile, share and user count limits, hublist settings, welcome and MOTD, chat policy (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) and `network.idle_timeout`. New logins see the updated welcome and MOTD. The hub validates the files before applying changes and retains active settings if validation fails.
+`!reload` reads the hub profile, share and user count limits, hublist settings, welcome and MOTD, chat policy (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) and `network.idle_timeout`. New logins see the updated welcome and MOTD. Connected users can read the updated MOTD with `!hubinfo motd`. The hub validates the files before applying changes and retains active settings if validation fails.
 
 `!restart` also applies startup settings such as listen ports, session limits and profile and hublist file paths. The hub checks the saved configuration before disconnecting users. If the new instance fails to start, the hub attempts to resume with the previous settings. WebAdmin and the account service keep running. The restart has a `hub.restart` audit entry.
 

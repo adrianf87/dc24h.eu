@@ -259,6 +259,8 @@ void hub_language(const Suite& suite) {
         expect_equal(web("get").at("available"), Json::array({"us", "de", "pl"}));
         expect_equal(owner.command("!webadmin set język us pl"), R"(Zapisano\shub.language=pl)");
         includes(owner.command("!hubinfo"), R"(Opis:\sDirect\sConnect)");
+        expect_equal(owner.command("!hubinfo motd"), R"(Nie\sustawiono\swiadomości\sdnia.)");
+        includes(owner.command("!hubinfo limits"), R"(Maksymalny\sudział:\sBez\slimitu)");
         includes(owner.command("!help"), "polecenia");
         includes(read_file(profile), "language=pl\n");
         expect_equal(web("get").at("code"), "pl");
@@ -299,6 +301,8 @@ void share_limits(const Suite& suite) {
     };
     const auto owner = connect("OwnerADC", 16, 0, true);
     owner->finish();
+    expect_equal(owner->command("!hubinfo limits"),
+        R"(Role:\sowner\nDeclared\sshare:\s0\sB\nMinimum\sshare:\sNo\slimit\nMaximum\sshare:\sNo\slimit)");
     for (const auto& [key, value] : {std::pair{"users.min_share", "1 KiB"}, {"users.max_share", "8KiB"},
                                     {"users.min_share.guest", "512"}, {"users.max_share.guest", "4KiB"},
                                     {"users.min_share.administrator", "3KiB"}, {"users.max_share.administrator", "16KiB"},
@@ -316,6 +320,9 @@ void share_limits(const Suite& suite) {
     const auto guest = connect("AllowedShare", 84, 4096);
     const auto guest_info = guest->finish();
     expect_equal(owner->line(), guest_info);
+    expect_equal(guest->command("!hubinfo limits"),
+        R"(Role:\sguest\nDeclared\sshare:\s4096\sB\nMinimum\sshare:\s1024\sB\nMaximum\sshare:\s4096\sB)");
+    owner->silence(80ms);
     guest->send("BINF " + guest->sid + " SS");
     refused(*guest, R"(is\sbelow\sthe\sminimum\sof\s1024)");
     expect_equal(owner->line(), "IQUI " + guest->sid);
@@ -323,10 +330,14 @@ void share_limits(const Suite& suite) {
     const auto administrator = connect("AdministratorADC", 13, 8192, true);
     const auto administrator_info = administrator->finish();
     expect_equal(owner->line(), administrator_info);
+    expect_equal(administrator->command("!hubinfo limits"),
+        R"(Role:\sadministrator\nDeclared\sshare:\s8192\sB\nMinimum\sshare:\s3072\sB\nMaximum\sshare:\s8192\sB)");
     const auto update = "BINF " + owner->sid + " SS6144";
     owner->send(update);
     expect_equal(owner->line(), update);
     expect_equal(administrator->line(), update);
+    expect_equal(owner->command("!hubinfo limits"),
+        R"(Role:\sowner\nDeclared\sshare:\s6144\sB\nMinimum\sshare:\s1024\sB\nMaximum\sshare:\s6144\sB)");
     owner->send("BINF " + owner->sid + " SS6145");
     refused(*owner, R"(exceeds\sthe\smaximum\sof\s6144)");
     expect_equal(administrator->line(), "IQUI " + owner->sid);

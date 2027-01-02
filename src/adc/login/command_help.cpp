@@ -10,7 +10,7 @@ namespace login_detail {
 constexpr HubCommandInfo hub_commands[]{
     {HubCommand::help, "!help", "!help [command]", "Show the commands you can use or help for one command."},
     {HubCommand::messages, "!messages", "!messages [list | get | add | set | delete | help]", "Manage the hub message actions."},
-    {HubCommand::hubinfo, "!hubinfo", "!hubinfo", "Show the hub profile, software, uptime and user totals."},
+    {HubCommand::hubinfo, "!hubinfo", hubinfo_usage, "Show hub information, the message of the day or your share limits."},
     {HubCommand::sysinfo, "!sysinfo", "!sysinfo", "Show the operating system, CPU count, memory and uptime."},
     {HubCommand::webadmin, "!webadmin", "!webadmin [get config | get <key> | set <key> [value]]", "List or edit WebAdmin settings."},
     {HubCommand::hublist, "!hublist", admin::hublist_usage, "List or edit numbered directory registration entries and their limit."},

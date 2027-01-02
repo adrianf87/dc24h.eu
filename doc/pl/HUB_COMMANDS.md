@@ -8,6 +8,8 @@ Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Polecenia `!` możesz 
 | --- | --- | --- |
 | `!help [polecenie]` | Spis poleceń lub pomoc dla jednej komendy. Dostępne dla każdego. | Pomoc działa na czacie huba. |
 | `!hubinfo` | Nazwa, opis, temat, wersja, czas pracy, liczba użytkowników i łączna wielkość deklarowanych udziałów. Dostępne dla każdego. | `GET /stage4/v1/hub/status` udostępnia profil i metryki huba. |
+| `!hubinfo motd` | Pokazuje aktualną wiadomość dnia w prywatnej odpowiedzi. Dostępne dla każdego. | Polecenie działa na czacie huba. |
+| `!hubinfo limits` | Pokazuje Twoją rolę, zadeklarowany udział oraz obowiązujące limity udostępniania w bajtach. Dostępne dla każdego. | Polecenie działa na czacie huba. |
 | `!sysinfo` | System, jądro, architektura, liczba procesorów logicznych, RAM, czas pracy systemu i pamięć procesu. Tylko Owner. | `GET /stage4/v1/hub/status` udostępnia metryki procesu huba. Dane systemu są dostępne przez polecenie na czacie. |
 | `!webadmin get config` lub `!webadmin` | Bieżące wartości ustawień WebAdmin dostępnych do edycji. Tylko Owner. | `GET /stage4/v1/hub/status`, operacje `hublist.status` `certificates.status` i `session.idle.get` oraz `GET /stage4/v1/tls/renewal`. |
 | `!webadmin get <klucz>` | Odczyt pojedynczego ustawienia. Tylko Owner. | Te same odczyty co dla `!webadmin get config`. |
@@ -161,7 +163,7 @@ Klucz `hublist.targets` zwraca kompletne adresy rejestracji. Zapis całej listy 
 
 ## Przeładowanie i restart
 
-`!reload` wczytuje profil huba, limity udziału i liczby użytkowników, ustawienia hublisty, powitanie i MOTD, politykę czatu (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) oraz `network.idle_timeout`. Zmiany powitania i MOTD zobaczą nowo logujący się użytkownicy. Hub waliduje pliki przed zastosowaniem zmian, a przy błędzie zachowuje działające ustawienia.
+`!reload` wczytuje profil huba, limity udziału i liczby użytkowników, ustawienia hublisty, powitanie i MOTD, politykę czatu (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) oraz `network.idle_timeout`. Zmiany powitania i MOTD zobaczą nowo logujący się użytkownicy. Połączeni użytkownicy mogą odczytać zaktualizowaną wiadomość dnia przez `!hubinfo motd`. Hub waliduje pliki przed zastosowaniem zmian, a przy błędzie zachowuje działające ustawienia.
 
 `!restart` stosuje również ustawienia startowe, takie jak porty nasłuchu, limity sesji oraz ścieżki plików profilu i hublisty. Hub sprawdza zapisaną konfigurację przed rozłączeniem sesji. Jeśli nowa instancja nie może wystartować, hub podejmuje próbę uruchomienia z poprzednimi ustawieniami. Panel i usługa kont pozostają uruchomione. Restart ma wpis `hub.restart` w audycie.
 

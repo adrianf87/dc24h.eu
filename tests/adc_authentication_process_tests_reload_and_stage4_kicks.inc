@@ -4,13 +4,15 @@ void owner_reload(const Suite& suite) {
     const auto hublist = set_hublist(config);
     config.enable_api();
     Hub hub(suite.options, config);
-    Peer guest(hub, config);
+    Peer guest(hub, config, false);
     guest.login("CommandsGuest", 81);
     const auto guest_help = guest.command("!help");
     includes(guest_help, R"(!help\s[command])");
-    includes(guest_help, "!hubinfo");
+    includes(guest_help, R"(!hubinfo\s[motd\s|\slimits])");
     excludes(guest_help, {"!webadmin", "!restart", "!reload", "!sysinfo", "+kick"});
     includes(guest.command("!hubinfo"), R"(Hub:\sOriginal)");
+    expect_equal(guest.command("!hubinfo motd"), R"(No\smessage\sof\sthe\sday\sis\sconfigured.)");
+    expect_equal(guest.command("!hubinfo limits extra"), R"(!hubinfo\s[motd\s|\slimits])");
     for (const auto* action : {"!restart", "!reload", "!sysinfo"}) {
         includes(guest.command(action), owner_required);
     }
@@ -44,7 +46,7 @@ void owner_reload(const Suite& suite) {
     expect_equal(original_chat.at("public_enabled"), true);
     expect_equal(original_chat.at("motd_enabled"), false);
     write_private_file(profile, "name=Reloaded\ndescription=Direct Connect\ntopic=\n");
-    write_private_file(config.directory.path / "motd.txt", "Reloaded MOTD\n");
+    write_private_file(config.directory.path / "motd.txt", "Reloaded MOTD\nSecond line\n");
     write_private_file(config.ini, replaced(read_file(config.ini), "welcome_message=Authentication ready.",
                                             "welcome_message=New welcome.\nmotd_file=motd.txt\npublic_enabled=off"));
     write_private_file(hublist, "[hublist]\nregistration_interval=31536001\n");
@@ -69,6 +71,9 @@ void owner_reload(const Suite& suite) {
     expect_equal(config.api().at("server").at("instance_id"), original_status.at("server").at("instance_id"));
     excludes(config.api().dump(), {"New welcome.", "Reloaded MOTD"});
     includes(guest.command("!hubinfo"), R"(Hub:\sReloaded)");
+    guest.send("DMSG " + guest.sid + " " + guest.bot_sid + R"( !hubinfo\smotd)");
+    expect_equal(guest.bot_reply(), R"(Reloaded\sMOTD\nSecond\sline\n)");
+    owner.silence(80ms);
     Peer newcomer(hub, config);
     newcomer.login("ReloadNewcomer", 82, R"(IMSG New\swelcome.)");
     starts(newcomer.line(), R"(IMSG Reloaded\sMOTD)");
