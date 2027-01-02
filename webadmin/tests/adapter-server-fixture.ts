@@ -57,6 +57,7 @@ export async function fixture(t: TestContext, handle?: RequestListener) {
     res.writeHead(404);
     res.end();
   }));
+  adapter.once("close", () => handler.close());
   await listen(adapter, 0, "127.0.0.1");
   const { port } = adapter.address() as AddressInfo;
 
@@ -76,6 +77,10 @@ export async function fixture(t: TestContext, handle?: RequestListener) {
   }
   return {
     directory, runtime, file, socket, environment, upstream, backendRequests, port, get, send, startUpstream,
-    restartAdapter: () => { handler = middleware(credentials(environment)); },
+    restartAdapter: () => {
+      const replacement = middleware(credentials(environment));
+      handler.close();
+      handler = replacement;
+    },
   };
 }

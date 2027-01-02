@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { createHash, X509Certificate } from "node:crypto";
 import { request } from "node:https";
 import { createInterface } from "node:readline";
+import { setTimeout as pause } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { parseAccess } from "../src/lib/access.ts";
 import { parseAudit } from "../src/lib/audit.ts";
 import { parseHubServiceResult, parseHubServiceStatus } from "../src/lib/hub-service.ts";
@@ -24,6 +26,41 @@ function foreignOrigin(certificate: string): Promise<number | undefined> {
     operation.on("error", reject);
     operation.end(body);
   });
+}
+
+async function verifyRestartAudit(page: Page, actor: string, password: string, restartedAt: number) {
+  phase = "audit-navigation";
+  await page.getByRole("link", { name: "Open administrative history", exact: true }).click();
+  const audit = page.getByTestId("audit");
+  phase = "audit-proof";
+  await audit.getByLabel("Account password").fill(password);
+  let cursor = "0";
+  let button = audit.getByRole("button", { name: "Show history", exact: true });
+  while (true) {
+    // The local authority applies the same POST budget to audit page reads.
+    await pause(1100);
+    phase = cursor === "0" ? "audit-first-page" : "audit-next-page";
+    const listed = page.waitForResponse(response => response.url().endsWith(api + "/audit"));
+    await button.click();
+    const response = await listed;
+    phase = "audit-http-" + response.status();
+    assert.equal(response.status(), 200);
+    phase = "audit-page-content";
+    const history = parseAudit(await response.json(), cursor);
+    const restarted = history.events.find(event => event.actor_id === actor && event.action === "hub.restart" &&
+      event.outcome === "succeeded" && event.occurred_at >= restartedAt);
+    if (restarted) {
+      phase = "audit-render";
+      const id = page.locator("td:first-child").filter({ hasText: new RegExp("^" + restarted.id + "$") });
+      const row = audit.getByRole("row").filter({ has: id });
+      await expect(row.getByRole("cell", { name: "hub.restart", exact: true })).toBeVisible();
+      return;
+    }
+    phase = "audit-restart-event";
+    assert.ok(history.next_after, "Missing successful restart in administrative history");
+    cursor = history.next_after;
+    button = audit.getByRole("button", { name: "Next page", exact: true });
+  }
 }
 
 async function main() {
@@ -86,7 +123,7 @@ async function main() {
     phase = "service-ui-state";
     await expect(page.getByTestId("hub-service-state")).toHaveText("active");
     // The local account authority admits one proof or write each second.
-    await new Promise(resolve => setTimeout(resolve, 1100));
+    await pause(1100);
     phase = `service-restart-dialog-after-${observed.milliseconds}ms`;
     const restarted = page.waitForResponse(response => response.url().endsWith(api + "/management/hub/restart"), { timeout: 40_000 });
     await page.getByTestId("hub-restart").click();
@@ -105,19 +142,7 @@ async function main() {
       { operation: "restart", outcome: "succeeded", active_state: "active" });
     phase = "service-restart-verification";
     await expect(page.getByTestId("hub-service-notice")).toHaveText(/^Action succeeded/, { timeout: 16_000 });
-    phase = "audit";
-    await page.getByRole("link", { name: "Open administrative history", exact: true }).click();
-    const audit = page.getByTestId("audit");
-    await audit.getByLabel("Account password").fill(password);
-    await new Promise(resolve => setTimeout(resolve, 1100));
-    const audited = page.waitForResponse(response => response.url().endsWith(api + "/audit"));
-    await audit.getByRole("button", { name: "Show history", exact: true }).click();
-    const auditResponse = await audited;
-    assert.equal(auditResponse.status(), 200);
-    const history = parseAudit(await auditResponse.json());
-    assert.ok(history.events.some(event => event.actor_id === actor && event.action === "hub.restart" &&
-      event.outcome === "succeeded" && event.occurred_at >= restartedAt));
-    await audit.getByText("hub.restart", { exact: true }).first().waitFor();
+    await verifyRestartAudit(page, actor, password, restartedAt);
     process.stdout.write("Windows Local WebAdmin TLS, proof, CSRF, SCM restart and audit passed\n");
   } finally { await browser.close(); }
 }

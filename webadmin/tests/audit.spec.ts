@@ -40,3 +40,30 @@ test("an unavailable audit service shows no fabricated history",async({page})=>{
  await expect(panel.getByRole("cell",{name:"accounts.create"})).toHaveCount(0);
  await expect(page.getByLabel("Account password")).toHaveValue("");
 });
+
+test("audit history can reach a restart after a full first page", async ({ page }) => {
+  const proof = "Disposable audit proof";
+  const cursors: string[] = [];
+  const first = Array.from({ length: 16 }, (_, index) => ({ ...event, id: String(index + 1) }));
+  const restart = { ...event, id: "17", action: "hub.restart", target_kind: "service", target_id: "1" };
+  await page.route("**/admin-api/v1/audit", async route => {
+    const fields = new URLSearchParams(route.request().postData() ?? "");
+    expect(fields.get("proof") === proof).toBe(true);
+    const firstPage = fields.get("after") === "0";
+    cursors.push(fields.get("after") ?? "");
+    await route.fulfill({ json: { maintenance: true, restart_required: true,
+      events: firstPage ? first : [restart], next_after: firstPage ? "16" : null } });
+  });
+  await page.goto("/#audit");
+  const panel = page.getByTestId("audit");
+  await panel.getByLabel("Active account ID with audit.read").fill("1");
+  await panel.getByLabel("Account password").fill(proof);
+  await panel.getByRole("button", { name: "Show history", exact: true }).click();
+  const next = panel.getByRole("button", { name: "Next page", exact: true });
+  await expect(next).toBeEnabled();
+  await expect(panel.getByRole("cell", { name: "hub.restart", exact: true })).toHaveCount(0);
+  await next.click();
+  await expect(panel.getByRole("cell", { name: "hub.restart", exact: true })).toBeVisible();
+  await expect(next).toBeDisabled();
+  expect(cursors).toEqual(["0", "16"]);
+});

@@ -93,3 +93,8 @@ jobs:
           path: ${{ runner.temp }}/debian-final/
           if-no-files-found: error
           retention-days: 30
+      - name: Explain how to retry same-attempt evidence
+        if: failure() && github.run_attempt != '1'
+        run: |
+          echo "### Debian Stage V qualification" >> "$GITHUB_STEP_SUMMARY"
+          echo "All qualification stages must publish evidence in the same attempt. Use **Re-run all jobs** to collect a complete set." >> "$GITHUB_STEP_SUMMARY"
